@@ -14,13 +14,15 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
   - Intercambio automático de `refresh_token` multi-recurso para **Microsoft Graph** y **SharePoint Online REST API**.
 - **Descubrimiento Híbrido de Sitios SharePoint (Admin / Owner)**:
   - Combina los sitios de grupos M365 propios (`/me/ownedObjects`) con búsqueda en SharePoint (`contentclass:STS_Site`) y verificación concurrente de permisos (`CurrentUser/IsSiteAdmin` y máscara `EffectiveBasePermissions` bit `ManagePermissions`).
+- **Gestión de Grupos, Miembros y Niveles de Permiso del Sitio**:
+  - Altas y bajas de usuarios en grupos con búsqueda en directorio M365 y edición directa de los **niveles de permiso a nivel de sitio** de cada grupo (`p` en la pestaña 1: *Leer*, *Colaborar*, *Editar*, *Control total*, etc.) con rollback en SQLite.
 - **Cola de Cambios (*Staging*) y Persistencia Transaccional SQLite (`rusqlite` bundled)**:
   - En la TUI, las altas (`[+]` en verde) y bajas (`[-]` en rojo) se acumulan en la **Cola de Staging** y solo se ejecutan al pulsar **`A` (Aplicar)**.
   - Cada lote aplicado registra una **Transacción** en SQLite (`spoiberia.db`) junto con el `reverse_payload` exacto de cada operación, permitiendo hacer **Rollback (Revertir)** de transacciones completas o de operaciones individuales en orden inverso (`LIFO`).
 
 ### Fase 2 — Bibliotecas, Árbol de Carpetas, Permisos Únicos, Herencia y Matriz Externa (CSV / JSON)
 - Exploración multinivel del árbol de **Bibliotecas de Documentos** y **Carpetas/Subcarpetas** (`Enter` para bajar, `Backspace`/`u` o `..` para subir), con breadcrumb de ruta, profundidad y visualización en vivo de la **cadena de herencia** de cada nivel.
-- Ruptura de herencia de permisos (`BreakRoleInheritance`) con análisis previo de impacto en niveles superiores/inferiores (`CopyParentRoles`, reemplazo automático de roles heredados conflictivos para evitar suma de permisos, aviso de `Limited Access` y `ClearSubscopes`), **creación automática de grupos de SharePoint si no existen**, revocación individual de roles y restauración de herencia con **Rollback LIFO en SQLite**.
+- Ruptura de herencia de permisos (`BreakRoleInheritance`) con análisis previo de impacto en niveles superiores/inferiores (`CopyParentRoles`, reemplazo automático de roles heredados conflictivos para evitar suma de permisos, aviso de `Limited Access` y `ClearSubscopes`), **gestión unificada en carpeta (`p` o `d`)** con tabla de grupos actuales, cambio directo de nivel (`←`/`→`), alta de grupos (`a`) y baja (`d`), **creación automática de grupos de SharePoint si no existen** y restauración de herencia con **Rollback LIFO en SQLite**.
 - **Importación y Exportación de Matriz Externa (`.csv` y `.json`)**:
   - Ordena automáticamente las carpetas *top-down* por profundidad de ruta para configurar carpetas padre antes que subcarpetas.
 
@@ -60,8 +62,8 @@ spoiberia
 ### Atajos de Teclado Principales en la TUI
 - **Global**: `q` (Salir), `?` (Ayuda), `A` (**Aplicar cambios en Staging**), `1`/`2`/`3`/`4` (Cambiar entre pestañas del sitio), `O` (Menú Sync SharePoint / Accesos OneDrive en el sitio y sus bibliotecas).
 - **Selector de Sitios**: `↑`/`↓` (Navegar), `Enter` (Abrir sitio), `/` (Filtrar local), `s` (Buscar en el tenant), `u` (Abrir URL manual), `c` (Fijar como sitio Origen para Clonado).
-- **Pestaña 1 (Grupos y Usuarios)**: `Tab`/`←`/`→` (Cambiar panel), `a` (Buscar usuario en directorio M365 y asignar), `d` (Remover usuario), `g` (Crear grupo).
-- **Pestaña 2 (Bibliotecas y Carpetas)**: `Enter` (Entrar en carpeta / subir si `..`), `Backspace`/`u` (Subir nivel), `o` (Menú Sync SharePoint / Accesos OneDrive en biblioteca seleccionada), `O` (Menú en sitio y todas sus bibliotecas), `n` (Nueva carpeta en nivel actual), `b` (Nueva biblioteca), `p` (Asignar permiso único con análisis de herencia), `d` (Revocar rol de carpeta), `x` (Restaurar herencia del padre), `i` (Importar matriz CSV/JSON), `e` (Exportar matriz CSV/JSON).
+- **Pestaña 1 (Grupos y Usuarios)**: `Tab`/`←`/`→` (Cambiar panel), `a` (Buscar usuario en directorio M365 y asignar), `d` (Remover usuario), `g` (Crear grupo), `p` (Editar niveles de permiso del grupo en el sitio).
+- **Pestaña 2 (Bibliotecas y Carpetas)**: `Enter` (Entrar en carpeta / subir si `..`), `Backspace`/`u` (Subir nivel), `o` (Menú Sync SharePoint / Accesos OneDrive en biblioteca seleccionada), `O` (Menú en sitio y todas sus bibliotecas), `n` (Nueva carpeta en nivel actual), `b` (Nueva biblioteca), `p`/`d` (Gestionar permisos de carpeta: tabla de grupos, `←`/`→` cambiar nivel, `a` añadir grupo, `d` quitar grupo), `P` (Permisos avanzados de herencia), `x` (Restaurar herencia del padre), `i` (Importar matriz CSV/JSON), `e` (Exportar matriz CSV/JSON).
 - **Pestaña 3 (Clonar Sitio)**: `Espacio` (Marcar/desmarcar opciones), `s` (URL Sitio Origen), `Enter` (Generar plan de clonado en Staging).
 - **Pestaña 4 (Staging e Historial SQLite)**: `A` (Aplicar cola Staging), `R` (**Revertir transacción completa**), `r` (**Revertir operación individual**), `d` (Descartar ítem de Staging), `X` (Vaciar Staging).
 
@@ -99,6 +101,10 @@ spoiberia tx show 1 --json
 spoiberia tx revert 1 --json
 
 # 6. Fase 2: Bibliotecas, Carpetas (multinivel), Herencia y Matriz Externa (CSV / JSON)
+spoiberia folders roles \
+  --site "https://contoso.sharepoint.com/sites/MiSitio" \
+  --json
+
 spoiberia folders permissions \
   --site "https://contoso.sharepoint.com/sites/MiSitio" \
   --library "Documentos" \
@@ -110,10 +116,11 @@ spoiberia folders grant \
   --library "Documentos" \
   --path "01_Direccion/Confidencial" \
   --group "SPO_Comite_Ejecutivo" \
+  --group "MiSitio Visitors" \
   --role "Read" \
   --copy-parent-roles \
   --replace-inherited \
-  --create-group \
+  --no-create-group \
   --dry-run --json
 
 spoiberia folders revoke \
@@ -121,6 +128,7 @@ spoiberia folders revoke \
   --library "Documentos" \
   --path "01_Direccion/Confidencial" \
   --group "MiSitio Members" \
+  --group "SPO_Comite_Ejecutivo" \
   --role "Edit" \
   --dry-run --json
 

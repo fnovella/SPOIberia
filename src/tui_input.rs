@@ -1,5 +1,6 @@
 use crate::app::{
-    App, Modal, PaneFocus, Screen, SyncMenuScope, TextInputKind, WorkspaceTab, STANDARD_ROLES,
+    App, FolderAccessStatus, FolderAddGroupPicker, Modal, PaneFocus, Screen, SyncMenuScope,
+    TextInputKind, WorkspaceTab, STANDARD_ROLES,
 };
 use crate::i18n::Lang;
 use crate::models::{analyze_permission_change_impact, StagingOp};
@@ -439,7 +440,10 @@ fn handle_tab_folders_keys(app: &mut App, key: KeyEvent) {
         KeyCode::Char('o') => {
             app.open_sync_menu(SyncMenuScope::SelectedLibrary);
         }
-        KeyCode::Char('p') => {
+        KeyCode::Char('p') | KeyCode::Char('d') | KeyCode::Delete => {
+            app.open_manage_folder_permissions_modal();
+        }
+        KeyCode::Char('P') => {
             let Some((
                 lib_title,
                 rel_path,
@@ -459,77 +463,13 @@ fn handle_tab_folders_keys(app: &mut App, key: KeyEvent) {
                 ));
                 return;
             };
-            app.modal = Modal::GrantFolderPermission {
-                library_title: lib_title,
-                relative_folder_path: rel_path,
-                target_has_unique_roles,
-                target_current_roles,
-                inheritance,
-                group_name: String::new(),
-                role_idx: 2, // Default "Edit"
-                copy_parent_roles: true,
-                replace_inherited_roles: true,
-                clear_subscopes: false,
-                create_group_if_missing: true,
-                active_field: 0,
-            };
-        }
-        KeyCode::Char('d') | KeyCode::Delete => {
-            let Some((
+            app.open_grant_folder_permission_modal(
                 lib_title,
                 rel_path,
                 target_has_unique_roles,
                 target_current_roles,
                 inheritance,
-            )) = app.target_folder_context()
-            else {
-                app.status_toast = Some((
-                    app.lang
-                        .tr(
-                            "Selecciona primero una carpeta para gestionar sus permisos",
-                            "Select a folder first to manage its permissions",
-                        )
-                        .to_string(),
-                    true,
-                ));
-                return;
-            };
-            let source_entries = if target_has_unique_roles {
-                &target_current_roles
-            } else {
-                &inheritance.inherited_roles
-            };
-            let mut entries = Vec::new();
-            for entry in source_entries {
-                for role in &entry.roles {
-                    entries.push((
-                        entry.principal_title.clone(),
-                        entry.principal_type.clone(),
-                        role.clone(),
-                    ));
-                }
-            }
-            if entries.is_empty() {
-                app.status_toast = Some((
-                    app.lang
-                        .tr(
-                            "No hay asignaciones de permisos visibles para revocar en esta carpeta",
-                            "No visible permission assignments to revoke on this folder",
-                        )
-                        .to_string(),
-                    true,
-                ));
-                return;
-            }
-            app.scroll.modal_folder_perms.set(0);
-            app.modal = Modal::ManageFolderPermissions {
-                library_title: lib_title,
-                relative_folder_path: rel_path,
-                target_has_unique_roles,
-                inheritance,
-                entries,
-                selected_idx: 0,
-            };
+            );
         }
         KeyCode::Char('x') => {
             let Some((lib_title, rel_path, target_has_unique_roles, _, inheritance)) =
@@ -795,7 +735,334 @@ fn handle_tab_staging_history_keys(app: &mut App, key: KeyEvent) {
     }
 }
 
+fn handle_manage_folder_permissions_modal_key(app: &mut App, key: KeyEvent) {
+    let (
+        library_title,
+        relative_folder_path,
+        target_has_unique_roles,
+        entries,
+        available_roles,
+        mut selected_idx,
+        has_picker,
+    ) = match &app.modal {
+        Modal::ManageFolderPermissions {
+            library_title,
+            relative_folder_path,
+            target_has_unique_roles,
+            entries,
+            available_roles,
+            selected_idx,
+            add_picker,
+            ..
+        } => (
+            library_title.clone(),
+            relative_folder_path.clone(),
+            *target_has_unique_roles,
+            entries.clone(),
+            available_roles.clone(),
+            *selected_idx,
+            add_picker.is_some(),
+        ),
+        _ => return,
+    };
+
+    if has_picker {
+        let mut picker_submit: Option<(String, String)> = None;
+        let mut close_picker = false;
+        let mut empty_name_err = false;
+
+        if let Modal::ManageFolderPermissions {
+            add_picker: Some(picker),
+            ..
+        } = &mut app.modal
+        {
+            let q = picker.filter.trim().to_lowercase();
+            let filtered: Vec<String> = picker
+                .available_groups
+                .iter()
+                .filter(|g| q.is_empty() || g.to_lowercase().contains(&q))
+                .cloned()
+                .collect();
+            let roles_len = if available_roles.is_empty() {
+                STANDARD_ROLES.len()
+            } else {
+                available_roles.len()
+            };
+
+            match key.code {
+                KeyCode::Esc => {
+                    close_picker = true;
+                }
+                KeyCode::Down
+                | KeyCode::Up
+                | KeyCode::PageDown
+                | KeyCode::PageUp
+                | KeyCode::Home
+                | KeyCode::End => {
+                    if !filtered.is_empty() {
+                        picker.selected_group_idx =
+                            move_list_index(picker.selected_group_idx, filtered.len(), key.code);
+                    }
+                }
+                KeyCode::Left => {
+                    picker.role_idx = picker.role_idx.checked_sub(1).unwrap_or(roles_len - 1);
+                }
+                KeyCode::Right => {
+                    picker.role_idx = (picker.role_idx + 1) % roles_len;
+                }
+                KeyCode::Backspace => {
+                    picker.filter.pop();
+                    picker.selected_group_idx = 0;
+                }
+                KeyCode::Char(c)
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    picker.filter.push(c);
+                    picker.selected_group_idx = 0;
+                }
+                KeyCode::Enter => {
+                    let chosen_group = filtered
+                        .get(picker.selected_group_idx)
+                        .cloned()
+                        .unwrap_or_else(|| picker.filter.trim().to_string());
+                    if chosen_group.is_empty() {
+                        empty_name_err = true;
+                    } else {
+                        let role_name = available_roles
+                            .get(picker.role_idx)
+                            .cloned()
+                            .or_else(|| {
+                                STANDARD_ROLES.get(picker.role_idx).map(|r| (*r).to_string())
+                            })
+                            .unwrap_or_else(|| "Read".to_string());
+                        picker_submit = Some((chosen_group, role_name));
+                        close_picker = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if empty_name_err {
+            app.status_toast = Some((
+                app.lang
+                    .tr(
+                        "El nombre del grupo no puede estar vacío",
+                        "Group name cannot be empty",
+                    )
+                    .to_string(),
+                true,
+            ));
+            return;
+        }
+
+        if close_picker {
+            if let Modal::ManageFolderPermissions { add_picker, .. } = &mut app.modal {
+                *add_picker = None;
+            }
+        }
+
+        if let Some((chosen_group, role_name)) = picker_submit {
+            let site_url = app
+                .current_site
+                .as_ref()
+                .map(|s| s.url.clone())
+                .unwrap_or_default();
+            if !site_url.is_empty() {
+                let group_exists = app
+                    .groups
+                    .iter()
+                    .any(|g| g.title.eq_ignore_ascii_case(&chosen_group));
+                if !group_exists {
+                    app.staging.push(StagingOp::CreateGroup {
+                        site_url,
+                        group_title: chosen_group.clone(),
+                        description: format!("Grupo para carpeta {}", relative_folder_path),
+                    });
+                }
+                app.stage_folder_group_role_change(
+                    &library_title,
+                    &relative_folder_path,
+                    target_has_unique_roles,
+                    &chosen_group,
+                    "SharePointGroup",
+                    None,
+                    &role_name,
+                );
+                app.status_toast = Some((
+                    match app.lang {
+                        Lang::Es => format!(
+                            "✓ Encolado añadir '{}' con nivel [{}] en '{}'. Pulsa 'A' para Aplicar.",
+                            chosen_group, role_name, relative_folder_path
+                        ),
+                        Lang::En => format!(
+                            "✓ Queued adding '{}' with [{}] on '{}'. Press 'A' to Apply.",
+                            chosen_group, role_name, relative_folder_path
+                        ),
+                    },
+                    false,
+                ));
+            }
+        }
+        return;
+    }
+
+    let site_url = app
+        .current_site
+        .as_ref()
+        .map(|s| s.url.as_str())
+        .unwrap_or("");
+    let rows = app.folder_access_rows(site_url, &library_title, &relative_folder_path, &entries);
+
+    match key.code {
+        KeyCode::Esc => app.modal = Modal::None,
+        KeyCode::Down
+        | KeyCode::Char('j')
+        | KeyCode::Up
+        | KeyCode::Char('k')
+        | KeyCode::PageDown
+        | KeyCode::PageUp
+        | KeyCode::Home
+        | KeyCode::End => {
+            if !rows.is_empty() {
+                selected_idx = move_list_index(selected_idx, rows.len(), key.code);
+                if let Modal::ManageFolderPermissions {
+                    selected_idx: idx_ref,
+                    ..
+                } = &mut app.modal
+                {
+                    *idx_ref = selected_idx;
+                }
+            }
+        }
+        KeyCode::Left | KeyCode::Right => {
+            if let Some(row) = rows.get(selected_idx) {
+                if row.status == FolderAccessStatus::Removed || available_roles.is_empty() {
+                    return;
+                }
+                let target_kind = crate::api::spo::SpoClient::role_name_to_kind(&row.effective_role);
+                let cur_idx = available_roles
+                    .iter()
+                    .position(|r| {
+                        r.eq_ignore_ascii_case(&row.effective_role)
+                            || (target_kind.is_some()
+                                && crate::api::spo::SpoClient::role_name_to_kind(r) == target_kind)
+                    })
+                    .unwrap_or(0);
+                let next_idx = if key.code == KeyCode::Right {
+                    (cur_idx + 1) % available_roles.len()
+                } else {
+                    cur_idx.checked_sub(1).unwrap_or(available_roles.len() - 1)
+                };
+                let new_role = available_roles[next_idx].clone();
+                app.stage_folder_group_role_change(
+                    &library_title,
+                    &relative_folder_path,
+                    target_has_unique_roles,
+                    &row.principal_name,
+                    &row.principal_type,
+                    row.original_role.as_deref(),
+                    &new_role,
+                );
+                app.status_toast = Some((
+                    match app.lang {
+                        Lang::Es => format!(
+                            "Nivel de acceso para '{}' → [{}]. Pulsa 'A' para Aplicar.",
+                            row.principal_name, new_role
+                        ),
+                        Lang::En => format!(
+                            "Access level for '{}' → [{}]. Press 'A' to Apply.",
+                            row.principal_name, new_role
+                        ),
+                    },
+                    false,
+                ));
+            }
+        }
+        KeyCode::Char('d') | KeyCode::Delete => {
+            if let Some(row) = rows.get(selected_idx).cloned() {
+                let was_added_only = row.original_role.is_none();
+                let was_removed = row.status == FolderAccessStatus::Removed;
+                app.stage_folder_group_toggle_remove(
+                    &library_title,
+                    &relative_folder_path,
+                    target_has_unique_roles,
+                    &row,
+                );
+                if was_added_only && selected_idx > 0 && selected_idx + 1 >= rows.len() {
+                    if let Modal::ManageFolderPermissions {
+                        selected_idx: idx_ref,
+                        ..
+                    } = &mut app.modal
+                    {
+                        *idx_ref -= 1;
+                    }
+                }
+                app.status_toast = Some((
+                    match (was_added_only || was_removed, app.lang) {
+                        (true, Lang::Es) => format!(
+                            "Cancelada modificación de '{}' en '{}'.",
+                            row.principal_name, relative_folder_path
+                        ),
+                        (true, Lang::En) => format!(
+                            "Cancelled change for '{}' on '{}'.",
+                            row.principal_name, relative_folder_path
+                        ),
+                        (false, Lang::Es) => format!(
+                            "✓ Encolado quitar '{}' de '{}'. Pulsa 'A' para Aplicar.",
+                            row.principal_name, relative_folder_path
+                        ),
+                        (false, Lang::En) => format!(
+                            "✓ Queued removing '{}' from '{}'. Press 'A' to Apply.",
+                            row.principal_name, relative_folder_path
+                        ),
+                    },
+                    false,
+                ));
+            }
+        }
+        KeyCode::Char('a') => {
+            let available_groups: Vec<String> = app
+                .groups
+                .iter()
+                .map(|g| g.title.clone())
+                .filter(|title| {
+                    !rows
+                        .iter()
+                        .any(|r| r.principal_name.eq_ignore_ascii_case(title))
+                })
+                .collect();
+            let default_role_idx = available_roles
+                .iter()
+                .position(|r| matches!(r.trim().to_lowercase().as_str(), "edit" | "editar"))
+                .or_else(|| {
+                    available_roles
+                        .iter()
+                        .position(|r| matches!(r.trim().to_lowercase().as_str(), "read" | "leer"))
+                })
+                .unwrap_or(0);
+            app.scroll.modal_folder_add_group.set(0);
+            if let Modal::ManageFolderPermissions { add_picker, .. } = &mut app.modal {
+                *add_picker = Some(FolderAddGroupPicker {
+                    filter: String::new(),
+                    available_groups,
+                    selected_group_idx: 0,
+                    role_idx: default_role_idx,
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
 fn handle_modal_key(app: &mut App, key: KeyEvent) {
+    if matches!(app.modal, Modal::ManageFolderPermissions { .. }) {
+        handle_manage_folder_permissions_modal_key(app, key);
+        return;
+    }
+
     match &mut app.modal {
         Modal::None => {}
         Modal::Help => {
@@ -1031,6 +1298,9 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             target_current_roles,
             inheritance,
             group_name,
+            available_groups,
+            group_picker_idx,
+            available_roles,
             role_idx,
             copy_parent_roles,
             replace_inherited_roles,
@@ -1045,11 +1315,41 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             KeyCode::Up => {
                 *active_field = active_field.checked_sub(1).unwrap_or(4);
             }
+            KeyCode::Left if *active_field == 0 => {
+                if !available_groups.is_empty() {
+                    let next = match *group_picker_idx {
+                        Some(idx) => idx.checked_sub(1).unwrap_or(available_groups.len() - 1),
+                        None => available_groups.len() - 1,
+                    };
+                    *group_picker_idx = Some(next);
+                    *group_name = available_groups[next].clone();
+                }
+            }
+            KeyCode::Right if *active_field == 0 => {
+                if !available_groups.is_empty() {
+                    let next = match *group_picker_idx {
+                        Some(idx) => (idx + 1) % available_groups.len(),
+                        None => 0,
+                    };
+                    *group_picker_idx = Some(next);
+                    *group_name = available_groups[next].clone();
+                }
+            }
             KeyCode::Left if *active_field == 1 => {
-                *role_idx = role_idx.checked_sub(1).unwrap_or(STANDARD_ROLES.len() - 1);
+                let len = if available_roles.is_empty() {
+                    STANDARD_ROLES.len()
+                } else {
+                    available_roles.len()
+                };
+                *role_idx = role_idx.checked_sub(1).unwrap_or(len - 1);
             }
             KeyCode::Right if *active_field == 1 => {
-                *role_idx = (*role_idx + 1) % STANDARD_ROLES.len();
+                let len = if available_roles.is_empty() {
+                    STANDARD_ROLES.len()
+                } else {
+                    available_roles.len()
+                };
+                *role_idx = (*role_idx + 1) % len;
             }
             KeyCode::Char(' ') if *active_field >= 2 => {
                 if *active_field == 2 {
@@ -1062,9 +1362,11 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             }
             KeyCode::Backspace if *active_field == 0 => {
                 group_name.pop();
+                *group_picker_idx = None;
             }
             KeyCode::Char(c) if *active_field == 0 => {
                 group_name.push(c);
+                *group_picker_idx = None;
             }
             KeyCode::Enter => {
                 let grp = group_name.trim().to_string();
@@ -1080,11 +1382,15 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
                     ));
                     return;
                 }
-                let role_name = STANDARD_ROLES
+                let role_name = available_roles
                     .get(*role_idx)
-                    .copied()
-                    .unwrap_or("Read")
-                    .to_string();
+                    .cloned()
+                    .or_else(|| STANDARD_ROLES.get(*role_idx).map(|r| (*r).to_string()))
+                    .unwrap_or_else(|| "Read".to_string());
+                let group_exists_on_site = available_groups
+                    .iter()
+                    .any(|g| g.eq_ignore_ascii_case(&grp));
+                let should_create_group = *create_group_if_missing && !group_exists_on_site;
                 let library_title = library_title.clone();
                 let relative_folder_path = relative_folder_path.clone();
                 let target_has_unique_roles = *target_has_unique_roles;
@@ -1093,7 +1399,6 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
                 let copy_parent_roles = *copy_parent_roles;
                 let replace_inherited_roles = *replace_inherited_roles;
                 let clear_subscopes = *clear_subscopes;
-                let create_group_if_missing = *create_group_if_missing;
                 app.modal = Modal::None;
 
                 let impact = analyze_permission_change_impact(
@@ -1119,7 +1424,7 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
                 .unwrap_or_else(|| "SharePointGroup".to_string());
 
                 if let Some(ref site) = app.current_site {
-                    if create_group_if_missing {
+                    if should_create_group {
                         app.staging.push(StagingOp::CreateGroup {
                             site_url: site.url.clone(),
                             group_title: grp.clone(),
@@ -1154,7 +1459,7 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
                         principal_name: grp.clone(),
                         principal_type: matched_principal_type,
                         role_name: role_name.clone(),
-                        create_group_if_missing,
+                        create_group_if_missing: should_create_group,
                     });
                     app.status_toast = Some((
                         match app.lang {
@@ -1173,71 +1478,7 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             }
             _ => {}
         },
-        Modal::ManageFolderPermissions {
-            library_title,
-            relative_folder_path,
-            target_has_unique_roles,
-            entries,
-            selected_idx,
-            ..
-        } => match key.code {
-            KeyCode::Esc => app.modal = Modal::None,
-            KeyCode::Down
-            | KeyCode::Char('j')
-            | KeyCode::Up
-            | KeyCode::Char('k')
-            | KeyCode::PageDown
-            | KeyCode::PageUp
-            | KeyCode::Home
-            | KeyCode::End => {
-                if !entries.is_empty() {
-                    *selected_idx = move_list_index(*selected_idx, entries.len(), key.code);
-                }
-            }
-            KeyCode::Enter | KeyCode::Char('d') | KeyCode::Delete => {
-                let library_title = library_title.clone();
-                let relative_folder_path = relative_folder_path.clone();
-                let target_has_unique_roles = *target_has_unique_roles;
-                let selected_entry = entries.get(*selected_idx).cloned();
-                app.modal = Modal::None;
-
-                if let (Some(site), Some((principal_name, principal_type, role_name))) =
-                    (app.current_site.as_ref(), selected_entry)
-                {
-                    if !target_has_unique_roles {
-                        app.staging.push(StagingOp::BreakFolderInheritance {
-                            site_url: site.url.clone(),
-                            library_title: library_title.clone(),
-                            relative_folder_path: relative_folder_path.clone(),
-                            copy_parent_roles: true,
-                            clear_subscopes: false,
-                        });
-                    }
-                    app.staging.push(StagingOp::RemoveFolderRole {
-                        site_url: site.url.clone(),
-                        library_title,
-                        relative_folder_path: relative_folder_path.clone(),
-                        principal_name: principal_name.clone(),
-                        principal_type,
-                        role_name: role_name.clone(),
-                    });
-                    app.status_toast = Some((
-                        match app.lang {
-                            Lang::Es => format!(
-                                "✓ Encolada revocación de '{}' para '{}' en '{}'. Pulsa 'A' para Aplicar.",
-                                role_name, principal_name, relative_folder_path
-                            ),
-                            Lang::En => format!(
-                                "✓ Queued revocation of '{}' from '{}' on '{}'. Press 'A' to Apply.",
-                                role_name, principal_name, relative_folder_path
-                            ),
-                        },
-                        false,
-                    ));
-                }
-            }
-            _ => {}
-        },
+        Modal::ManageFolderPermissions { .. } => {}
         Modal::ConfirmResetFolderInheritance {
             library_title,
             relative_folder_path,

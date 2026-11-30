@@ -396,7 +396,7 @@ pub enum FoldersCommand {
         #[arg(long = "dry-run")]
         dry_run: bool,
     },
-    /// Rompe herencia y asigna un nivel de permiso a un grupo/usuario sobre una carpeta
+    /// Rompe herencia (si hereda) y asigna un nivel de permiso a uno o más grupos/usuarios sobre una carpeta
     Grant {
         #[arg(long = "site")]
         site: String,
@@ -404,14 +404,16 @@ pub enum FoldersCommand {
         library: String,
         #[arg(long = "path")]
         path: String,
-        #[arg(long = "group")]
-        group: String,
+        #[arg(long = "group", required = true)]
+        group: Vec<String>,
         #[arg(long = "role", default_value = "Read")]
         role: String,
         #[arg(long = "principal-type", default_value = "SharePointGroup")]
         principal_type: String,
         #[arg(long = "create-group", default_value_t = true)]
         create_group: bool,
+        #[arg(long = "no-create-group", default_value_t = false)]
+        no_create_group: bool,
         #[arg(long = "copy-parent-roles", default_value_t = false)]
         copy_parent_roles: bool,
         #[arg(long = "replace-inherited", default_value_t = false)]
@@ -432,7 +434,7 @@ pub enum FoldersCommand {
         #[arg(long = "path", default_value = "")]
         path: String,
     },
-    /// Revoca un nivel de permiso de un grupo/usuario sobre una carpeta (rompe herencia copiando roles padre si hereda)
+    /// Revoca un nivel de permiso de uno o más grupos/usuarios sobre una carpeta (rompe herencia copiando roles padre si hereda)
     Revoke {
         #[arg(long = "site")]
         site: String,
@@ -440,8 +442,8 @@ pub enum FoldersCommand {
         library: String,
         #[arg(long = "path")]
         path: String,
-        #[arg(long = "group")]
-        group: String,
+        #[arg(long = "group", required = true)]
+        group: Vec<String>,
         #[arg(long = "role")]
         role: String,
         #[arg(long = "principal-type", default_value = "SharePointGroup")]
@@ -452,6 +454,11 @@ pub enum FoldersCommand {
         note: Option<String>,
         #[arg(long = "dry-run")]
         dry_run: bool,
+    },
+    /// Lista los niveles de permiso (Role Definitions) disponibles en el sitio
+    Roles {
+        #[arg(long = "site")]
+        site: String,
     },
     /// Restaura la herencia de permisos del nivel padre eliminando los permisos únicos de una carpeta
     ResetInheritance {
@@ -1090,6 +1097,7 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                 role,
                 principal_type,
                 create_group,
+                no_create_group,
                 copy_parent_roles,
                 replace_inherited,
                 clear_subscopes,
@@ -1097,91 +1105,103 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                 dry_run,
             } => {
                 let mut q = StagingQueue::new();
-                if *create_group && principal_type.eq_ignore_ascii_case("SharePointGroup") {
-                    q.push(StagingOp::CreateGroup {
-                        site_url: site.clone(),
-                        group_title: group.clone(),
-                        description: format!("Grupo creado para carpeta {}", path),
-                    });
-                }
+                let should_create_group = *create_group && !*no_create_group;
+                let chain = spo
+                    .get_folder_inheritance_chain(site, library, Some(path))
+                    .await
+                    .ok();
+                let already_unique = chain
+                    .as_ref()
+                    .and_then(|c| c.last().map(|a| a.has_unique_role_assignments))
+                    .unwrap_or(false);
+
                 q.push(StagingOp::CreateFolder {
                     site_url: site.clone(),
                     library_title: library.clone(),
                     relative_folder_path: path.clone(),
                 });
-                q.push(StagingOp::BreakFolderInheritance {
-                    site_url: site.clone(),
-                    library_title: library.clone(),
-                    relative_folder_path: path.clone(),
-                    copy_parent_roles: *copy_parent_roles,
-                    clear_subscopes: *clear_subscopes,
-                });
+                if !already_unique || *clear_subscopes {
+                    q.push(StagingOp::BreakFolderInheritance {
+                        site_url: site.clone(),
+                        library_title: library.clone(),
+                        relative_folder_path: path.clone(),
+                        copy_parent_roles: *copy_parent_roles,
+                        clear_subscopes: *clear_subscopes,
+                    });
+                }
 
-                if *replace_inherited {
-                    if let Ok(chain) = spo
-                        .get_folder_inheritance_chain(site, library, Some(path))
-                        .await
-                    {
-                        let (target_unique, target_roles, parent_inh) =
-                            if let Some(last) = chain.last().filter(|a| !a.relative_path.is_empty())
-                            {
-                                if last.has_unique_role_assignments {
-                                    let p_inh = FolderInheritanceSummary::from_ancestors(
-                                        &chain[..chain.len().saturating_sub(1)],
-                                        crate::i18n::Lang::Es,
-                                    );
-                                    (true, last.role_assignments.clone(), p_inh)
+                for grp in group {
+                    if should_create_group && principal_type.eq_ignore_ascii_case("SharePointGroup") {
+                        q.push(StagingOp::CreateGroup {
+                            site_url: site.clone(),
+                            group_title: grp.clone(),
+                            description: format!("Grupo creado para carpeta {}", path),
+                        });
+                    }
+
+                    if *replace_inherited {
+                        if let Some(ref chain) = chain {
+                            let (target_unique, target_roles, parent_inh) =
+                                if let Some(last) = chain.last().filter(|a| !a.relative_path.is_empty())
+                                {
+                                    if last.has_unique_role_assignments {
+                                        let p_inh = FolderInheritanceSummary::from_ancestors(
+                                            &chain[..chain.len().saturating_sub(1)],
+                                            crate::i18n::Lang::Es,
+                                        );
+                                        (true, last.role_assignments.clone(), p_inh)
+                                    } else {
+                                        (
+                                            false,
+                                            Vec::new(),
+                                            FolderInheritanceSummary::from_ancestors(
+                                                chain,
+                                                crate::i18n::Lang::Es,
+                                            ),
+                                        )
+                                    }
                                 } else {
                                     (
                                         false,
                                         Vec::new(),
                                         FolderInheritanceSummary::from_ancestors(
-                                            &chain,
+                                            chain,
                                             crate::i18n::Lang::Es,
                                         ),
                                     )
-                                }
-                            } else {
-                                (
-                                    false,
-                                    Vec::new(),
-                                    FolderInheritanceSummary::from_ancestors(
-                                        &chain,
-                                        crate::i18n::Lang::Es,
-                                    ),
-                                )
-                            };
-                        let impact = analyze_permission_change_impact(
-                            target_unique,
-                            &target_roles,
-                            &parent_inh,
-                            group,
-                            role,
-                            *copy_parent_roles,
-                            *clear_subscopes,
-                        );
-                        for old_role in impact.conflicting_roles {
-                            q.push(StagingOp::RemoveFolderRole {
-                                site_url: site.clone(),
-                                library_title: library.clone(),
-                                relative_folder_path: path.clone(),
-                                principal_name: group.clone(),
-                                principal_type: principal_type.clone(),
-                                role_name: old_role,
-                            });
+                                };
+                            let impact = analyze_permission_change_impact(
+                                target_unique,
+                                &target_roles,
+                                &parent_inh,
+                                grp,
+                                role,
+                                *copy_parent_roles,
+                                *clear_subscopes,
+                            );
+                            for old_role in impact.conflicting_roles {
+                                q.push(StagingOp::RemoveFolderRole {
+                                    site_url: site.clone(),
+                                    library_title: library.clone(),
+                                    relative_folder_path: path.clone(),
+                                    principal_name: grp.clone(),
+                                    principal_type: principal_type.clone(),
+                                    role_name: old_role,
+                                });
+                            }
                         }
                     }
-                }
 
-                q.push(StagingOp::AssignFolderRole {
-                    site_url: site.clone(),
-                    library_title: library.clone(),
-                    relative_folder_path: path.clone(),
-                    principal_name: group.clone(),
-                    principal_type: principal_type.clone(),
-                    role_name: role.clone(),
-                    create_group_if_missing: *create_group,
-                });
+                    q.push(StagingOp::AssignFolderRole {
+                        site_url: site.clone(),
+                        library_title: library.clone(),
+                        relative_folder_path: path.clone(),
+                        principal_name: grp.clone(),
+                        principal_type: principal_type.clone(),
+                        role_name: role.clone(),
+                        create_group_if_missing: should_create_group,
+                    });
+                }
 
                 let report = executor
                     .apply_queue(&q, &actor_upn, site, site, "CLI", note.as_deref(), *dry_run)
@@ -1293,18 +1313,33 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                         });
                     }
                 }
-                q.push(StagingOp::RemoveFolderRole {
-                    site_url: site.clone(),
-                    library_title: library.clone(),
-                    relative_folder_path: path.clone(),
-                    principal_name: group.clone(),
-                    principal_type: principal_type.clone(),
-                    role_name: role.clone(),
-                });
+                for grp in group {
+                    q.push(StagingOp::RemoveFolderRole {
+                        site_url: site.clone(),
+                        library_title: library.clone(),
+                        relative_folder_path: path.clone(),
+                        principal_name: grp.clone(),
+                        principal_type: principal_type.clone(),
+                        role_name: role.clone(),
+                    });
+                }
                 let report = executor
                     .apply_queue(&q, &actor_upn, site, site, "CLI", note.as_deref(), *dry_run)
                     .await?;
                 print_execution_report(&report, format)?;
+            }
+            FoldersCommand::Roles { site } => {
+                let defs: Vec<_> = spo
+                    .get_role_definitions(site)
+                    .await?
+                    .into_iter()
+                    .filter(|rd| rd.role_type_kind != 1 && rd.role_type_kind != 7)
+                    .collect();
+                print_output(&defs, format, || {
+                    for rd in &defs {
+                        println!("- [{}] {} — {}", rd.id, rd.name, rd.description);
+                    }
+                })?;
             }
             FoldersCommand::ResetInheritance {
                 site,
@@ -1990,6 +2025,72 @@ mod tests {
             reset.command,
             Some(Commands::Folders {
                 action: FoldersCommand::ResetInheritance { dry_run: true, .. }
+            })
+        ));
+
+        let multi_grant = Cli::try_parse_from([
+            "spoiberia",
+            "folders",
+            "grant",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--path",
+            "01_Dir/Sub",
+            "--group",
+            "Grupo A",
+            "--group",
+            "Grupo B",
+            "--role",
+            "Editar",
+            "--no-create-group",
+        ])
+        .unwrap();
+        assert!(matches!(
+            multi_grant.command,
+            Some(Commands::Folders {
+                action: FoldersCommand::Grant {
+                    ref group,
+                    no_create_group: true,
+                    ..
+                }
+            }) if group == &vec!["Grupo A".to_string(), "Grupo B".to_string()]
+        ));
+
+        let multi_revoke = Cli::try_parse_from([
+            "spoiberia",
+            "folders",
+            "revoke",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--path",
+            "01_Dir/Sub",
+            "--group",
+            "Grupo A",
+            "--group",
+            "Grupo B",
+            "--role",
+            "Leer",
+        ])
+        .unwrap();
+        assert!(matches!(
+            multi_revoke.command,
+            Some(Commands::Folders {
+                action: FoldersCommand::Revoke { ref group, .. }
+            }) if group == &vec!["Grupo A".to_string(), "Grupo B".to_string()]
+        ));
+
+        let roles = Cli::try_parse_from([
+            "spoiberia",
+            "folders",
+            "roles",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+        ])
+        .unwrap();
+        assert!(matches!(
+            roles.command,
+            Some(Commands::Folders {
+                action: FoldersCommand::Roles { .. }
             })
         ));
     }

@@ -75,7 +75,10 @@ pub enum Modal {
         target_current_roles: Vec<FolderPermissionEntry>,
         inheritance: FolderInheritanceSummary,
         group_name: String,
-        role_idx: usize, // 0=Read, 1=Contribute, 2=Edit, 3=Full Control
+        available_groups: Vec<String>,
+        group_picker_idx: Option<usize>,
+        available_roles: Vec<String>,
+        role_idx: usize,
         copy_parent_roles: bool,
         replace_inherited_roles: bool,
         clear_subscopes: bool,
@@ -86,9 +89,12 @@ pub enum Modal {
         library_title: String,
         relative_folder_path: String,
         target_has_unique_roles: bool,
+        target_current_roles: Vec<FolderPermissionEntry>,
         inheritance: FolderInheritanceSummary,
         entries: Vec<(String, String, String)>, // (principal_title, principal_type, role_name)
+        available_roles: Vec<String>,
         selected_idx: usize,
+        add_picker: Option<FolderAddGroupPicker>,
     },
     ConfirmResetFolderInheritance {
         library_title: String,
@@ -112,6 +118,31 @@ pub enum Modal {
         target_url: String,
         typed_confirm: String,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderAccessStatus {
+    Active,
+    Added,
+    Changed,
+    Removed,
+}
+
+#[derive(Debug, Clone)]
+pub struct FolderAccessRow {
+    pub principal_name: String,
+    pub principal_type: String,
+    pub original_role: Option<String>,
+    pub effective_role: String,
+    pub status: FolderAccessStatus,
+}
+
+#[derive(Debug, Clone)]
+pub struct FolderAddGroupPicker {
+    pub filter: String,
+    pub available_groups: Vec<String>,
+    pub selected_group_idx: usize,
+    pub role_idx: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +312,7 @@ pub struct ScrollOffsets {
     pub tx_ops: std::cell::Cell<usize>,
     pub modal_users: std::cell::Cell<usize>,
     pub modal_folder_perms: std::cell::Cell<usize>,
+    pub modal_folder_add_group: std::cell::Cell<usize>,
     pub modal_group_roles: std::cell::Cell<usize>,
 }
 
@@ -435,6 +467,375 @@ impl App {
             roles,
             selected_idx: 0,
         };
+    }
+
+    pub fn available_folder_role_names(&self) -> Vec<String> {
+        let defs: Vec<String> = self
+            .site_role_definitions
+            .iter()
+            .filter(|rd| rd.role_type_kind != 1 && rd.role_type_kind != 7)
+            .map(|rd| rd.name.clone())
+            .collect();
+        if defs.is_empty() {
+            STANDARD_ROLES.iter().map(|r| (*r).to_string()).collect()
+        } else {
+            defs
+        }
+    }
+
+    pub fn open_grant_folder_permission_modal(
+        &mut self,
+        library_title: String,
+        relative_folder_path: String,
+        target_has_unique_roles: bool,
+        target_current_roles: Vec<FolderPermissionEntry>,
+        inheritance: FolderInheritanceSummary,
+    ) {
+        let available_groups: Vec<String> =
+            self.groups.iter().map(|g| g.title.clone()).collect();
+        let available_roles = self.available_folder_role_names();
+        let role_idx = available_roles
+            .iter()
+            .position(|r| matches!(r.trim().to_lowercase().as_str(), "edit" | "editar"))
+            .or_else(|| {
+                available_roles
+                    .iter()
+                    .position(|r| matches!(r.trim().to_lowercase().as_str(), "read" | "leer"))
+            })
+            .unwrap_or(0);
+
+        self.modal = Modal::GrantFolderPermission {
+            library_title,
+            relative_folder_path,
+            target_has_unique_roles,
+            target_current_roles,
+            inheritance,
+            group_name: String::new(),
+            available_groups,
+            group_picker_idx: None,
+            available_roles,
+            role_idx,
+            copy_parent_roles: true,
+            replace_inherited_roles: true,
+            clear_subscopes: false,
+            create_group_if_missing: true,
+            active_field: 0,
+        };
+    }
+
+    pub fn open_manage_folder_permissions_modal(&mut self) {
+        let Some((
+            lib_title,
+            rel_path,
+            target_has_unique_roles,
+            target_current_roles,
+            inheritance,
+        )) = self.target_folder_context()
+        else {
+            self.status_toast = Some((
+                self.lang
+                    .tr(
+                        "Selecciona primero una carpeta para gestionar sus permisos",
+                        "Select a folder first to manage its permissions",
+                    )
+                    .to_string(),
+                true,
+            ));
+            return;
+        };
+
+        let mut entries = Vec::new();
+        {
+            let source_entries = if target_has_unique_roles {
+                &target_current_roles
+            } else {
+                &inheritance.inherited_roles
+            };
+            for entry in source_entries {
+                for role in &entry.roles {
+                    entries.push((
+                        entry.principal_title.clone(),
+                        entry.principal_type.clone(),
+                        role.clone(),
+                    ));
+                }
+            }
+        }
+
+        self.scroll.modal_folder_perms.set(0);
+        let available_roles = self.available_folder_role_names();
+        self.modal = Modal::ManageFolderPermissions {
+            library_title: lib_title,
+            relative_folder_path: rel_path,
+            target_has_unique_roles,
+            target_current_roles,
+            inheritance,
+            entries,
+            available_roles,
+            selected_idx: 0,
+            add_picker: None,
+        };
+    }
+
+    pub fn folder_access_rows(
+        &self,
+        site_url: &str,
+        library_title: &str,
+        relative_folder_path: &str,
+        entries: &[(String, String, String)],
+    ) -> Vec<FolderAccessRow> {
+        let target_site = site_url.trim_end_matches('/');
+        let target_path = relative_folder_path.trim_matches('/');
+        let mut rows = Vec::new();
+
+        for (principal, ptype, orig_role) in entries {
+            let mut staged_assign: Option<String> = None;
+            let mut staged_remove = false;
+
+            for op in &self.staging.ops {
+                match op {
+                    StagingOp::AssignFolderRole {
+                        site_url: s,
+                        library_title: l,
+                        relative_folder_path: p,
+                        principal_name: pr,
+                        role_name: r,
+                        ..
+                    } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                        && l.eq_ignore_ascii_case(library_title)
+                        && p.trim_matches('/').eq_ignore_ascii_case(target_path)
+                        && pr.eq_ignore_ascii_case(principal) =>
+                    {
+                        staged_assign = Some(r.clone());
+                    }
+                    StagingOp::RemoveFolderRole {
+                        site_url: s,
+                        library_title: l,
+                        relative_folder_path: p,
+                        principal_name: pr,
+                        role_name: r,
+                        ..
+                    } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                        && l.eq_ignore_ascii_case(library_title)
+                        && p.trim_matches('/').eq_ignore_ascii_case(target_path)
+                        && pr.eq_ignore_ascii_case(principal)
+                        && r.eq_ignore_ascii_case(orig_role) =>
+                    {
+                        staged_remove = true;
+                    }
+                    _ => {}
+                }
+            }
+
+            let (status, effective_role) = if let Some(new_role) = staged_assign {
+                (FolderAccessStatus::Changed, new_role)
+            } else if staged_remove {
+                (FolderAccessStatus::Removed, orig_role.clone())
+            } else {
+                (FolderAccessStatus::Active, orig_role.clone())
+            };
+
+            rows.push(FolderAccessRow {
+                principal_name: principal.clone(),
+                principal_type: ptype.clone(),
+                original_role: Some(orig_role.clone()),
+                effective_role,
+                status,
+            });
+        }
+
+        for (principal, ptype, role_name) in
+            self.staging
+                .pending_folder_role_additions(site_url, library_title, relative_folder_path)
+        {
+            if !entries
+                .iter()
+                .any(|(p, _, _)| p.eq_ignore_ascii_case(&principal))
+            {
+                rows.push(FolderAccessRow {
+                    principal_name: principal,
+                    principal_type: ptype,
+                    original_role: None,
+                    effective_role: role_name,
+                    status: FolderAccessStatus::Added,
+                });
+            }
+        }
+
+        rows
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn stage_folder_group_role_change(
+        &mut self,
+        library_title: &str,
+        relative_folder_path: &str,
+        target_has_unique_roles: bool,
+        principal_name: &str,
+        principal_type: &str,
+        original_role: Option<&str>,
+        new_role: &str,
+    ) {
+        let Some(site_url) = self.current_site.as_ref().map(|s| s.url.clone()) else {
+            return;
+        };
+        let target_site = site_url.trim_end_matches('/');
+        let target_path = relative_folder_path.trim_matches('/');
+
+        self.staging.ops.retain(|op| {
+            !matches!(
+                op,
+                StagingOp::AssignFolderRole {
+                    site_url: s,
+                    library_title: l,
+                    relative_folder_path: p,
+                    principal_name: pr,
+                    ..
+                }
+                | StagingOp::RemoveFolderRole {
+                    site_url: s,
+                    library_title: l,
+                    relative_folder_path: p,
+                    principal_name: pr,
+                    ..
+                } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                    && l.eq_ignore_ascii_case(library_title)
+                    && p.trim_matches('/').eq_ignore_ascii_case(target_path)
+                    && pr.eq_ignore_ascii_case(principal_name)
+            )
+        });
+
+        if original_role.is_some_and(|orig| orig.eq_ignore_ascii_case(new_role)) {
+            return;
+        }
+
+        if !target_has_unique_roles {
+            self.staging.push(StagingOp::BreakFolderInheritance {
+                site_url: site_url.clone(),
+                library_title: library_title.to_string(),
+                relative_folder_path: relative_folder_path.to_string(),
+                copy_parent_roles: true,
+                clear_subscopes: false,
+            });
+        }
+        if let Some(orig) = original_role {
+            self.staging.push(StagingOp::RemoveFolderRole {
+                site_url: site_url.clone(),
+                library_title: library_title.to_string(),
+                relative_folder_path: relative_folder_path.to_string(),
+                principal_name: principal_name.to_string(),
+                principal_type: principal_type.to_string(),
+                role_name: orig.to_string(),
+            });
+        }
+        let group_exists = self
+            .groups
+            .iter()
+            .any(|g| g.title.eq_ignore_ascii_case(principal_name));
+        self.staging.push(StagingOp::AssignFolderRole {
+            site_url,
+            library_title: library_title.to_string(),
+            relative_folder_path: relative_folder_path.to_string(),
+            principal_name: principal_name.to_string(),
+            principal_type: principal_type.to_string(),
+            role_name: new_role.to_string(),
+            create_group_if_missing: original_role.is_none() && !group_exists,
+        });
+    }
+
+    pub fn stage_folder_group_toggle_remove(
+        &mut self,
+        library_title: &str,
+        relative_folder_path: &str,
+        target_has_unique_roles: bool,
+        row: &FolderAccessRow,
+    ) {
+        let Some(site_url) = self.current_site.as_ref().map(|s| s.url.clone()) else {
+            return;
+        };
+        let target_site = site_url.trim_end_matches('/');
+        let target_path = relative_folder_path.trim_matches('/');
+
+        if row.original_role.is_none() {
+            self.staging.ops.retain(|op| {
+                !matches!(
+                    op,
+                    StagingOp::AssignFolderRole {
+                        site_url: s,
+                        library_title: l,
+                        relative_folder_path: p,
+                        principal_name: pr,
+                        ..
+                    } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                        && l.eq_ignore_ascii_case(library_title)
+                        && p.trim_matches('/').eq_ignore_ascii_case(target_path)
+                        && pr.eq_ignore_ascii_case(&row.principal_name)
+                )
+            });
+            return;
+        }
+
+        if row.status == FolderAccessStatus::Removed {
+            self.staging.ops.retain(|op| {
+                !matches!(
+                    op,
+                    StagingOp::RemoveFolderRole {
+                        site_url: s,
+                        library_title: l,
+                        relative_folder_path: p,
+                        principal_name: pr,
+                        ..
+                    } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                        && l.eq_ignore_ascii_case(library_title)
+                        && p.trim_matches('/').eq_ignore_ascii_case(target_path)
+                        && pr.eq_ignore_ascii_case(&row.principal_name)
+                )
+            });
+            return;
+        }
+
+        self.staging.ops.retain(|op| {
+            !matches!(
+                op,
+                StagingOp::AssignFolderRole {
+                    site_url: s,
+                    library_title: l,
+                    relative_folder_path: p,
+                    principal_name: pr,
+                    ..
+                }
+                | StagingOp::RemoveFolderRole {
+                    site_url: s,
+                    library_title: l,
+                    relative_folder_path: p,
+                    principal_name: pr,
+                    ..
+                } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                    && l.eq_ignore_ascii_case(library_title)
+                    && p.trim_matches('/').eq_ignore_ascii_case(target_path)
+                    && pr.eq_ignore_ascii_case(&row.principal_name)
+            )
+        });
+
+        if !target_has_unique_roles {
+            self.staging.push(StagingOp::BreakFolderInheritance {
+                site_url: site_url.clone(),
+                library_title: library_title.to_string(),
+                relative_folder_path: relative_folder_path.to_string(),
+                copy_parent_roles: true,
+                clear_subscopes: false,
+            });
+        }
+        if let Some(ref orig_role) = row.original_role {
+            self.staging.push(StagingOp::RemoveFolderRole {
+                site_url,
+                library_title: library_title.to_string(),
+                relative_folder_path: relative_folder_path.to_string(),
+                principal_name: row.principal_name.clone(),
+                principal_type: row.principal_type.clone(),
+                role_name: orig_role.clone(),
+            });
+        }
     }
 
     pub fn selected_library(&self) -> Option<&SpoLibrary> {

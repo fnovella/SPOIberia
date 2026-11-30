@@ -1,6 +1,8 @@
 use super::centered_rect;
-use super::widgets::render_scrollable_list;
-use crate::app::{App, Modal, SyncMenuScope, STANDARD_ROLES};
+use super::widgets::{render_scrollable_list, render_scrollable_table};
+use crate::app::{
+    App, FolderAccessStatus, FolderAddGroupPicker, Modal, SyncMenuScope, STANDARD_ROLES,
+};
 use crate::i18n::Lang;
 use crate::models::{
     analyze_permission_change_impact, DirectoryUser, FolderInheritanceSummary,
@@ -10,7 +12,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, List, ListItem, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, Clear, List, ListItem, Paragraph, Row, Table, Wrap},
     Frame,
 };
 use std::collections::HashSet;
@@ -57,6 +59,9 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             target_current_roles,
             inheritance,
             group_name,
+            available_groups,
+            group_picker_idx,
+            available_roles,
             role_idx,
             copy_parent_roles,
             replace_inherited_roles,
@@ -72,6 +77,9 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             target_current_roles,
             inheritance,
             group_name,
+            available_groups,
+            *group_picker_idx,
+            available_roles,
             *role_idx,
             *copy_parent_roles,
             *replace_inherited_roles,
@@ -85,7 +93,10 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             target_has_unique_roles,
             inheritance,
             entries,
+            available_roles,
             selected_idx,
+            add_picker,
+            ..
         } => draw_manage_folder_permissions_modal(
             f,
             app,
@@ -94,7 +105,9 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             *target_has_unique_roles,
             inheritance,
             entries,
+            available_roles,
             *selected_idx,
+            add_picker.as_ref(),
         ),
         Modal::ConfirmResetFolderInheritance {
             library_title,
@@ -153,7 +166,8 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  Backspace/u Subir un nivel en el árbol de carpetas"),
             Line::from("  n / b       Crear nueva carpeta en nivel actual (n) o nueva biblioteca (b)"),
             Line::from("  o / O       Abrir menú Sync SharePoint / Accesos OneDrive en biblioteca (o) o sitio+bibs (O)"),
-            Line::from("  p / d / x   Asignar permiso (p), revocar rol (d) o restaurar herencia (x)"),
+            Line::from("  p / d       Gestionar permisos de carpeta (←/→ nivel, a añadir grupo, d quitar)"),
+            Line::from("  P / x       Permisos avanzados con opciones de herencia (P) o restaurar herencia (x)"),
             Line::from("  i / e       Importar matriz de carpetas/permisos CSV/JSON (i) o exportar (e)"),
             Line::from(""),
             Line::from("• Staging y Transacciones SQLite (Pestaña 4 / Global):"),
@@ -189,7 +203,8 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  Backspace/u Go up one level in folder tree"),
             Line::from("  n / b       Create new folder in current level (n) or new library (b)"),
             Line::from("  o / O       Open SharePoint Sync / OneDrive Shortcuts menu for library (o) or site+libs (O)"),
-            Line::from("  p / d / x   Grant permission (p), revoke role (d), or reset inheritance (x)"),
+            Line::from("  p / d       Manage folder permissions (←/→ level, a add group, d remove)"),
+            Line::from("  P / x       Advanced inheritance options (P) or reset parent inheritance (x)"),
             Line::from("  i / e       Import folders/permissions CSV/JSON matrix (i) or export (e)"),
             Line::from(""),
             Line::from("• Staging & SQLite Transactions (Tab 4 / Global):"),
@@ -515,6 +530,9 @@ fn draw_grant_permission_modal(
     target_current_roles: &[FolderPermissionEntry],
     inheritance: &FolderInheritanceSummary,
     group_name: &str,
+    available_groups: &[String],
+    group_picker_idx: Option<usize>,
+    available_roles: &[String],
     role_idx: usize,
     copy_parent_roles: bool,
     replace_inherited_roles: bool,
@@ -524,7 +542,26 @@ fn draw_grant_permission_modal(
 ) {
     let area = centered_rect(82, 78, f.area());
     f.render_widget(Clear, area);
-    let role_name = STANDARD_ROLES.get(role_idx).copied().unwrap_or("Read");
+    let role_name = available_roles
+        .get(role_idx)
+        .map(|s| s.as_str())
+        .or_else(|| STANDARD_ROLES.get(role_idx).copied())
+        .unwrap_or("Read");
+    let roles_total = if available_roles.is_empty() {
+        STANDARD_ROLES.len()
+    } else {
+        available_roles.len()
+    };
+    let group_hint = if available_groups.is_empty() {
+        String::new()
+    } else if let Some(idx) = group_picker_idx {
+        format!(" [←/→ {}/{}]", idx + 1, available_groups.len())
+    } else {
+        match lang {
+            Lang::Es => format!(" (←/→ elegir de {} grupos)", available_groups.len()),
+            Lang::En => format!(" (←/→ pick from {} groups)", available_groups.len()),
+        }
+    };
     let impact = analyze_permission_change_impact(
         target_has_unique_roles,
         target_current_roles,
@@ -588,20 +625,30 @@ fn draw_grant_permission_modal(
         Line::from(Span::styled(
             match lang {
                 Lang::Es => format!(
-                    "  1. Grupo SharePoint (auto-crear si falta: {}): {}█",
-                    create_group_if_missing, group_name
+                    "  1. Grupo SharePoint (auto-crear={}): {}█{}",
+                    create_group_if_missing, group_name, group_hint
                 ),
                 Lang::En => format!(
-                    "  1. SharePoint Group (auto-create if missing: {}): {}█",
-                    create_group_if_missing, group_name
+                    "  1. SharePoint Group (auto-create={}): {}█{}",
+                    create_group_if_missing, group_name, group_hint
                 ),
             },
             field_style(0),
         )),
         Line::from(Span::styled(
             match lang {
-                Lang::Es => format!("  2. Nivel de Permiso (←/→ para cambiar): < {} >", role_name),
-                Lang::En => format!("  2. Permission Level (←/→ to change): < {} >", role_name),
+                Lang::Es => format!(
+                    "  2. Nivel de Permiso (←/→ para cambiar): < {} > [{}/{}]",
+                    role_name,
+                    role_idx + 1,
+                    roles_total
+                ),
+                Lang::En => format!(
+                    "  2. Permission Level (←/→ to change): < {} > [{}/{}]",
+                    role_name,
+                    role_idx + 1,
+                    roles_total
+                ),
             },
             field_style(1),
         )),
@@ -755,16 +802,18 @@ fn draw_manage_folder_permissions_modal(
     target_has_unique_roles: bool,
     inheritance: &FolderInheritanceSummary,
     entries: &[(String, String, String)],
+    available_roles: &[String],
     selected_idx: usize,
+    add_picker: Option<&FolderAddGroupPicker>,
 ) {
     let lang = app.lang;
-    let area = centered_rect(76, 66, f.area());
+    let area = centered_rect(86, 76, f.area());
     f.render_widget(Clear, area);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(5),
-            Constraint::Min(6),
+            Constraint::Length(4),
+            Constraint::Min(8),
             Constraint::Length(3),
         ])
         .split(area);
@@ -772,8 +821,8 @@ fn draw_manage_folder_permissions_modal(
     let note_line = if target_has_unique_roles {
         Line::from(Span::styled(
             lang.tr(
-                "  Esta carpeta tiene permisos únicos. Selecciona una asignación para revocarla:",
-                "  This folder has unique permissions. Select an assignment to revoke:",
+                "  Estado: Permisos ÚNICOS (herencia ya rota en esta carpeta)",
+                "  State: UNIQUE permissions (inheritance broken on this folder)",
             ),
             Style::default().fg(Color::Yellow),
         ))
@@ -781,11 +830,11 @@ fn draw_manage_folder_permissions_modal(
         Line::from(Span::styled(
             match lang {
                 Lang::Es => format!(
-                    "  ⚠ Hereda de '{}': revocar aquí romperá la herencia (CopyParentRoles=Sí) solo en esta carpeta.",
+                    "  Estado: Hereda de '{}' (cualquier cambio romperá la herencia con CopyParentRoles=Sí)",
                     inheritance.inherited_from_label
                 ),
                 Lang::En => format!(
-                    "  ⚠ Inherits from '{}': revoking here will break inheritance (CopyParentRoles=Yes) on this folder only.",
+                    "  State: Inherits from '{}' (any change breaks inheritance with CopyParentRoles=Yes)",
                     inheritance.inherited_from_label
                 ),
             },
@@ -802,49 +851,277 @@ fn draw_manage_folder_permissions_modal(
     ])
     .block(
         Block::default()
-            .title(lang.tr(" Revocar Permiso en Carpeta ", " Revoke Folder Permission "))
+            .title(lang.tr(" Gestionar Permisos de Carpeta ", " Manage Folder Permissions "))
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(Color::Yellow)),
     );
     f.render_widget(header, chunks[0]);
 
-    let items: Vec<ListItem<'_>> = entries
-        .iter()
-        .enumerate()
-        .map(|(idx, (principal, ptype, role))| {
-            let is_sel = idx == selected_idx;
-            let style = if is_sel {
-                Style::default()
-                    .bg(Color::Rgb(30, 58, 95))
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD)
+    if let Some(picker) = add_picker {
+        let picker_chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(4), Constraint::Min(4)])
+            .split(chunks[1]);
+
+        let role_name = available_roles
+            .get(picker.role_idx)
+            .map(|s| s.as_str())
+            .or_else(|| STANDARD_ROLES.get(picker.role_idx).copied())
+            .unwrap_or("Read");
+        let roles_total = if available_roles.is_empty() {
+            STANDARD_ROLES.len()
+        } else {
+            available_roles.len()
+        };
+
+        let controls = Paragraph::new(vec![
+            Line::from(vec![
+                Span::styled(
+                    lang.tr("  Filtrar o escribir grupo nuevo: ", "  Filter or type new group: "),
+                    Style::default().fg(Color::Cyan),
+                ),
+                Span::styled(
+                    format!("{}█", picker.filter),
+                    Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled(
+                    lang.tr("  Nivel de Acceso (←/→): ", "  Access Level (←/→): "),
+                    Style::default().fg(Color::Yellow),
+                ),
+                Span::styled(
+                    format!("< {} > [{}/{}]", role_name, picker.role_idx + 1, roles_total),
+                    Style::default().fg(Color::LightGreen).add_modifier(Modifier::BOLD),
+                ),
+            ]),
+        ])
+        .block(
+            Block::default()
+                .title(lang.tr(" Añadir Grupo a Carpeta ", " Add Group to Folder "))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(Color::Cyan)),
+        );
+        f.render_widget(controls, picker_chunks[0]);
+
+        let q = picker.filter.trim().to_lowercase();
+        let filtered: Vec<&String> = picker
+            .available_groups
+            .iter()
+            .filter(|g| q.is_empty() || g.to_lowercase().contains(&q))
+            .collect();
+
+        let mut items: Vec<ListItem<'_>> = filtered
+            .iter()
+            .enumerate()
+            .map(|(idx, grp)| {
+                let is_sel = idx == picker.selected_group_idx;
+                let style = if is_sel {
+                    Style::default()
+                        .bg(Color::Rgb(30, 58, 95))
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::White)
+                };
+                ListItem::new(Line::from(Span::styled(format!("  {}", grp), style)))
+            })
+            .collect();
+
+        if items.is_empty() {
+            let msg = if picker.filter.trim().is_empty() {
+                lang.tr(
+                    "  (Todos los grupos del sitio ya tienen acceso; escribe un nombre para crear uno nuevo)",
+                    "  (All site groups already have access; type a name to create a new one)",
+                )
+                .to_string()
             } else {
-                Style::default().fg(Color::White)
+                match lang {
+                    Lang::Es => format!(
+                        "  (Sin coincidencias — pulsa Enter para crear y añadir el grupo '{}')",
+                        picker.filter.trim()
+                    ),
+                    Lang::En => format!(
+                        "  (No matches — press Enter to create and add group '{}')",
+                        picker.filter.trim()
+                    ),
+                }
             };
-            ListItem::new(Line::from(Span::styled(
-                format!("  {} ({})  →  [{}]", principal, ptype, role),
-                style,
-            )))
-        })
-        .collect();
-    let list_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Cyan));
-    render_scrollable_list(
+            items.push(ListItem::new(Line::from(Span::styled(
+                msg,
+                Style::default().fg(Color::Yellow),
+            ))));
+        }
+
+        render_scrollable_list(
+            f,
+            List::new(items).block(
+                Block::default()
+                    .title(lang.tr(" Grupos Disponibles del Sitio ", " Available Site Groups "))
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(Color::DarkGray)),
+            ),
+            picker_chunks[1],
+            &app.scroll.modal_folder_add_group,
+            filtered.len().max(1),
+            picker.selected_group_idx,
+            true,
+        );
+
+        let footer = Paragraph::new(lang.tr(
+            " [↑/↓] Elegir Grupo | [←/→] Nivel de Acceso | [Escribe] Filtrar/Nuevo | [Enter] Añadir | [Esc] Volver",
+            " [↑/↓] Pick Group | [←/→] Access Level | [Type] Filter/New | [Enter] Add | [Esc] Back",
+        ))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(Color::Gray)),
+        );
+        f.render_widget(footer, chunks[2]);
+        return;
+    }
+
+    let site_url = app
+        .current_site
+        .as_ref()
+        .map(|s| s.url.as_str())
+        .unwrap_or("");
+    let rows = app.folder_access_rows(site_url, library_title, relative_folder_path, entries);
+
+    let table_header = Row::new(vec![
+        lang.tr("Estado", "Status"),
+        lang.tr("Grupo / Principal", "Group / Principal"),
+        lang.tr("Tipo", "Type"),
+        lang.tr("Nivel de Acceso (←/→)", "Access Level (←/→)"),
+    ])
+    .style(
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD),
+    )
+    .bottom_margin(1);
+
+    let table_rows: Vec<Row<'_>> = if rows.is_empty() {
+        vec![Row::new(vec![
+            "-".to_string(),
+            lang.tr(
+                "(Sin grupos asignados — pulsa 'a' para añadir)",
+                "(No assigned groups — press 'a' to add)",
+            )
+            .to_string(),
+            "-".to_string(),
+            "-".to_string(),
+        ])
+        .style(Style::default().fg(Color::DarkGray))]
+    } else {
+        rows.iter()
+            .enumerate()
+            .map(|(idx, r)| {
+                let is_sel = idx == selected_idx;
+                let bg = if is_sel {
+                    Color::Rgb(30, 58, 95)
+                } else {
+                    Color::Reset
+                };
+                let (status_label, mut style) = match r.status {
+                    FolderAccessStatus::Active => (
+                        lang.tr("Activo", "Active"),
+                        Style::default().fg(Color::White).bg(bg),
+                    ),
+                    FolderAccessStatus::Added => (
+                        lang.tr("[+ ALTA]", "[+ ADD]"),
+                        Style::default()
+                            .fg(Color::LightGreen)
+                            .bg(bg)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    FolderAccessStatus::Changed => (
+                        lang.tr("[~ CAMBIO]", "[~ EDIT]"),
+                        Style::default()
+                            .fg(Color::Yellow)
+                            .bg(bg)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    FolderAccessStatus::Removed => (
+                        lang.tr("[- BAJA]", "[- REMOVE]"),
+                        Style::default()
+                            .fg(Color::LightRed)
+                            .bg(bg)
+                            .add_modifier(Modifier::BOLD | Modifier::CROSSED_OUT),
+                    ),
+                };
+                if is_sel {
+                    style = style.add_modifier(Modifier::BOLD);
+                }
+
+                let role_cell = match r.status {
+                    FolderAccessStatus::Changed => {
+                        let orig = r.original_role.as_deref().unwrap_or("-");
+                        if is_sel {
+                            format!("< {} → {} >", orig, r.effective_role)
+                        } else {
+                            format!("{} → {}", orig, r.effective_role)
+                        }
+                    }
+                    FolderAccessStatus::Removed => r.effective_role.clone(),
+                    _ => {
+                        if is_sel {
+                            format!("< {} >", r.effective_role)
+                        } else {
+                            r.effective_role.clone()
+                        }
+                    }
+                };
+
+                Row::new(vec![
+                    status_label.to_string(),
+                    r.principal_name.clone(),
+                    r.principal_type.clone(),
+                    role_cell,
+                ])
+                .style(style)
+            })
+            .collect()
+    };
+
+    let table = Table::new(
+        table_rows,
+        [
+            Constraint::Length(12),
+            Constraint::Percentage(40),
+            Constraint::Length(18),
+            Constraint::Percentage(30),
+        ],
+    )
+    .header(table_header)
+    .block(
+        Block::default()
+            .title(match lang {
+                Lang::Es => format!(" Grupos con Acceso ({}) ", rows.len()),
+                Lang::En => format!(" Groups with Access ({}) ", rows.len()),
+            })
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(Color::Cyan)),
+    );
+
+    render_scrollable_table(
         f,
-        List::new(items).block(list_block),
+        table,
         chunks[1],
         &app.scroll.modal_folder_perms,
-        entries.len(),
+        rows.len().max(1),
         selected_idx,
         true,
     );
 
     let footer = Paragraph::new(lang.tr(
-        " [↑/↓] Mover | [Enter / d] Encolar revocación en Staging | [Esc] Cancelar",
-        " [↑/↓] Move | [Enter / d] Queue revocation in Staging | [Esc] Cancel",
+        " [↑/↓] Grupo | [←/→] Cambiar Nivel | [a] Añadir Grupo | [d] Quitar Grupo | [Esc] Cerrar",
+        " [↑/↓] Group | [←/→] Change Level | [a] Add Group | [d] Remove Group | [Esc] Close",
     ))
     .block(
         Block::default()

@@ -513,6 +513,90 @@ impl StagingQueue {
             .count()
     }
 
+    /// Return `Some(true)` if `AssignFolderRole` is staged, `Some(false)` if `RemoveFolderRole` is staged, or `None`.
+    pub fn folder_role_staging_state(
+        &self,
+        site_url: &str,
+        library_title: &str,
+        relative_folder_path: &str,
+        principal_name: &str,
+        role_name: &str,
+    ) -> Option<bool> {
+        let target_site = site_url.trim_end_matches('/');
+        let target_path = relative_folder_path.trim_matches('/');
+        for op in &self.ops {
+            match op {
+                StagingOp::AssignFolderRole {
+                    site_url: s,
+                    library_title: l,
+                    relative_folder_path: p,
+                    principal_name: pr,
+                    role_name: r,
+                    ..
+                } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                    && l.eq_ignore_ascii_case(library_title)
+                    && p.trim_matches('/').eq_ignore_ascii_case(target_path)
+                    && pr.eq_ignore_ascii_case(principal_name)
+                    && r.eq_ignore_ascii_case(role_name) =>
+                {
+                    return Some(true);
+                }
+                StagingOp::RemoveFolderRole {
+                    site_url: s,
+                    library_title: l,
+                    relative_folder_path: p,
+                    principal_name: pr,
+                    role_name: r,
+                    ..
+                } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                    && l.eq_ignore_ascii_case(library_title)
+                    && p.trim_matches('/').eq_ignore_ascii_case(target_path)
+                    && pr.eq_ignore_ascii_case(principal_name)
+                    && r.eq_ignore_ascii_case(role_name) =>
+                {
+                    return Some(false);
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Return pending `(principal_name, principal_type, role_name)` additions staged for a folder.
+    pub fn pending_folder_role_additions(
+        &self,
+        site_url: &str,
+        library_title: &str,
+        relative_folder_path: &str,
+    ) -> Vec<(String, String, String)> {
+        let target_site = site_url.trim_end_matches('/');
+        let target_path = relative_folder_path.trim_matches('/');
+        self.ops
+            .iter()
+            .filter_map(|op| match op {
+                StagingOp::AssignFolderRole {
+                    site_url: s,
+                    library_title: l,
+                    relative_folder_path: p,
+                    principal_name,
+                    principal_type,
+                    role_name,
+                    ..
+                } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                    && l.eq_ignore_ascii_case(library_title)
+                    && p.trim_matches('/').eq_ignore_ascii_case(target_path) =>
+                {
+                    Some((
+                        principal_name.clone(),
+                        principal_type.clone(),
+                        role_name.clone(),
+                    ))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn build_summary(&self) -> String {
         self.build_summary_for(crate::i18n::Lang::Es)
     }

@@ -389,8 +389,7 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("Enter", "Abrir"),
                 ("u", "Subir"),
                 ("n", "Carpeta"),
-                ("p", "Permiso"),
-                ("d", "Revocar"),
+                ("p/d", "Permisos"),
                 ("x", "Herencia"),
                 ("A", "APLICAR"),
                 ("?", "Ayuda"),
@@ -460,8 +459,7 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("Enter", "Open"),
                 ("u", "Up"),
                 ("n", "Folder"),
-                ("p", "Grant"),
-                ("d", "Revoke"),
+                ("p/d", "Perms"),
                 ("x", "Inherit"),
                 ("A", "APPLY"),
                 ("?", "Help"),
@@ -882,6 +880,9 @@ mod tests {
             target_current_roles: Vec::new(),
             inheritance: inh.clone(),
             group_name: "Members".to_string(),
+            available_groups: vec!["Members".to_string()],
+            group_picker_idx: Some(0),
+            available_roles: vec!["Read".to_string(), "Edit".to_string()],
             role_idx: 0,
             copy_parent_roles: true,
             replace_inherited_roles: true,
@@ -900,18 +901,23 @@ mod tests {
             library_title: "Documentos".to_string(),
             relative_folder_path: "01_Dir/Sub/Deep".to_string(),
             target_has_unique_roles: false,
+            target_current_roles: Vec::new(),
             inheritance: inh.clone(),
             entries: vec![(
                 "Members".to_string(),
                 "SharePointGroup".to_string(),
                 "Edit".to_string(),
             )],
+            available_roles: vec!["Read".to_string(), "Edit".to_string()],
             selected_idx: 0,
+            add_picker: None,
         };
         terminal.draw(|f| draw_ui(f, &app)).unwrap();
         let revoke_txt = buffer_text(terminal.backend().buffer());
-        assert!(revoke_txt.contains("Revoke Folder Permission"));
-        assert!(revoke_txt.contains("Members (SharePointGroup)"));
+        assert!(revoke_txt.contains("Manage Folder Permissions"));
+        assert!(revoke_txt.contains("Members"));
+        assert!(revoke_txt.contains("SharePointGroup"));
+        assert!(revoke_txt.contains("< Edit >"));
 
         app.modal = Modal::ConfirmResetFolderInheritance {
             library_title: "Documentos".to_string(),
@@ -1043,5 +1049,178 @@ mod tests {
         assert!(std_text.contains("x: Herencia"));
         assert!(std_text.contains("A: APLICAR"));
         assert!(std_text.contains("?: Ayuda"));
+    }
+
+    #[test]
+    fn test_manage_folder_permissions_revoke_and_add_group_flow() {
+        use crate::models::{GroupKind, SpoFolder, SpoGroup, SpoLibrary, SpoRoleDefinition};
+        use crate::tui_input::handle_key_event;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::LibrariesAndFolders;
+        app.focus = PaneFocus::Right;
+        app.current_site = Some(SpoSite {
+            title: "Sitio".to_string(),
+            url: "https://contoso.sharepoint.com/sites/Sitio".to_string(),
+            description: None,
+            role: SiteRole::Owner,
+            is_site_admin: true,
+        });
+        app.libraries = vec![SpoLibrary {
+            id: "lib1".to_string(),
+            title: "Documents".to_string(),
+            item_count: 1,
+            server_relative_url: "/sites/Sitio/Shared Documents".to_string(),
+            is_default_documents: true,
+            exclude_from_offline_client: false,
+            views_total: 1,
+            views_hiding_shortcut: 0,
+            views_hiding_sync: 0,
+            shortcut_button_hidden: false,
+        }];
+        app.groups = vec![
+            SpoGroup {
+                id: 1,
+                title: "Site Members".to_string(),
+                description: String::new(),
+                owner_title: "Owner".to_string(),
+                kind: GroupKind::AssociatedMember,
+                permission_levels: vec!["Edit".to_string()],
+            },
+            SpoGroup {
+                id: 2,
+                title: "Finance Readers".to_string(),
+                description: String::new(),
+                owner_title: "Owner".to_string(),
+                kind: GroupKind::Custom,
+                permission_levels: vec!["Read".to_string()],
+            },
+        ];
+        app.site_role_definitions = vec![
+            SpoRoleDefinition {
+                id: 1,
+                name: "Leer".to_string(),
+                description: String::new(),
+                role_type_kind: 2,
+            },
+            SpoRoleDefinition {
+                id: 2,
+                name: "Editar".to_string(),
+                description: String::new(),
+                role_type_kind: 4,
+            },
+        ];
+        app.folders = vec![SpoFolder {
+            name: "Finance".to_string(),
+            relative_path: "Finance".to_string(),
+            server_relative_url: "/sites/Sitio/Shared Documents/Finance".to_string(),
+            item_count: 0,
+            item_id: Some(10),
+            has_unique_role_assignments: true,
+            role_assignments: vec![FolderPermissionEntry {
+                principal_id: 1,
+                principal_title: "Site Members".to_string(),
+                principal_login_name: "Site Members".to_string(),
+                principal_type: "SharePointGroup".to_string(),
+                roles: vec!["Edit".to_string()],
+            }],
+        }];
+
+        // Open ManageFolderPermissions with 'p'
+        handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
+        );
+        assert!(matches!(app.modal, Modal::ManageFolderPermissions { .. }));
+
+        // Change access level on "Site Members" from Edit -> Leer using Left arrow
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(
+            app.staging.folder_role_staging_state(
+                "https://contoso.sharepoint.com/sites/Sitio",
+                "Documents",
+                "Finance",
+                "Site Members",
+                "Leer"
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            app.staging.folder_role_staging_state(
+                "https://contoso.sharepoint.com/sites/Sitio",
+                "Documents",
+                "Finance",
+                "Site Members",
+                "Edit"
+            ),
+            Some(false)
+        );
+
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let changed_txt = buffer_text(terminal.backend().buffer());
+        assert!(changed_txt.contains("[~ CAMBIO]"));
+        assert!(changed_txt.contains("Site Members"));
+        assert!(changed_txt.contains("Edit → Leer"));
+
+        // Revoke "Site Members" with 'd' -> becomes [- BAJA]
+        handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
+        );
+        assert!(matches!(app.modal, Modal::ManageFolderPermissions { .. }));
+        assert_eq!(
+            app.staging.folder_role_staging_state(
+                "https://contoso.sharepoint.com/sites/Sitio",
+                "Documents",
+                "Finance",
+                "Site Members",
+                "Edit"
+            ),
+            Some(false)
+        );
+
+        // Press 'a' inside ManageFolderPermissions -> opens inline add group picker
+        handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
+        );
+        assert!(matches!(
+            app.modal,
+            Modal::ManageFolderPermissions {
+                add_picker: Some(_),
+                ..
+            }
+        ));
+
+        // Select "Finance Readers" (only remaining group, idx 0), cycle Left to "Leer", press Enter
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            app.modal,
+            Modal::ManageFolderPermissions {
+                add_picker: None,
+                ..
+            }
+        ));
+        assert_eq!(
+            app.staging.folder_role_staging_state(
+                "https://contoso.sharepoint.com/sites/Sitio",
+                "Documents",
+                "Finance",
+                "Finance Readers",
+                "Leer"
+            ),
+            Some(true)
+        );
+
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let final_txt = buffer_text(terminal.backend().buffer());
+        assert!(final_txt.contains("[+ ALTA]"));
+        assert!(final_txt.contains("Finance Readers"));
+        assert!(final_txt.contains("[- BAJA]"));
     }
 }
