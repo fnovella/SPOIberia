@@ -335,6 +335,9 @@ fn handle_tab_groups_keys(app: &mut App, key: KeyEvent) {
                 kind: TextInputKind::CreateSharePointGroup,
             };
         }
+        KeyCode::Char('p') => {
+            app.open_manage_group_site_roles_modal();
+        }
         KeyCode::Char('r') => {
             if let Some(site_url) = app.current_site.as_ref().map(|s| s.url.clone()) {
                 app.trigger_reload_workspace(&site_url);
@@ -940,6 +943,83 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
                         },
                         false,
                     ));
+                }
+            }
+            _ => {}
+        },
+        Modal::ManageGroupSiteRoles {
+            group_title,
+            roles,
+            selected_idx,
+            ..
+        } => match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                app.modal = Modal::None;
+            }
+            KeyCode::Down
+            | KeyCode::Char('j')
+            | KeyCode::Up
+            | KeyCode::Char('k')
+            | KeyCode::PageDown
+            | KeyCode::PageUp
+            | KeyCode::Home
+            | KeyCode::End => {
+                if !roles.is_empty() {
+                    *selected_idx = move_list_index(*selected_idx, roles.len(), key.code);
+                }
+            }
+            KeyCode::Char(' ') | KeyCode::Enter => {
+                if let (Some((role_name, _, currently_assigned)), Some(site_url)) = (
+                    roles.get(*selected_idx).cloned(),
+                    app.current_site.as_ref().map(|s| s.url.clone()),
+                ) {
+                    let effective = app
+                        .staging
+                        .site_role_staging_state(&site_url, group_title, &role_name)
+                        .unwrap_or(currently_assigned);
+                    if effective {
+                        app.staging.push(StagingOp::RemoveSiteRole {
+                            site_url: site_url.clone(),
+                            group_title: group_title.clone(),
+                            role_name: role_name.clone(),
+                        });
+                    } else {
+                        app.staging.push(StagingOp::AssignSiteRole {
+                            site_url: site_url.clone(),
+                            group_title: group_title.clone(),
+                            role_name: role_name.clone(),
+                        });
+                    }
+                    let new_state = app
+                        .staging
+                        .site_role_staging_state(&site_url, group_title, &role_name);
+                    let msg = match (new_state, app.lang) {
+                        (Some(true), Lang::Es) => format!(
+                            "Encolado asignar '{}' al grupo '{}'. Pulsa 'A' para Aplicar.",
+                            role_name, group_title
+                        ),
+                        (Some(true), Lang::En) => format!(
+                            "Queued granting '{}' to group '{}'. Press 'A' to Apply.",
+                            role_name, group_title
+                        ),
+                        (Some(false), Lang::Es) => format!(
+                            "Encolado revocar '{}' del grupo '{}'. Pulsa 'A' para Aplicar.",
+                            role_name, group_title
+                        ),
+                        (Some(false), Lang::En) => format!(
+                            "Queued revoking '{}' from group '{}'. Press 'A' to Apply.",
+                            role_name, group_title
+                        ),
+                        (None, Lang::Es) => format!(
+                            "Cancelado cambio pendiente de '{}' en '{}' (neutralizado en Staging).",
+                            role_name, group_title
+                        ),
+                        (None, Lang::En) => format!(
+                            "Cancelled pending '{}' change on '{}' (neutralized in Staging).",
+                            role_name, group_title
+                        ),
+                    };
+                    app.status_toast = Some((msg, false));
                 }
             }
             _ => {}

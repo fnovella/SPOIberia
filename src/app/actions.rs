@@ -190,6 +190,7 @@ impl App {
         self.focus = PaneFocus::Left;
         self.groups.clear();
         self.group_members.clear();
+        self.site_role_definitions.clear();
         self.libraries.clear();
         self.current_folder_path.clear();
         self.folder_ancestors.clear();
@@ -215,13 +216,19 @@ impl App {
         let preferred_folder_path = self.current_folder_path.clone();
 
         tokio::spawn(async move {
-            let (groups_res, libs_res, web_sync_res) = tokio::join!(
+            let (groups_res, libs_res, web_sync_res, role_defs_res) = tokio::join!(
                 spo.get_site_groups(&url),
                 spo.get_document_libraries(&url),
-                spo.get_web_offline_sync(&url)
+                spo.get_web_offline_sync(&url),
+                spo.get_role_definitions(&url)
             );
             match groups_res {
                 Ok(groups) => {
+                    let role_definitions = role_defs_res
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|rd| rd.role_type_kind != 1 && rd.role_type_kind != 7)
+                        .collect();
                     let target_group_id = resolve_target_group_id(&groups, preferred_group_id);
                     let initial_members = if let Some(grp_id) = target_group_id {
                         spo.get_group_members(&url, grp_id)
@@ -271,6 +278,7 @@ impl App {
                         initial_folders,
                         transactions,
                         site_exclude_from_offline_client,
+                        role_definitions,
                     });
                 }
                 Err(e) => {

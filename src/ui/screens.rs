@@ -303,7 +303,8 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
         .iter()
         .enumerate()
         .map(|(idx, g)| {
-            let pending_cnt = app.staging.count_for_group(site_url, g.id);
+            let pending_cnt = app.staging.count_for_group(site_url, g.id)
+                + app.staging.count_site_role_ops_for_group(site_url, &g.title);
             let pending_tag = if pending_cnt > 0 {
                 format!(" (*{})", pending_cnt)
             } else {
@@ -352,11 +353,11 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
     let groups_block = Block::default()
         .title(match app.lang {
             Lang::Es => format!(
-                " Grupos del Sitio ({}) [g: Nuevo Grupo] ",
+                " Grupos del Sitio ({}) [g: Nuevo Grupo | p: Permisos] ",
                 app.groups.len()
             ),
             Lang::En => format!(
-                " Site Groups ({}) [g: New Group] ",
+                " Site Groups ({}) [g: New Group | p: Perms] ",
                 app.groups.len()
             ),
         })

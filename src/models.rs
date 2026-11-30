@@ -424,6 +424,11 @@ pub enum StagingOp {
         group_title: String,
         role_name: String,
     },
+    RemoveSiteRole {
+        site_url: String,
+        group_title: String,
+        role_name: String,
+    },
     ServerSideCopy {
         source_site_url: String,
         target_site_url: String,
@@ -496,6 +501,7 @@ impl StagingOp {
             StagingOp::RemoveFolderRole { .. } => "REMOVE_FOLDER_ROLE",
             StagingOp::ResetFolderInheritance { .. } => "RESET_INHERITANCE",
             StagingOp::AssignSiteRole { .. } => "ASSIGN_SITE_ROLE",
+            StagingOp::RemoveSiteRole { .. } => "REMOVE_SITE_ROLE",
             StagingOp::ServerSideCopy { .. } => "COPY_SERVER_SIDE_ITEM",
             StagingOp::SetSiteOfflineSync { .. } => "SET_SITE_OFFLINE_SYNC",
             StagingOp::SetLibraryOfflineSync { .. } => "SET_LIBRARY_OFFLINE_SYNC",
@@ -519,6 +525,7 @@ impl StagingOp {
             | StagingOp::RemoveFolderRole { site_url, .. }
             | StagingOp::ResetFolderInheritance { site_url, .. }
             | StagingOp::AssignSiteRole { site_url, .. }
+            | StagingOp::RemoveSiteRole { site_url, .. }
             | StagingOp::SetSiteOfflineSync { site_url, .. }
             | StagingOp::SetLibraryOfflineSync { site_url, .. }
             | StagingOp::SetLibraryOneDriveShortcuts { site_url, .. }
@@ -741,6 +748,28 @@ impl StagingOp {
                 Lang::En,
             ) => format!(
                 "[+SitioRol] Grant '{}' to group '{}' on site",
+                role_name, group_title
+            ),
+            (
+                StagingOp::RemoveSiteRole {
+                    group_title,
+                    role_name,
+                    ..
+                },
+                Lang::Es,
+            ) => format!(
+                "[-] Revocar permiso de sitio '{}' al grupo '{}'",
+                role_name, group_title
+            ),
+            (
+                StagingOp::RemoveSiteRole {
+                    group_title,
+                    role_name,
+                    ..
+                },
+                Lang::En,
+            ) => format!(
+                "[-] Revoke site role '{}' from group '{}'",
                 role_name, group_title
             ),
             (
@@ -1001,6 +1030,11 @@ pub enum ReversePayload {
         previous_assignments: Vec<FolderPermissionEntry>,
     },
     RemoveSiteRoleAssignment {
+        site_url: String,
+        principal_id: i64,
+        role_def_id: i64,
+    },
+    RestoreSiteRoleAssignment {
         site_url: String,
         principal_id: i64,
         role_def_id: i64,

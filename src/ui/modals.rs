@@ -44,6 +44,12 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             marked_identifiers,
             *searching,
         ),
+        Modal::ManageGroupSiteRoles {
+            group_title,
+            roles,
+            selected_idx,
+            ..
+        } => draw_manage_group_site_roles_modal(f, app, group_title, roles, *selected_idx),
         Modal::GrantFolderPermission {
             library_title,
             relative_folder_path,
@@ -140,6 +146,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  a           Buscar usuario en el directorio M365 y encolar alta en el grupo"),
             Line::from("  d / Supr    Encolar baja del usuario seleccionado del grupo"),
             Line::from("  g           Crear nuevo grupo de SharePoint en el sitio"),
+            Line::from("  p           Editar niveles de permiso del grupo en el sitio (Leer, Editar, ...)"),
             Line::from(""),
             Line::from("• Módulo 2 — Bibliotecas, Carpetas y Sync Offline (Pestaña 2):"),
             Line::from("  Enter       Entrar en carpeta seleccionada (o subir si '..' está seleccionado)"),
@@ -175,6 +182,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  a           Search user in M365 directory and queue addition to group"),
             Line::from("  d / Del     Queue removal of selected user from group"),
             Line::from("  g           Create new SharePoint group on site"),
+            Line::from("  p           Edit site permission levels for the selected group (Read, Edit, ...)"),
             Line::from(""),
             Line::from("• Module 2 — Libraries, Folders & Offline Sync (Tab 2):"),
             Line::from("  Enter       Open selected folder (or go up when '..' is selected)"),
@@ -233,6 +241,148 @@ fn draw_text_input_modal(f: &mut Frame<'_>, lang: Lang, title: &str, prompt: &st
 }
 
 #[allow(clippy::too_many_arguments)]
+fn draw_manage_group_site_roles_modal(
+    f: &mut Frame<'_>,
+    app: &App,
+    group_title: &str,
+    roles: &[(String, String, bool)],
+    selected_idx: usize,
+) {
+    let lang = app.lang;
+    let area = centered_rect(76, 65, f.area());
+    f.render_widget(Clear, area);
+
+    let outer = Block::default()
+        .title(match lang {
+            Lang::Es => format!(" Niveles de Permiso del Grupo '{}' ", group_title),
+            Lang::En => format!(" Permission Levels for Group '{}' ", group_title),
+        })
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Cyan));
+
+    let inner = outer.inner(area);
+    f.render_widget(outer, area);
+
+    let parts = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(2), Constraint::Min(5)])
+        .split(inner);
+
+    let header = Paragraph::new(vec![
+        Line::from(Span::styled(
+            match lang {
+                Lang::Es => format!(
+                    " Grupo: {} — Marca o desmarca niveles de permiso a nivel de sitio:",
+                    group_title
+                ),
+                Lang::En => format!(
+                    " Group: {} — Toggle site-level permission levels:",
+                    group_title
+                ),
+            },
+            Style::default().fg(Color::Yellow),
+        )),
+        Line::from(Span::styled(
+            lang.tr(
+                " [↑/↓] Mover | [Espacio / Enter] Alternar en Staging | [Esc] Cerrar",
+                " [↑/↓] Move | [Space / Enter] Toggle in Staging | [Esc] Close",
+            ),
+            Style::default().fg(Color::Gray),
+        )),
+    ]);
+    f.render_widget(header, parts[0]);
+
+    let site_url = app
+        .current_site
+        .as_ref()
+        .map(|s| s.url.as_str())
+        .unwrap_or("");
+
+    let items: Vec<ListItem<'_>> = roles
+        .iter()
+        .enumerate()
+        .map(|(idx, (role_name, desc, currently_assigned))| {
+            let staged = app
+                .staging
+                .site_role_staging_state(site_url, group_title, role_name);
+            let is_sel = idx == selected_idx;
+            let bg = if is_sel {
+                Color::Rgb(30, 58, 95)
+            } else {
+                Color::Reset
+            };
+
+            let (tag, tag_style) = match staged {
+                Some(true) => (
+                    "[+ STAGED]",
+                    Style::default()
+                        .fg(Color::LightGreen)
+                        .bg(bg)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Some(false) => (
+                    "[- STAGED]",
+                    Style::default()
+                        .fg(Color::LightRed)
+                        .bg(bg)
+                        .add_modifier(Modifier::BOLD | Modifier::CROSSED_OUT),
+                ),
+                None if *currently_assigned => (
+                    lang.tr("[✓ ACTIVO]", "[✓ ACTIVE]"),
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .bg(bg)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                None => (
+                    "[        ]",
+                    Style::default().fg(Color::DarkGray).bg(bg),
+                ),
+            };
+
+            let name_style = if staged == Some(false) {
+                Style::default()
+                    .fg(Color::LightRed)
+                    .bg(bg)
+                    .add_modifier(Modifier::CROSSED_OUT)
+            } else {
+                Style::default()
+                    .fg(Color::White)
+                    .bg(bg)
+                    .add_modifier(if is_sel {
+                        Modifier::BOLD
+                    } else {
+                        Modifier::empty()
+                    })
+            };
+
+            let mut spans = vec![
+                Span::styled(format!(" {} ", tag), tag_style),
+                Span::styled(format!("{:<22}", role_name), name_style),
+            ];
+            if !desc.is_empty() {
+                let short_desc: String = desc.chars().take(48).collect();
+                spans.push(Span::styled(
+                    format!(" — {}", short_desc),
+                    Style::default().fg(Color::Gray).bg(bg),
+                ));
+            }
+            ListItem::new(Line::from(spans))
+        })
+        .collect();
+
+    render_scrollable_list(
+        f,
+        List::new(items).block(Block::default().borders(Borders::TOP).border_style(Style::default().fg(Color::DarkGray))),
+        parts[1],
+        &app.scroll.modal_group_roles,
+        roles.len(),
+        selected_idx,
+        true,
+    );
+}
+
 fn draw_add_user_modal(
     f: &mut Frame<'_>,
     app: &App,

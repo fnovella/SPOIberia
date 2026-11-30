@@ -5,8 +5,8 @@ use crate::db::Database;
 use crate::i18n::Lang;
 use crate::models::{
     DirectoryUser, FolderAncestorInfo, FolderInheritanceSummary,
-    FolderPermissionEntry, SpoFolder, SpoGroup, SpoLibrary, SpoSite, SpoUser, StagingOp,
-    TransactionOpRecord, TransactionRecord,
+    FolderPermissionEntry, SpoFolder, SpoGroup, SpoLibrary, SpoRoleDefinition, SpoSite, SpoUser,
+    StagingOp, TransactionOpRecord, TransactionRecord,
 };
 use crate::staging::{ExecutionReport, StagingQueue};
 use std::collections::HashSet;
@@ -61,6 +61,12 @@ pub enum Modal {
         selected_idx: usize,
         marked_identifiers: HashSet<String>,
         searching: bool,
+    },
+    ManageGroupSiteRoles {
+        group_id: i64,
+        group_title: String,
+        roles: Vec<(String, String, bool)>, // (role_name, description, currently_assigned_in_sp)
+        selected_idx: usize,
     },
     GrantFolderPermission {
         library_title: String,
@@ -144,6 +150,7 @@ pub enum AsyncEvent {
         initial_folders: Vec<SpoFolder>,
         transactions: Vec<TransactionRecord>,
         site_exclude_from_offline_client: Option<bool>,
+        role_definitions: Vec<SpoRoleDefinition>,
     },
     GroupMembersLoaded {
         group_id: i64,
@@ -229,6 +236,7 @@ pub struct App {
     pub group_members: Vec<SpoUser>,
     pub selected_member_idx: usize,
     pub pane_filter: String,
+    pub site_role_definitions: Vec<SpoRoleDefinition>,
 
     // Tab 2: Libraries & Folders state
     pub libraries: Vec<SpoLibrary>,
@@ -273,6 +281,7 @@ pub struct ScrollOffsets {
     pub tx_ops: std::cell::Cell<usize>,
     pub modal_users: std::cell::Cell<usize>,
     pub modal_folder_perms: std::cell::Cell<usize>,
+    pub modal_group_roles: std::cell::Cell<usize>,
 }
 
 impl App {
@@ -330,6 +339,7 @@ impl App {
             group_members: Vec::new(),
             selected_member_idx: 0,
             pane_filter: String::new(),
+            site_role_definitions: Vec::new(),
             libraries: Vec::new(),
             selected_library_idx: 0,
             current_folder_path: String::new(),
@@ -381,6 +391,50 @@ impl App {
 
     pub fn selected_group(&self) -> Option<&SpoGroup> {
         self.groups.get(self.selected_group_idx)
+    }
+
+    pub fn open_manage_group_site_roles_modal(&mut self) {
+        let Some(grp) = self.selected_group().cloned() else {
+            return;
+        };
+
+        let mut roles: Vec<(String, String, bool)> = if !self.site_role_definitions.is_empty() {
+            self.site_role_definitions
+                .iter()
+                .filter(|rd| rd.role_type_kind != 1 && rd.role_type_kind != 7)
+                .map(|rd| {
+                    let assigned = grp
+                        .permission_levels
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(&rd.name));
+                    (rd.name.clone(), rd.description.clone(), assigned)
+                })
+                .collect()
+        } else {
+            STANDARD_ROLES
+                .iter()
+                .map(|r| {
+                    let assigned = grp
+                        .permission_levels
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(r));
+                    ((*r).to_string(), String::new(), assigned)
+                })
+                .collect()
+        };
+
+        for perm in &grp.permission_levels {
+            if !roles.iter().any(|(name, _, _)| name.eq_ignore_ascii_case(perm)) {
+                roles.push((perm.clone(), String::new(), true));
+            }
+        }
+
+        self.modal = Modal::ManageGroupSiteRoles {
+            group_id: grp.id,
+            group_title: grp.title,
+            roles,
+            selected_idx: 0,
+        };
     }
 
     pub fn selected_library(&self) -> Option<&SpoLibrary> {
@@ -580,8 +634,10 @@ impl App {
                 initial_folders,
                 transactions,
                 site_exclude_from_offline_client,
+                role_definitions,
             } => {
                 self.busy_message = None;
+                self.site_role_definitions = role_definitions;
                 self.groups = groups;
                 self.selected_group_idx = loaded_group_id
                     .and_then(|id| self.groups.iter().position(|g| g.id == id))
@@ -876,6 +932,7 @@ mod tests {
             initial_folders: Vec::new(),
             transactions: Vec::new(),
             site_exclude_from_offline_client: None,
+            role_definitions: Vec::new(),
         });
 
         assert_eq!(app.selected_group_idx, 2);
@@ -897,6 +954,7 @@ mod tests {
             initial_folders: Vec::new(),
             transactions: Vec::new(),
             site_exclude_from_offline_client: None,
+            role_definitions: Vec::new(),
         });
 
         assert_eq!(app.selected_group_idx, 0);

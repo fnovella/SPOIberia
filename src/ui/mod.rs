@@ -4,7 +4,7 @@ mod widgets;
 
 pub use widgets::sync_scroll_offset;
 
-use crate::app::{App, Modal, Screen, WorkspaceTab};
+use crate::app::{App, Modal, PaneFocus, Screen, WorkspaceTab};
 use crate::i18n::Lang;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
@@ -15,14 +15,21 @@ use ratatui::{
 };
 
 pub fn draw_ui(f: &mut Frame<'_>, app: &App) {
+    let area = f.area();
+    let inner_width = area.width.saturating_sub(2) as usize;
+    let footer_lines = build_footer_lines(app, inner_width);
+    let footer_height = (footer_lines.len() as u16 + 2)
+        .clamp(3, 6)
+        .min(area.height.saturating_sub(6).max(3));
+
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3), // Top header bar
-            Constraint::Min(10),   // Main content area
-            Constraint::Length(3), // Bottom status & keybindings bar
+            Constraint::Length(3),             // Top header bar
+            Constraint::Min(6),                // Main content area
+            Constraint::Length(footer_height), // Bottom status & keybindings bar
         ])
-        .split(f.area());
+        .split(area);
 
     draw_header(f, app, chunks[0]);
 
@@ -32,7 +39,7 @@ pub fn draw_ui(f: &mut Frame<'_>, app: &App) {
         Screen::SiteWorkspace => screens::draw_site_workspace(f, app, chunks[1]),
     }
 
-    draw_footer(f, app, chunks[2]);
+    draw_footer(f, footer_lines, chunks[2]);
 
     if !matches!(app.modal, Modal::None) {
         modals::draw_modal(f, app);
@@ -139,87 +146,351 @@ fn draw_header(f: &mut Frame<'_>, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(line).block(block), area);
 }
 
-fn draw_footer(f: &mut Frame<'_>, app: &App, area: Rect) {
-    let status_line = if let Some(ref busy) = app.busy_message {
-        Line::from(vec![
+fn draw_footer(f: &mut Frame<'_>, lines: Vec<Line<'static>>, area: Rect) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::DarkGray));
+    f.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn build_footer_lines(app: &App, inner_width: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let max_text_width = inner_width.saturating_sub(2).max(12);
+
+    if let Some(ref busy) = app.busy_message {
+        let prefix = app.lang.tr(" ⏳ PROCESANDO: ", " ⏳ PROCESSING: ");
+        let prefix_chars = prefix.chars().count();
+        let avail = inner_width.saturating_sub(prefix_chars + 1).max(8);
+        let wrapped = wrap_status_text(busy, avail, 1);
+        let text = wrapped.into_iter().next().unwrap_or_default();
+        lines.push(Line::from(vec![
             Span::styled(
-                app.lang.tr(" ⏳ PROCESANDO: ", " ⏳ PROCESSING: "),
+                prefix,
                 Style::default()
                     .fg(Color::Black)
                     .bg(Color::Yellow)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(format!(" {} ", busy), Style::default().fg(Color::Yellow)),
-        ])
+            Span::styled(format!(" {}", text), Style::default().fg(Color::Yellow)),
+        ]));
     } else if let Some((ref msg, is_err)) = app.status_toast {
         let color = if is_err {
             Color::LightRed
         } else {
             Color::LightGreen
         };
-        Line::from(vec![
-            Span::styled(
-                format!(" {} ", msg),
+        for chunk in wrap_status_text(msg, max_text_width, 2) {
+            lines.push(Line::from(Span::styled(
+                format!(" {}", chunk),
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(" │ "),
-            Span::styled(context_help_keys(app), Style::default().fg(Color::Gray)),
-        ])
-    } else {
-        Line::from(Span::styled(
-            format!(" {}", context_help_keys(app)),
-            Style::default().fg(Color::Gray),
-        ))
-    };
+            )));
+        }
+    }
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::DarkGray));
-    f.render_widget(Paragraph::new(status_line).block(block), area);
+    let items = context_help_items(app);
+    lines.extend(wrap_shortcut_lines(&items, inner_width));
+    lines
 }
 
-fn context_help_keys(app: &App) -> &'static str {
+fn wrap_status_text(text: &str, max_width: usize, max_lines: usize) -> Vec<String> {
+    if max_width == 0 || max_lines == 0 {
+        return Vec::new();
+    }
+    let clean = text.trim();
+    if clean.is_empty() {
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut current_len = 0usize;
+    let mut truncated = false;
+
+    for word in clean.split_whitespace() {
+        let word_len = word.chars().count();
+        if current.is_empty() {
+            if word_len <= max_width {
+                current.push_str(word);
+                current_len = word_len;
+            } else {
+                let take = max_width.saturating_sub(1);
+                let mut part: String = word.chars().take(take).collect();
+                part.push('…');
+                out.push(part);
+                if out.len() >= max_lines {
+                    return out;
+                }
+            }
+        } else if current_len + 1 + word_len <= max_width {
+            current.push(' ');
+            current.push_str(word);
+            current_len += 1 + word_len;
+        } else {
+            out.push(current);
+            if out.len() >= max_lines {
+                truncated = true;
+                current = String::new();
+                break;
+            }
+            if word_len <= max_width {
+                current = word.to_string();
+                current_len = word_len;
+            } else {
+                let take = max_width.saturating_sub(1);
+                let mut part: String = word.chars().take(take).collect();
+                part.push('…');
+                out.push(part);
+                if out.len() >= max_lines {
+                    return out;
+                }
+                current = String::new();
+                current_len = 0;
+            }
+        }
+    }
+
+    if !current.is_empty() {
+        out.push(current);
+    }
+
+    if truncated {
+        if let Some(last) = out.last_mut() {
+            let len = last.chars().count();
+            if len >= max_width {
+                let mut trimmed: String = last.chars().take(max_width.saturating_sub(1)).collect();
+                trimmed.push('…');
+                *last = trimmed;
+            } else if !last.ends_with('…') {
+                last.push('…');
+            }
+        }
+    }
+
+    out
+}
+
+fn wrap_shortcut_lines(
+    items: &[(&'static str, &'static str)],
+    inner_width: usize,
+) -> Vec<Line<'static>> {
+    let max_w = inner_width.max(16);
+    let mut lines = Vec::new();
+    let mut spans: Vec<Span<'static>> = vec![Span::raw(" ")];
+    let mut cur_len = 1usize;
+
+    for &(key, label) in items {
+        let seg_len = key.chars().count() + 2 + label.chars().count();
+        let sep_len = if cur_len > 1 { 3 } else { 0 }; // " │ "
+
+        if cur_len > 1 && cur_len + sep_len + seg_len > max_w {
+            lines.push(Line::from(spans));
+            spans = vec![Span::raw(" ")];
+            cur_len = 1;
+        }
+
+        if cur_len > 1 {
+            spans.push(Span::styled(" │ ", Style::default().fg(Color::DarkGray)));
+            cur_len += 3;
+        }
+
+        spans.push(Span::styled(
+            key,
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled(
+            format!(": {}", label),
+            Style::default().fg(Color::Gray),
+        ));
+        cur_len += seg_len;
+    }
+
+    if cur_len > 1 {
+        lines.push(Line::from(spans));
+    }
+
+    lines
+}
+
+fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
     match (app.screen, app.lang) {
-        (Screen::Auth, Lang::Es) => {
-            "Escribe tu correo M365 | Enter: Login Navegador | F2 / Ctrl+D: Device Code | Esc: Salir"
-        }
-        (Screen::Auth, Lang::En) => {
-            "Type your M365 email | Enter: Browser Sign-In | F2 / Ctrl+D: Device Code | Esc: Quit"
-        }
-        (Screen::SiteSelector, Lang::Es) => {
-            "↑/↓: Mover | Enter: Abrir Sitio | /: Filtrar | s: Buscar en Tenant | u: URL Manual | c: Fijar Origen Clon | r: Recargar | ?: Ayuda | q: Salir"
-        }
-        (Screen::SiteSelector, Lang::En) => {
-            "↑/↓: Move | Enter: Open Site | /: Filter | s: Search Tenant | u: Manual URL | c: Set Clone Source | r: Reload | ?: Help | q: Quit"
-        }
-        (Screen::SiteWorkspace, Lang::Es) => match app.tab {
-            WorkspaceTab::GroupsAndUsers => {
-                "Tab/←/→: Cambiar Panel | a: Asignar Usuario | d: Remover Usuario | g: Crear Grupo | O: Menú Sync/OneDrive Sitio | A: APLICAR Staging | H: Historial/Rollback | Esc: Sitios"
-            }
-            WorkspaceTab::LibrariesAndFolders => {
-                "Tab/←/→: Panel | Enter: Abrir | Backspace/u: Subir | n: Nueva | p: Permiso | d: Revocar | x: Herencia | o/O: Sync | A: APLICAR"
-            }
-            WorkspaceTab::CloneSite => {
-                "↑/↓: Mover Opción | Espacio: Activar/Desactivar | s: Cambiar URL Origen | Enter: Generar Plan en Staging | A: APLICAR | Esc: Sitios"
-            }
-            WorkspaceTab::StagingAndHistory => {
-                "Tab/←/→: Staging vs Historial | A: APLICAR Staging | R: Revertir Transacción | r: Revertir Op | d: Quitar de Staging | X: Vaciar Staging"
-            }
+        (Screen::Auth, Lang::Es) => vec![
+            ("Correo", "Escribir M365"),
+            ("Enter", "Login Navegador"),
+            ("F2/Ctrl+D", "Device Code"),
+            ("Esc", "Salir"),
+        ],
+        (Screen::Auth, Lang::En) => vec![
+            ("Email", "Type M365"),
+            ("Enter", "Browser Login"),
+            ("F2/Ctrl+D", "Device Code"),
+            ("Esc", "Quit"),
+        ],
+        (Screen::SiteSelector, Lang::Es) => vec![
+            ("↑/↓", "Mover"),
+            ("Enter", "Abrir"),
+            ("/", "Filtrar"),
+            ("s", "Buscar Tenant"),
+            ("u", "URL"),
+            ("c", "Origen Clon"),
+            ("r", "Recargar"),
+            ("?", "Ayuda"),
+            ("q", "Salir"),
+        ],
+        (Screen::SiteSelector, Lang::En) => vec![
+            ("↑/↓", "Move"),
+            ("Enter", "Open"),
+            ("/", "Filter"),
+            ("s", "Search Tenant"),
+            ("u", "URL"),
+            ("c", "Clone Src"),
+            ("r", "Reload"),
+            ("?", "Help"),
+            ("q", "Quit"),
+        ],
+        (Screen::SiteWorkspace, Lang::Es) => match (app.tab, app.focus) {
+            (WorkspaceTab::GroupsAndUsers, PaneFocus::Left) => vec![
+                ("Tab", "Panel"),
+                ("g", "Grupo"),
+                ("p", "Perms"),
+                ("a", "Alta"),
+                ("d", "Baja"),
+                ("O", "Sync Sitio"),
+                ("A", "APLICAR"),
+                ("H", "Historial"),
+                ("?", "Ayuda"),
+                ("Esc", "Sitios"),
+            ],
+            (WorkspaceTab::GroupsAndUsers, PaneFocus::Right) => vec![
+                ("Tab", "Panel"),
+                ("a", "Alta"),
+                ("d", "Baja"),
+                ("p", "Perms"),
+                ("g", "Grupo"),
+                ("r", "Recargar"),
+                ("A", "APLICAR"),
+                ("H", "Historial"),
+                ("?", "Ayuda"),
+                ("Esc", "Sitios"),
+            ],
+            (WorkspaceTab::LibrariesAndFolders, PaneFocus::Left) => vec![
+                ("Tab", "Carpetas"),
+                ("o/O", "Sync"),
+                ("b", "Nueva Bib"),
+                ("i/e", "CSV/JSON"),
+                ("A", "APLICAR"),
+                ("?", "Ayuda"),
+                ("Esc", "Sitios"),
+            ],
+            (WorkspaceTab::LibrariesAndFolders, PaneFocus::Right) => vec![
+                ("Tab", "Bibs"),
+                ("Enter", "Abrir"),
+                ("u", "Subir"),
+                ("n", "Carpeta"),
+                ("p", "Permiso"),
+                ("d", "Revocar"),
+                ("x", "Herencia"),
+                ("A", "APLICAR"),
+                ("?", "Ayuda"),
+            ],
+            (WorkspaceTab::CloneSite, _) => vec![
+                ("↑/↓", "Opción"),
+                ("Espacio", "Alternar"),
+                ("s", "URL Origen"),
+                ("b", "Carpeta Base"),
+                ("Enter", "Planificar"),
+                ("A", "APLICAR"),
+                ("?", "Ayuda"),
+                ("Esc", "Sitios"),
+            ],
+            (WorkspaceTab::StagingAndHistory, PaneFocus::Left) => vec![
+                ("Tab", "Historial"),
+                ("A", "APLICAR"),
+                ("d", "Quitar"),
+                ("X", "Vaciar"),
+                ("?", "Ayuda"),
+                ("Esc", "Sitios"),
+            ],
+            (WorkspaceTab::StagingAndHistory, PaneFocus::Right) => vec![
+                ("Tab", "Staging"),
+                ("R", "Revertir Tx"),
+                ("r", "Revertir Op"),
+                ("?", "Ayuda"),
+                ("Esc", "Sitios"),
+            ],
         },
-        (Screen::SiteWorkspace, Lang::En) => match app.tab {
-            WorkspaceTab::GroupsAndUsers => {
-                "Tab/←/→: Switch Pane | a: Add User | d: Remove User | g: New Group | O: Site Sync/OneDrive Menu | A: APPLY Staging | H: History/Rollback | Esc: Sites"
-            }
-            WorkspaceTab::LibrariesAndFolders => {
-                "Tab/←/→: Pane | Enter: Open | Backspace/u: Up | n: Folder | p: Grant | d: Revoke | x: Inherit | o/O: Sync | A: APPLY"
-            }
-            WorkspaceTab::CloneSite => {
-                "↑/↓: Move Option | Space: Toggle | s: Set Source URL | Enter: Generate Staging Plan | A: APPLY | Esc: Sites"
-            }
-            WorkspaceTab::StagingAndHistory => {
-                "Tab/←/→: Staging vs History | A: APPLY Staging | R: Revert Transaction | r: Revert Op | d: Remove Item | X: Clear Staging"
-            }
+        (Screen::SiteWorkspace, Lang::En) => match (app.tab, app.focus) {
+            (WorkspaceTab::GroupsAndUsers, PaneFocus::Left) => vec![
+                ("Tab", "Pane"),
+                ("g", "New Group"),
+                ("p", "Perms"),
+                ("a", "Add User"),
+                ("d", "Remove"),
+                ("O", "Site Sync"),
+                ("A", "APPLY"),
+                ("H", "History"),
+                ("?", "Help"),
+                ("Esc", "Sites"),
+            ],
+            (WorkspaceTab::GroupsAndUsers, PaneFocus::Right) => vec![
+                ("Tab", "Pane"),
+                ("a", "Add User"),
+                ("d", "Remove"),
+                ("p", "Perms"),
+                ("g", "New Group"),
+                ("r", "Reload"),
+                ("A", "APPLY"),
+                ("H", "History"),
+                ("?", "Help"),
+                ("Esc", "Sites"),
+            ],
+            (WorkspaceTab::LibrariesAndFolders, PaneFocus::Left) => vec![
+                ("Tab", "Folders"),
+                ("o/O", "Sync"),
+                ("b", "New Lib"),
+                ("i/e", "CSV/JSON"),
+                ("A", "APPLY"),
+                ("?", "Help"),
+                ("Esc", "Sites"),
+            ],
+            (WorkspaceTab::LibrariesAndFolders, PaneFocus::Right) => vec![
+                ("Tab", "Libs"),
+                ("Enter", "Open"),
+                ("u", "Up"),
+                ("n", "Folder"),
+                ("p", "Grant"),
+                ("d", "Revoke"),
+                ("x", "Inherit"),
+                ("A", "APPLY"),
+                ("?", "Help"),
+            ],
+            (WorkspaceTab::CloneSite, _) => vec![
+                ("↑/↓", "Option"),
+                ("Space", "Toggle"),
+                ("s", "Source URL"),
+                ("b", "Base Folder"),
+                ("Enter", "Plan"),
+                ("A", "APPLY"),
+                ("?", "Help"),
+                ("Esc", "Sites"),
+            ],
+            (WorkspaceTab::StagingAndHistory, PaneFocus::Left) => vec![
+                ("Tab", "History"),
+                ("A", "APPLY"),
+                ("d", "Remove"),
+                ("X", "Clear"),
+                ("?", "Help"),
+                ("Esc", "Sites"),
+            ],
+            (WorkspaceTab::StagingAndHistory, PaneFocus::Right) => vec![
+                ("Tab", "Staging"),
+                ("R", "Revert Tx"),
+                ("r", "Revert Op"),
+                ("?", "Help"),
+                ("Esc", "Sites"),
+            ],
         },
     }
 }
@@ -316,9 +587,9 @@ mod tests {
 
         app.selected_site_idx = 18;
         terminal.draw(|f| draw_ui(f, &app)).unwrap();
-        assert_eq!(app.scroll.sites.get(), 13);
+        assert_eq!(app.scroll.sites.get(), 14);
         let rendered = buffer_text(terminal.backend().buffer());
-        assert!(rendered.contains("Site 13"));
+        assert!(rendered.contains("Site 14"));
         assert!(rendered.contains("Site 18"));
         assert!(!rendered.contains("Site 00"));
         assert!(!rendered.contains("Site 19"));
@@ -338,7 +609,7 @@ mod tests {
         let right_col_small_again = right_column_symbols(terminal.backend().buffer());
         assert!(right_col_small_again.contains('▲'));
         assert!(right_col_small_again.contains('▼'));
-        assert_eq!(app.scroll.sites.get(), 13);
+        assert_eq!(app.scroll.sites.get(), 14);
     }
 
     #[test]
@@ -651,5 +922,126 @@ mod tests {
         let reset_txt = buffer_text(terminal.backend().buffer());
         assert!(reset_txt.contains("Reset Folder Inheritance"));
         assert!(reset_txt.contains("Will resume inheriting permissions from: 01_Dir"));
+    }
+
+    #[test]
+    fn test_manage_group_site_roles_modal_and_staging() {
+        use crate::models::{GroupKind, SpoGroup, SpoRoleDefinition};
+        use crate::tui_input::handle_key_event;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::GroupsAndUsers;
+        app.current_site = Some(SpoSite {
+            title: "Sitio".to_string(),
+            url: "https://contoso.sharepoint.com/sites/Sitio".to_string(),
+            description: None,
+            role: SiteRole::Owner,
+            is_site_admin: true,
+        });
+        app.groups = vec![SpoGroup {
+            id: 7,
+            title: "Equipo".to_string(),
+            description: String::new(),
+            owner_title: "Owner".to_string(),
+            kind: GroupKind::Custom,
+            permission_levels: vec!["Leer".to_string()],
+        }];
+        app.site_role_definitions = vec![
+            SpoRoleDefinition {
+                id: 1,
+                name: "Leer".to_string(),
+                description: "Ver páginas y descargar documentos".to_string(),
+                role_type_kind: 2,
+            },
+            SpoRoleDefinition {
+                id: 2,
+                name: "Editar".to_string(),
+                description: "Agregar, editar y eliminar listas".to_string(),
+                role_type_kind: 4,
+            },
+        ];
+
+        // Press 'p' to open the group permissions modal
+        handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
+        );
+        assert!(matches!(app.modal, Modal::ManageGroupSiteRoles { .. }));
+
+        // Toggle 'Leer' (currently assigned) -> queues RemoveSiteRole
+        handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
+        );
+        assert_eq!(
+            app.staging.site_role_staging_state(
+                "https://contoso.sharepoint.com/sites/Sitio",
+                "Equipo",
+                "Leer"
+            ),
+            Some(false)
+        );
+
+        // Move down to 'Editar' and toggle -> queues AssignSiteRole
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
+        );
+        assert_eq!(
+            app.staging.site_role_staging_state(
+                "https://contoso.sharepoint.com/sites/Sitio",
+                "Equipo",
+                "Editar"
+            ),
+            Some(true)
+        );
+
+        let backend = TestBackend::new(110, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("Niveles de Permiso del Grupo 'Equipo'"));
+        assert!(text.contains("[- STAGED]"));
+        assert!(text.contains("[+ STAGED]"));
+        assert!(text.contains("Leer"));
+        assert!(text.contains("Editar"));
+    }
+
+    #[test]
+    fn test_footer_wraps_shortcuts_and_separates_toast_on_narrow_terminal() {
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::GroupsAndUsers;
+        app.focus = PaneFocus::Left;
+        app.status_toast = Some((
+            "Encolado asignar 'Editar' al grupo 'Equipo'. Pulsa 'A' para Aplicar.".to_string(),
+            false,
+        ));
+
+        // Narrow terminal (80x24): toast and all shortcuts should wrap cleanly without clipping
+        let backend_narrow = TestBackend::new(80, 24);
+        let mut term_narrow = Terminal::new(backend_narrow).unwrap();
+        term_narrow.draw(|f| draw_ui(f, &app)).unwrap();
+        let narrow_text = buffer_text(term_narrow.backend().buffer());
+        assert!(narrow_text.contains("Encolado asignar 'Editar' al grupo 'Equipo'."));
+        assert!(narrow_text.contains("p: Perms"));
+        assert!(narrow_text.contains("A: APLICAR"));
+        assert!(narrow_text.contains("?: Ayuda"));
+        assert!(narrow_text.contains("Esc: Sitios"));
+
+        // Standard terminal (120x30) with Right pane focus in Tab 2
+        app.tab = WorkspaceTab::LibrariesAndFolders;
+        app.focus = PaneFocus::Right;
+        let backend_std = TestBackend::new(120, 30);
+        let mut term_std = Terminal::new(backend_std).unwrap();
+        term_std.draw(|f| draw_ui(f, &app)).unwrap();
+        let std_text = buffer_text(term_std.backend().buffer());
+        assert!(std_text.contains("Enter: Abrir"));
+        assert!(std_text.contains("x: Herencia"));
+        assert!(std_text.contains("A: APLICAR"));
+        assert!(std_text.contains("?: Ayuda"));
     }
 }

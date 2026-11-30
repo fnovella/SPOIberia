@@ -261,6 +261,50 @@ impl StagingQueue {
                     return;
                 }
             }
+            StagingOp::AssignSiteRole {
+                site_url,
+                group_title,
+                role_name,
+            } => {
+                let target_site = site_url.trim_end_matches('/');
+                if let Some(pos) = self.ops.iter().position(|existing| {
+                    matches!(
+                        existing,
+                        StagingOp::RemoveSiteRole {
+                            site_url: s,
+                            group_title: g,
+                            role_name: r,
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                            && g.eq_ignore_ascii_case(group_title)
+                            && r.eq_ignore_ascii_case(role_name)
+                    )
+                }) {
+                    self.ops.remove(pos);
+                    return;
+                }
+            }
+            StagingOp::RemoveSiteRole {
+                site_url,
+                group_title,
+                role_name,
+            } => {
+                let target_site = site_url.trim_end_matches('/');
+                if let Some(pos) = self.ops.iter().position(|existing| {
+                    matches!(
+                        existing,
+                        StagingOp::AssignSiteRole {
+                            site_url: s,
+                            group_title: g,
+                            role_name: r,
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                            && g.eq_ignore_ascii_case(group_title)
+                            && r.eq_ignore_ascii_case(role_name)
+                    )
+                }) {
+                    self.ops.remove(pos);
+                    return;
+                }
+            }
             _ => {}
         }
 
@@ -409,6 +453,66 @@ impl StagingQueue {
             .count()
     }
 
+    /// Return `Some(true)` if a site role assignment is pending for the group, `Some(false)` if a removal is pending, or `None`.
+    pub fn site_role_staging_state(
+        &self,
+        site_url: &str,
+        group_title: &str,
+        role_name: &str,
+    ) -> Option<bool> {
+        let target_site = site_url.trim_end_matches('/');
+        for op in &self.ops {
+            match op {
+                StagingOp::AssignSiteRole {
+                    site_url: s,
+                    group_title: g,
+                    role_name: r,
+                } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                    && g.eq_ignore_ascii_case(group_title)
+                    && r.eq_ignore_ascii_case(role_name) =>
+                {
+                    return Some(true);
+                }
+                StagingOp::RemoveSiteRole {
+                    site_url: s,
+                    group_title: g,
+                    role_name: r,
+                } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                    && g.eq_ignore_ascii_case(group_title)
+                    && r.eq_ignore_ascii_case(role_name) =>
+                {
+                    return Some(false);
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Count pending site-level role assignment/removal operations for a specific group.
+    pub fn count_site_role_ops_for_group(&self, site_url: &str, group_title: &str) -> usize {
+        let target_site = site_url.trim_end_matches('/');
+        self.ops
+            .iter()
+            .filter(|op| match op {
+                StagingOp::AssignSiteRole {
+                    site_url: s,
+                    group_title: g,
+                    ..
+                }
+                | StagingOp::RemoveSiteRole {
+                    site_url: s,
+                    group_title: g,
+                    ..
+                } => {
+                    s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                        && g.eq_ignore_ascii_case(group_title)
+                }
+                _ => false,
+            })
+            .count()
+    }
+
     pub fn build_summary(&self) -> String {
         self.build_summary_for(crate::i18n::Lang::Es)
     }
@@ -440,7 +544,8 @@ impl StagingQueue {
                 | StagingOp::AssignFolderRole { .. }
                 | StagingOp::RemoveFolderRole { .. }
                 | StagingOp::ResetFolderInheritance { .. }
-                | StagingOp::AssignSiteRole { .. } => perms += 1,
+                | StagingOp::AssignSiteRole { .. }
+                | StagingOp::RemoveSiteRole { .. } => perms += 1,
                 StagingOp::ServerSideCopy { .. } => copies += 1,
                 StagingOp::SetSiteOfflineSync { .. } | StagingOp::SetLibraryOfflineSync { .. } => {
                     sync_changes += 1
@@ -911,6 +1016,22 @@ impl TransactionExecutor {
                     role_def_id: role_def.id,
                 })
             }
+            StagingOp::RemoveSiteRole {
+                site_url,
+                group_title,
+                role_name,
+            } => {
+                let grp = self.spo.resolve_group(site_url, group_title).await?;
+                let role_def = self.spo.resolve_role_definition(site_url, role_name).await?;
+                self.spo
+                    .remove_site_role_assignment(site_url, grp.id, role_def.id)
+                    .await?;
+                Ok(ReversePayload::RestoreSiteRoleAssignment {
+                    site_url: site_url.clone(),
+                    principal_id: grp.id,
+                    role_def_id: role_def.id,
+                })
+            }
             StagingOp::ServerSideCopy {
                 source_site_url,
                 target_site_url,
@@ -1341,6 +1462,15 @@ impl TransactionExecutor {
                     .remove_site_role_assignment(site_url, *principal_id, *role_def_id)
                     .await
             }
+            ReversePayload::RestoreSiteRoleAssignment {
+                site_url,
+                principal_id,
+                role_def_id,
+            } => {
+                self.spo
+                    .add_site_role_assignment(site_url, *principal_id, *role_def_id)
+                    .await
+            }
             ReversePayload::RestoreSiteOfflineSync {
                 site_url,
                 previous_exclude_from_offline_client,
@@ -1581,5 +1711,53 @@ mod tests {
         });
         assert_eq!(q.len(), 1);
         assert!(q.build_summary().contains("1 permiso(s)"));
+    }
+
+    #[test]
+    fn test_staging_queue_site_role_neutralization() {
+        let mut q = StagingQueue::new();
+        let site = "https://contoso.sharepoint.com/sites/Test";
+
+        q.push(StagingOp::AssignSiteRole {
+            site_url: site.to_string(),
+            group_title: "Custom Group".to_string(),
+            role_name: "Editar".to_string(),
+        });
+        assert_eq!(
+            q.site_role_staging_state(site, "custom group", "editar"),
+            Some(true)
+        );
+        assert_eq!(q.count_site_role_ops_for_group(site, "Custom Group"), 1);
+        assert!(q.build_summary().contains("1 permiso(s)"));
+
+        // Opposite RemoveSiteRole cancels out AssignSiteRole
+        q.push(StagingOp::RemoveSiteRole {
+            site_url: format!("{}/", site),
+            group_title: "custom group".to_string(),
+            role_name: "editar".to_string(),
+        });
+        assert!(q.is_empty());
+        assert_eq!(q.site_role_staging_state(site, "Custom Group", "Editar"), None);
+        assert_eq!(q.count_site_role_ops_for_group(site, "Custom Group"), 0);
+
+        // Queueing RemoveSiteRole alone sets state to Some(false) and is cancelled by AssignSiteRole
+        q.push(StagingOp::RemoveSiteRole {
+            site_url: site.to_string(),
+            group_title: "Custom Group".to_string(),
+            role_name: "Leer".to_string(),
+        });
+        assert_eq!(
+            q.site_role_staging_state(site, "Custom Group", "Leer"),
+            Some(false)
+        );
+        assert_eq!(q.count_site_role_ops_for_group(site, "Custom Group"), 1);
+        assert!(q.build_summary_for(crate::i18n::Lang::En).contains("1 permission(s)"));
+
+        q.push(StagingOp::AssignSiteRole {
+            site_url: site.to_string(),
+            group_title: "Custom Group".to_string(),
+            role_name: "Leer".to_string(),
+        });
+        assert!(q.is_empty());
     }
 }
