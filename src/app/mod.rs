@@ -135,6 +135,7 @@ pub enum AsyncEvent {
     SingleSiteChecked(SpoSite),
     SiteWorkspaceLoaded {
         groups: Vec<SpoGroup>,
+        loaded_group_id: Option<i64>,
         initial_members: Vec<SpoUser>,
         libraries: Vec<SpoLibrary>,
         loaded_library_title: Option<String>,
@@ -570,6 +571,7 @@ impl App {
             }
             AsyncEvent::SiteWorkspaceLoaded {
                 groups,
+                loaded_group_id,
                 initial_members,
                 libraries,
                 loaded_library_title,
@@ -581,7 +583,13 @@ impl App {
             } => {
                 self.busy_message = None;
                 self.groups = groups;
+                self.selected_group_idx = loaded_group_id
+                    .and_then(|id| self.groups.iter().position(|g| g.id == id))
+                    .unwrap_or(0);
                 self.group_members = initial_members;
+                if self.selected_member_idx >= self.group_members.len() {
+                    self.selected_member_idx = 0;
+                }
                 self.libraries = libraries;
                 if let Some(ref title) = loaded_library_title {
                     if let Some(idx) = self
@@ -778,5 +786,120 @@ impl App {
                 self.status_toast = Some((format!("✗ {}", err), true));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::GroupKind;
+
+    fn make_test_app() -> App {
+        let tmp_cfg = std::env::temp_dir().join(format!(
+            "spoiberia-app-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_cfg);
+        std::env::set_var("SPOIBERIA_CONFIG_DIR", &tmp_cfg);
+
+        let auth = AuthManager::new().unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let graph = GraphClient::new(auth.clone()).unwrap();
+        let spo = SpoClient::new(auth.clone()).unwrap();
+        let app = App::new(auth, db, graph, spo, Lang::Es);
+        let _ = std::fs::remove_dir_all(&tmp_cfg);
+        app
+    }
+
+    fn sample_group(id: i64, title: &str) -> SpoGroup {
+        SpoGroup {
+            id,
+            title: title.to_string(),
+            description: String::new(),
+            owner_title: "Owner".to_string(),
+            kind: GroupKind::Custom,
+            permission_levels: vec!["Read".to_string()],
+        }
+    }
+
+    fn sample_user(id: i64, title: &str) -> SpoUser {
+        SpoUser {
+            id,
+            title: title.to_string(),
+            email: format!("{}@contoso.com", title.to_lowercase()),
+            login_name: format!("i:0#.f|membership|{}@contoso.com", title.to_lowercase()),
+            upn: Some(format!("{}@contoso.com", title.to_lowercase())),
+            is_site_admin: false,
+            principal_type: 1,
+        }
+    }
+
+    #[test]
+    fn test_resolve_target_group_id_preserves_preferred_and_falls_back() {
+        let groups = vec![
+            sample_group(10, "Owners"),
+            sample_group(20, "Members"),
+            sample_group(30, "Custom"),
+        ];
+
+        assert_eq!(actions::resolve_target_group_id(&groups, Some(30)), Some(30));
+        assert_eq!(actions::resolve_target_group_id(&groups, Some(999)), Some(10));
+        assert_eq!(actions::resolve_target_group_id(&groups, None), Some(10));
+        assert_eq!(actions::resolve_target_group_id(&[], Some(30)), None);
+    }
+
+    #[test]
+    fn test_site_workspace_loaded_preserves_selected_group_and_clamps_indices() {
+        let mut app = make_test_app();
+        app.selected_group_idx = 2;
+        app.selected_member_idx = 5;
+
+        let groups = vec![
+            sample_group(10, "Owners"),
+            sample_group(20, "Members"),
+            sample_group(30, "Custom"),
+        ];
+        let members = vec![sample_user(101, "Alice"), sample_user(102, "Bob")];
+
+        app.handle_async_event(AsyncEvent::SiteWorkspaceLoaded {
+            groups: groups.clone(),
+            loaded_group_id: Some(30),
+            initial_members: members.clone(),
+            libraries: Vec::new(),
+            loaded_library_title: None,
+            loaded_folder_path: String::new(),
+            initial_ancestors: Vec::new(),
+            initial_folders: Vec::new(),
+            transactions: Vec::new(),
+            site_exclude_from_offline_client: None,
+        });
+
+        assert_eq!(app.selected_group_idx, 2);
+        assert_eq!(app.selected_group().map(|g| g.id), Some(30));
+        assert_eq!(app.group_members.len(), 2);
+        assert_eq!(app.group_members[1].title, "Bob");
+        assert_eq!(app.selected_member_idx, 0);
+
+        // When loaded_group_id is missing or not found, selected_group_idx resets to 0
+        app.selected_member_idx = 1;
+        app.handle_async_event(AsyncEvent::SiteWorkspaceLoaded {
+            groups,
+            loaded_group_id: Some(999),
+            initial_members: members,
+            libraries: Vec::new(),
+            loaded_library_title: None,
+            loaded_folder_path: String::new(),
+            initial_ancestors: Vec::new(),
+            initial_folders: Vec::new(),
+            transactions: Vec::new(),
+            site_exclude_from_offline_client: None,
+        });
+
+        assert_eq!(app.selected_group_idx, 0);
+        assert_eq!(app.selected_member_idx, 1);
     }
 }

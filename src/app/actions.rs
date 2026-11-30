@@ -2,13 +2,22 @@ use crate::cloner::SiteClonerEngine;
 use crate::i18n::Lang;
 use crate::importer::MatrixImporter;
 use crate::models::{
-    CloneConfig, CloneMode, SpoSite,
+    CloneConfig, CloneMode, SpoGroup, SpoSite,
 };
 use crate::staging::TransactionExecutor;
 use std::path::PathBuf;
 
 
 use super::*;
+
+pub(super) fn resolve_target_group_id(
+    groups: &[SpoGroup],
+    preferred_group_id: Option<i64>,
+) -> Option<i64> {
+    preferred_group_id
+        .filter(|id| groups.iter().any(|g| g.id == *id))
+        .or_else(|| groups.first().map(|g| g.id))
+}
 
 impl App {
     pub fn trigger_browser_login(&mut self) {
@@ -201,6 +210,7 @@ impl App {
         let db = self.db.clone();
         let tx = self.tx_sender.clone();
         let url = site_url.to_string();
+        let preferred_group_id = self.selected_group().map(|g| g.id);
         let preferred_lib_title = self.selected_library().map(|l| l.title.clone());
         let preferred_folder_path = self.current_folder_path.clone();
 
@@ -212,8 +222,9 @@ impl App {
             );
             match groups_res {
                 Ok(groups) => {
-                    let initial_members = if let Some(first_grp) = groups.first() {
-                        spo.get_group_members(&url, first_grp.id)
+                    let target_group_id = resolve_target_group_id(&groups, preferred_group_id);
+                    let initial_members = if let Some(grp_id) = target_group_id {
+                        spo.get_group_members(&url, grp_id)
                             .await
                             .unwrap_or_default()
                     } else {
@@ -251,6 +262,7 @@ impl App {
                     let site_exclude_from_offline_client = web_sync_res.ok().map(|(_, ex)| ex);
                     let _ = tx.send(AsyncEvent::SiteWorkspaceLoaded {
                         groups,
+                        loaded_group_id: target_group_id,
                         initial_members,
                         libraries,
                         loaded_library_title: target_lib_title,
