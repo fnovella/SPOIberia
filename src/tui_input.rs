@@ -215,7 +215,7 @@ fn handle_workspace_keys(app: &mut App, key: KeyEvent) {
             if app.info_section == InfoSection::StorageMetrics
                 && app.info_storage_metrics.is_none()
             {
-                app.trigger_load_storage_metrics(None, None);
+                app.trigger_load_storage_metrics(None, None, None);
             }
             return;
         }
@@ -763,7 +763,7 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
                 if app.info_section == InfoSection::StorageMetrics
                     && app.info_storage_metrics.is_none()
                 {
-                    app.trigger_load_storage_metrics(None, None);
+                    app.trigger_load_storage_metrics(None, None, None);
                 }
             }
             KeyCode::Enter => {
@@ -771,7 +771,7 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
                 if app.info_section == InfoSection::StorageMetrics
                     && app.info_storage_metrics.is_none()
                 {
-                    app.trigger_load_storage_metrics(None, None);
+                    app.trigger_load_storage_metrics(None, None, None);
                 } else if app.info_section == InfoSection::CheckPermissions
                     && app.info_perm_report.is_none()
                 {
@@ -791,6 +791,7 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
                     } else {
                         Some(app.info_storage_path.clone())
                     },
+                    None,
                 );
             }
             _ => {}
@@ -809,29 +810,39 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
             | KeyCode::PageUp
             | KeyCode::Home
             | KeyCode::End => {
-                let len = app
-                    .info_storage_metrics
-                    .as_ref()
-                    .map(|m| m.entries.len())
-                    .unwrap_or(0);
+                let len = app.info_storage_row_count();
                 if len > 0 {
                     app.info_storage_selected_idx =
                         move_list_index(app.info_storage_selected_idx, len, key.code);
                 }
             }
             KeyCode::Enter => {
-                let selected = app
-                    .info_storage_metrics
-                    .as_ref()
-                    .and_then(|m| m.entries.get(app.info_storage_selected_idx))
-                    .cloned();
-                if let Some(entry) = selected {
-                    if entry.is_library {
-                        app.trigger_load_storage_metrics(Some(entry.name), None);
-                    } else if let Some(lib) = app.info_storage_library.clone() {
-                        app.trigger_load_storage_metrics(Some(lib), Some(entry.relative_path));
+                if app.is_in_storage_sublevel() && app.info_storage_selected_idx == 0 {
+                    app.info_storage_navigate_up();
+                } else {
+                    let entry_idx = app
+                        .info_storage_selected_idx
+                        .saturating_sub(usize::from(app.is_in_storage_sublevel()));
+                    let selected = app
+                        .info_storage_metrics
+                        .as_ref()
+                        .and_then(|m| m.entries.get(entry_idx))
+                        .cloned();
+                    if let Some(entry) = selected {
+                        if entry.is_library {
+                            app.trigger_load_storage_metrics(Some(entry.name), None, None);
+                        } else if let Some(lib) = app.info_storage_library.clone() {
+                            app.trigger_load_storage_metrics(
+                                Some(lib),
+                                Some(entry.relative_path),
+                                None,
+                            );
+                        }
                     }
                 }
+            }
+            KeyCode::Char('u') => {
+                app.info_storage_navigate_up();
             }
             KeyCode::Char('r') => {
                 app.trigger_load_storage_metrics(
@@ -841,11 +852,38 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
                     } else {
                         Some(app.info_storage_path.clone())
                     },
+                    None,
                 );
             }
             _ => {}
         },
         InfoSection::CheckPermissions => match key.code {
+            KeyCode::Down | KeyCode::Char('j') => {
+                app.scroll
+                    .info_perms
+                    .set(app.scroll.info_perms.get().saturating_add(1));
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                app.scroll
+                    .info_perms
+                    .set(app.scroll.info_perms.get().saturating_sub(1));
+            }
+            KeyCode::PageDown => {
+                app.scroll
+                    .info_perms
+                    .set(app.scroll.info_perms.get().saturating_add(10));
+            }
+            KeyCode::PageUp => {
+                app.scroll
+                    .info_perms
+                    .set(app.scroll.info_perms.get().saturating_sub(10));
+            }
+            KeyCode::Home => {
+                app.scroll.info_perms.set(0);
+            }
+            KeyCode::End => {
+                app.scroll.info_perms.set(usize::MAX);
+            }
             KeyCode::Char('u') | KeyCode::Enter => {
                 app.modal = Modal::CheckUserPermissionsPicker {
                     query: app.info_perm_user_query.clone(),

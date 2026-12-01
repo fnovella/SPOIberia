@@ -1,4 +1,4 @@
-use super::widgets::{render_scrollable_list, render_scrollable_table};
+use super::widgets::{render_scrollable_list, render_scrollable_paragraph, render_scrollable_table};
 use crate::app::{App, InfoSection, PaneFocus, WorkspaceTab};
 use crate::i18n::Lang;
 use crate::models::{format_bytes, FolderPermissionEntry, GroupKind, SiteRole};
@@ -1398,10 +1398,37 @@ fn draw_tab_site_info(f: &mut Frame<'_>, app: &App, area: Rect) {
 
 fn draw_info_storage_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: bool) {
     let lang = app.lang;
+    let has_warnings = app
+        .info_storage_metrics
+        .as_ref()
+        .is_some_and(|m| !m.warnings.is_empty());
+    let header_height = if has_warnings { 5 } else { 4 };
     let split = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(7), Constraint::Min(6)])
+        .constraints([Constraint::Length(header_height), Constraint::Min(6)])
         .split(area);
+
+    let site_title = app
+        .current_site
+        .as_ref()
+        .map(|s| s.title.as_str())
+        .unwrap_or("Site");
+    let depth = match (&app.info_storage_library, app.info_storage_path.trim()) {
+        (None, _) => 0,
+        (Some(_), "") => 1,
+        (Some(_), path) => 1 + path.split('/').filter(|s| !s.is_empty()).count(),
+    };
+    let depth_badge = match (depth, lang) {
+        (0, Lang::Es) => "[Raíz]".to_string(),
+        (0, Lang::En) => "[Root]".to_string(),
+        (n, Lang::Es) => format!("[Nivel {}]", n),
+        (n, Lang::En) => format!("[Level {}]", n),
+    };
+    let breadcrumb = match (&app.info_storage_library, app.info_storage_path.trim()) {
+        (None, _) => format!("📁 {}", site_title),
+        (Some(lib), "") => format!("📁 {} / {}", site_title, lib),
+        (Some(lib), path) => format!("📁 {} / {} / {}", site_title, lib, path.replace('/', " / ")),
+    };
 
     let summary_lines = if let Some(ref m) = app.info_storage_metrics {
         let used = m
@@ -1420,35 +1447,20 @@ fn draw_info_storage_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: boo
             (Some(b), Some(c)) => format!("{} ({} elem.)", format_bytes(b), c),
             _ => "N/D".to_string(),
         };
-        let warn_line = if let Some(first_w) = m.warnings.first() {
-            Line::from(Span::styled(
-                format!("⚠ {}", first_w),
-                Style::default().fg(Color::Yellow),
-            ))
-        } else {
-            Line::from(Span::styled(
-                lang.tr(
-                    "Enter: entrar en biblioteca/carpeta | Backspace: subir | r: actualizar",
-                    "Enter: drill into library/folder | Backspace: up | r: refresh",
-                ),
-                Style::default().fg(Color::DarkGray),
-            ))
-        };
-        vec![
+        let mut lines = vec![
             Line::from(vec![
                 Span::styled(
-                    lang.tr("Ámbito: ", "Scope: "),
-                    Style::default().fg(Color::DarkGray),
+                    format!("{} ", depth_badge),
+                    Style::default()
+                        .fg(Color::LightGreen)
+                        .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    &m.scope_label,
-                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    breadcrumb,
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
                 ),
-                Span::raw(format!(
-                    "  |  {}: {}",
-                    lang.tr("Total ámbito", "Scope total"),
-                    format_bytes(m.current_scope_total_bytes)
-                )),
             ]),
             Line::from(vec![
                 Span::styled(
@@ -1460,24 +1472,58 @@ fn draw_info_storage_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: boo
                     Style::default().fg(Color::LightGreen),
                 ),
                 Span::styled(
-                    lang.tr("  |  Papelera: ", "  |  Recycle bin: "),
+                    lang.tr(" | Papelera: ", " | Recycle bin: "),
                     Style::default().fg(Color::DarkGray),
                 ),
                 Span::raw(rb),
+                Span::styled(
+                    lang.tr(" | Total ámbito: ", " | Scope total: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(
+                    format_bytes(m.current_scope_total_bytes),
+                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                ),
             ]),
-            warn_line,
-        ]
+        ];
+        if let Some(first_w) = m.warnings.first() {
+            lines.push(Line::from(Span::styled(
+                format!("⚠ {}", first_w),
+                Style::default().fg(Color::Yellow),
+            )));
+        }
+        lines
     } else {
         vec![
-            Line::from(lang.tr(
-                "Pulsa 'r' o cambia a esta sección para cargar las métricas de almacenamiento.",
-                "Press 'r' or select this section to load storage metrics.",
+            Line::from(vec![
+                Span::styled(
+                    format!("{} ", depth_badge),
+                    Style::default()
+                        .fg(Color::LightGreen)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    breadcrumb,
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            Line::from(Span::styled(
+                lang.tr(
+                    "Pulsa 'r' o Enter para cargar las métricas de almacenamiento.",
+                    "Press 'r' or Enter to load storage metrics.",
+                ),
+                Style::default().fg(Color::DarkGray),
             )),
         ]
     };
 
     let summary_block = Block::default()
-        .title(lang.tr(" Métrica de Almacenamiento ", " Storage Metrics "))
+        .title(lang.tr(
+            " Ruta y Uso de Almacenamiento ",
+            " Current Path & Storage Usage ",
+        ))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(if focused {
@@ -1498,35 +1544,69 @@ fn draw_info_storage_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: boo
         .map(|m| m.entries.as_slice())
         .unwrap_or(&[]);
 
-    let rows: Vec<Row<'_>> = entries
-        .iter()
-        .enumerate()
-        .map(|(idx, e)| {
-            let is_sel = idx == app.info_storage_selected_idx;
-            let prefix = if is_sel { "▸ " } else { "  " };
-            let kind_icon = if e.is_library { "[Lib] " } else { "[Dir] " };
-            let style = if is_sel && focused {
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD)
-            } else if is_sel {
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(Color::White)
-            };
+    let mut rows: Vec<Row<'_>> = Vec::new();
+    let parent_offset = usize::from(app.is_in_storage_sublevel());
+    if app.is_in_storage_sublevel() {
+        let is_sel = app.info_storage_selected_idx == 0;
+        let style = if is_sel && focused {
+            Style::default()
+                .bg(Color::Rgb(30, 58, 95))
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+        };
+        rows.push(
             Row::new(vec![
-                format!("{}{}{}", prefix, kind_icon, e.name),
+                "📁 ..".to_string(),
+                lang.tr("↑ Subir", "↑ Up").to_string(),
+                lang.tr("Nivel superior", "Parent level").to_string(),
+                String::new(),
+                String::new(),
+            ])
+            .style(style),
+        );
+    }
+
+    for (idx, e) in entries.iter().enumerate() {
+        let row_idx = idx + parent_offset;
+        let is_sel = row_idx == app.info_storage_selected_idx;
+        let icon = if e.is_library { "📚" } else { "📁" };
+        let style = if is_sel && focused {
+            Style::default()
+                .bg(Color::Rgb(30, 58, 95))
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD)
+        } else if is_sel {
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::White)
+        };
+        rows.push(
+            Row::new(vec![
+                format!("{} {}", icon, e.name),
                 format_bytes(e.total_size_bytes),
                 format_bytes(e.version_overhead_bytes),
                 format!("{}", e.total_file_count),
                 format!("{:.1}%", e.percent_of_parent),
             ])
-            .style(style)
-        })
-        .collect();
+            .style(style),
+        );
+    }
+
+    let table_title = if app.is_in_storage_sublevel() && entries.is_empty() {
+        lang.tr(
+            " Carpetas (sin subcarpetas; solo archivos en este nivel) [Backspace/u: Subir | r: Actualizar] ",
+            " Folders (no subfolders; files only at this level) [Backspace/u: Up | r: Refresh] ",
+        )
+    } else {
+        lang.tr(
+            " Bibliotecas y Carpetas [Enter: Abrir | Backspace/u: Subir | r: Actualizar] ",
+            " Libraries & Folders [Enter: Open | Backspace/u: Up | r: Refresh] ",
+        )
+    };
 
     let table = Table::new(
         rows,
@@ -1554,10 +1634,7 @@ fn draw_info_storage_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: boo
     )
     .block(
         Block::default()
-            .title(lang.tr(
-                " Desglose por Biblioteca / Carpeta ",
-                " Breakdown by Library / Folder ",
-            ))
+            .title(table_title)
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(if focused {
@@ -1572,7 +1649,7 @@ fn draw_info_storage_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: boo
         table,
         split[1],
         &app.scroll.info_storage,
-        entries.len(),
+        app.info_storage_row_count(),
         app.info_storage_selected_idx,
         focused,
     );
@@ -1737,6 +1814,22 @@ fn draw_info_check_permissions_pane(f: &mut Frame<'_>, app: &App, area: Rect, fo
                 ]));
             }
         }
+        if !rep.other_user_groups.is_empty() {
+            report_lines.push(Line::from(""));
+            report_lines.push(Line::from(Span::styled(
+                lang.tr(
+                    "Otros grupos del usuario (sin rol directo en este ámbito):",
+                    "Other user groups (no direct role on this scope):",
+                ),
+                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            )));
+            for grp in &rep.other_user_groups {
+                report_lines.push(Line::from(vec![
+                    Span::styled("  • ", Style::default().fg(Color::DarkGray)),
+                    Span::styled(grp, Style::default().fg(Color::Gray)),
+                ]));
+            }
+        }
         report_lines.push(Line::from(""));
         report_lines.push(Line::from(Span::styled(
             lang.tr("Permisos decodificados:", "Decoded permissions:"),
@@ -1748,10 +1841,12 @@ fn draw_info_check_permissions_pane(f: &mut Frame<'_>, app: &App, area: Rect, fo
                 Style::default().fg(Color::DarkGray),
             )));
         } else {
-            report_lines.push(Line::from(format!(
-                "  {}",
-                rep.effective_permissions.join(", ")
-            )));
+            for perm in &rep.effective_permissions {
+                report_lines.push(Line::from(vec![
+                    Span::styled("  • ", Style::default().fg(Color::DarkGray)),
+                    Span::styled(perm, Style::default().fg(Color::White)),
+                ]));
+            }
         }
         for note in &rep.notes {
             report_lines.push(Line::from(""));
@@ -1771,7 +1866,10 @@ fn draw_info_check_permissions_pane(f: &mut Frame<'_>, app: &App, area: Rect, fo
     }
 
     let report_block = Block::default()
-        .title(lang.tr(" Resultado de Permisos ", " Permissions Result "))
+        .title(lang.tr(
+            " Resultado de Permisos [↑/↓: Scroll] ",
+            " Permissions Result [↑/↓: Scroll] ",
+        ))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(if focused {
@@ -1779,10 +1877,12 @@ fn draw_info_check_permissions_pane(f: &mut Frame<'_>, app: &App, area: Rect, fo
         } else {
             Color::DarkGray
         }));
-    f.render_widget(
-        Paragraph::new(report_lines)
-            .block(report_block)
-            .wrap(Wrap { trim: true }),
+    render_scrollable_paragraph(
+        f,
+        report_lines,
+        report_block,
         split[1],
+        &app.scroll.info_perms,
+        focused,
     );
 }

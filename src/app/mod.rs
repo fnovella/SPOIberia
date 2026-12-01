@@ -240,7 +240,10 @@ pub enum AsyncEvent {
         tx_id: i64,
         ops: Vec<TransactionOpRecord>,
     },
-    StorageMetricsLoaded(SiteStorageMetrics),
+    StorageMetricsLoaded {
+        metrics: SiteStorageMetrics,
+        select_entry_name: Option<String>,
+    },
     UserPermissionsChecked(UserEffectivePermissionsReport),
     Error(String),
 }
@@ -977,6 +980,19 @@ impl App {
     }
 
 
+    pub fn is_in_storage_sublevel(&self) -> bool {
+        self.info_storage_library.is_some()
+    }
+
+    pub fn info_storage_row_count(&self) -> usize {
+        let entries_len = self
+            .info_storage_metrics
+            .as_ref()
+            .map(|m| m.entries.len())
+            .unwrap_or(0);
+        entries_len + usize::from(self.is_in_storage_sublevel())
+    }
+
     pub fn refresh_transactions_from_db(&mut self) {
         let filter = self.current_site.as_ref().map(|s| s.url.as_str());
         self.transactions = self.db.list_transactions(filter, 50).unwrap_or_default();
@@ -1111,6 +1127,7 @@ impl App {
                 self.info_perm_scope_library_idx = None;
                 self.info_perm_scope_path.clear();
                 self.info_perm_report = None;
+                self.scroll.info_perms.set(0);
                 if let Some(first_tx) = self.transactions.first() {
                     self.selected_tx_ops = self
                         .db
@@ -1290,15 +1307,32 @@ impl App {
                     self.selected_tx_op_idx = 0;
                 }
             }
-            AsyncEvent::StorageMetricsLoaded(metrics) => {
+            AsyncEvent::StorageMetricsLoaded {
+                metrics,
+                select_entry_name,
+            } => {
                 self.busy_message = None;
                 self.info_storage_library = metrics.library_title.clone();
                 self.info_storage_path = metrics.relative_path.clone();
-                self.info_storage_selected_idx = 0;
+                let parent_offset = usize::from(metrics.library_title.is_some());
+                self.info_storage_selected_idx = select_entry_name
+                    .as_deref()
+                    .and_then(|name| {
+                        metrics
+                            .entries
+                            .iter()
+                            .position(|e| e.name.eq_ignore_ascii_case(name))
+                    })
+                    .map(|i| i + parent_offset)
+                    .unwrap_or(0);
+                if self.info_storage_selected_idx == 0 {
+                    self.scroll.info_storage.set(0);
+                }
                 self.info_storage_metrics = Some(metrics);
             }
             AsyncEvent::UserPermissionsChecked(report) => {
                 self.busy_message = None;
+                self.scroll.info_perms.set(0);
                 self.info_perm_report = Some(report);
             }
             AsyncEvent::Error(err) => {

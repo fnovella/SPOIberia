@@ -670,6 +670,7 @@ impl App {
         &mut self,
         library: Option<String>,
         relative_path: Option<String>,
+        select_entry_name: Option<String>,
     ) {
         let Some(site) = self.current_site.clone() else {
             return;
@@ -690,7 +691,10 @@ impl App {
                 .await
             {
                 Ok(metrics) => {
-                    let _ = tx.send(AsyncEvent::StorageMetricsLoaded(metrics));
+                    let _ = tx.send(AsyncEvent::StorageMetricsLoaded {
+                        metrics,
+                        select_entry_name,
+                    });
                 }
                 Err(e) => {
                     let _ = tx.send(AsyncEvent::Error(e.to_string()));
@@ -744,18 +748,22 @@ impl App {
     }
 
     pub fn info_storage_navigate_up(&mut self) -> bool {
-        let Some(ref lib) = self.info_storage_library.clone() else {
+        let Some(lib) = self.info_storage_library.clone() else {
             return false;
         };
-        let trimmed = self.info_storage_path.trim_matches('/');
+        let trimmed = self.info_storage_path.trim_matches('/').to_string();
         if trimmed.is_empty() {
-            // Return from library root to site root
-            self.trigger_load_storage_metrics(None, None);
-        } else if let Some((parent, _)) = trimmed.rsplit_once('/') {
-            self.trigger_load_storage_metrics(Some(lib.clone()), Some(parent.to_string()));
+            // Return from library root to site root, re-selecting the library
+            self.trigger_load_storage_metrics(None, None, Some(lib));
+        } else if let Some((parent, child)) = trimmed.rsplit_once('/') {
+            self.trigger_load_storage_metrics(
+                Some(lib),
+                Some(parent.to_string()),
+                Some(child.to_string()),
+            );
         } else {
-            // Return to library root
-            self.trigger_load_storage_metrics(Some(lib.clone()), None);
+            // Return to library root, re-selecting the top-level folder
+            self.trigger_load_storage_metrics(Some(lib), None, Some(trimmed));
         }
         true
     }

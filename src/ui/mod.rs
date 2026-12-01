@@ -4,7 +4,7 @@ mod widgets;
 
 pub use widgets::sync_scroll_offset;
 
-use crate::app::{App, Modal, PaneFocus, Screen, WorkspaceTab};
+use crate::app::{App, InfoSection, Modal, PaneFocus, Screen, WorkspaceTab};
 use crate::i18n::Lang;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
@@ -425,15 +425,26 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("?", "Ayuda"),
                 ("Esc", "Sitios"),
             ],
-            (WorkspaceTab::SiteInfo, PaneFocus::Right) => vec![
-                ("Tab", "Secciones"),
-                ("Enter", "Abrir/Usuario"),
-                ("u/s/p", "Usuario/Ámbito/Carpeta"),
-                ("r", "Actualizar"),
-                ("Backspace", "Subir"),
-                ("?", "Ayuda"),
-                ("Esc", "Sitios"),
-            ],
+            (WorkspaceTab::SiteInfo, PaneFocus::Right) => match app.info_section {
+                InfoSection::StorageMetrics => vec![
+                    ("Tab", "Secciones"),
+                    ("Enter", "Abrir"),
+                    ("u/Bksp", "Subir"),
+                    ("r", "Actualizar"),
+                    ("?", "Ayuda"),
+                    ("Esc", "Sitios"),
+                ],
+                InfoSection::CheckPermissions => vec![
+                    ("Tab", "Secciones"),
+                    ("↑/↓", "Scroll"),
+                    ("u", "Usuario"),
+                    ("s", "Ámbito"),
+                    ("p", "Carpeta"),
+                    ("r", "Recomprobar"),
+                    ("?", "Ayuda"),
+                    ("Esc", "Sitios"),
+                ],
+            },
         },
         (Screen::SiteWorkspace, Lang::En) => match (app.tab, app.focus) {
             (WorkspaceTab::GroupsAndUsers, PaneFocus::Left) => vec![
@@ -510,15 +521,26 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("?", "Help"),
                 ("Esc", "Sites"),
             ],
-            (WorkspaceTab::SiteInfo, PaneFocus::Right) => vec![
-                ("Tab", "Sections"),
-                ("Enter", "Open/User"),
-                ("u/s/p", "User/Scope/Folder"),
-                ("r", "Refresh"),
-                ("Backspace", "Up"),
-                ("?", "Help"),
-                ("Esc", "Sites"),
-            ],
+            (WorkspaceTab::SiteInfo, PaneFocus::Right) => match app.info_section {
+                InfoSection::StorageMetrics => vec![
+                    ("Tab", "Sections"),
+                    ("Enter", "Open"),
+                    ("u/Bksp", "Up"),
+                    ("r", "Refresh"),
+                    ("?", "Help"),
+                    ("Esc", "Sites"),
+                ],
+                InfoSection::CheckPermissions => vec![
+                    ("Tab", "Sections"),
+                    ("↑/↓", "Scroll"),
+                    ("u", "User"),
+                    ("s", "Scope"),
+                    ("p", "Folder"),
+                    ("r", "Recheck"),
+                    ("?", "Help"),
+                    ("Esc", "Sites"),
+                ],
+            },
         },
     }
 }
@@ -1252,5 +1274,230 @@ mod tests {
         assert!(final_txt.contains("[+ ALTA]"));
         assert!(final_txt.contains("Finance Readers"));
         assert!(final_txt.contains("[- BAJA]"));
+    }
+
+    #[test]
+    fn test_site_info_storage_navigation_style() {
+        use crate::app::AsyncEvent;
+        use crate::models::{SiteStorageMetrics, StorageMetricEntry};
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::SiteInfo;
+        app.focus = PaneFocus::Right;
+        app.info_section = InfoSection::StorageMetrics;
+        app.current_site = Some(SpoSite {
+            title: "Obra Norte".to_string(),
+            url: "https://contoso.sharepoint.com/sites/ObraNorte".to_string(),
+            description: None,
+            role: SiteRole::SiteAdmin,
+            is_site_admin: true,
+        });
+
+        // Site root storage metrics
+        app.handle_async_event(AsyncEvent::StorageMetricsLoaded {
+            metrics: SiteStorageMetrics {
+                site_url: "https://contoso.sharepoint.com/sites/ObraNorte".to_string(),
+                scope_label: "Sitio completo / Full Site".to_string(),
+                library_title: None,
+                relative_path: String::new(),
+                storage_used_bytes: Some(1024 * 1024 * 100),
+                storage_quota_bytes: Some(1024 * 1024 * 1024),
+                storage_percentage_used: Some(10.0),
+                recycle_bin_bytes: Some(1024 * 512),
+                recycle_bin_item_count: Some(2),
+                current_scope_total_bytes: 1024 * 1024 * 100,
+                entries: vec![StorageMetricEntry {
+                    name: "Documentos".to_string(),
+                    server_relative_url: "/sites/ObraNorte/Shared Documents".to_string(),
+                    relative_path: String::new(),
+                    is_library: true,
+                    total_size_bytes: 1024 * 1024 * 100,
+                    file_stream_size_bytes: 1024 * 1024 * 80,
+                    version_overhead_bytes: 1024 * 1024 * 20,
+                    total_file_count: 15,
+                    percent_of_parent: 100.0,
+                    last_modified: None,
+                }],
+                warnings: Vec::new(),
+            },
+            select_entry_name: None,
+        });
+        assert!(!app.is_in_storage_sublevel());
+        assert_eq!(app.info_storage_row_count(), 1);
+
+        let backend = TestBackend::new(110, 32);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let root_txt = buffer_text(terminal.backend().buffer());
+        assert!(root_txt.contains("[Raíz]"));
+        assert!(root_txt.contains("Obra Norte"));
+        assert!(root_txt.contains("Documentos"));
+        assert!(!root_txt.contains("↑ Subir"));
+
+        // Subfolder storage metrics
+        app.handle_async_event(AsyncEvent::StorageMetricsLoaded {
+            metrics: SiteStorageMetrics {
+                site_url: "https://contoso.sharepoint.com/sites/ObraNorte".to_string(),
+                scope_label: "Documentos/01_Planos".to_string(),
+                library_title: Some("Documentos".to_string()),
+                relative_path: "01_Planos".to_string(),
+                storage_used_bytes: Some(1024 * 1024 * 100),
+                storage_quota_bytes: Some(1024 * 1024 * 1024),
+                storage_percentage_used: Some(10.0),
+                recycle_bin_bytes: None,
+                recycle_bin_item_count: None,
+                current_scope_total_bytes: 1024 * 1024 * 50,
+                entries: vec![StorageMetricEntry {
+                    name: "2026".to_string(),
+                    server_relative_url: "/sites/ObraNorte/Shared Documents/01_Planos/2026"
+                        .to_string(),
+                    relative_path: "01_Planos/2026".to_string(),
+                    is_library: false,
+                    total_size_bytes: 1024 * 1024 * 50,
+                    file_stream_size_bytes: 1024 * 1024 * 40,
+                    version_overhead_bytes: 1024 * 1024 * 10,
+                    total_file_count: 8,
+                    percent_of_parent: 100.0,
+                    last_modified: None,
+                }],
+                warnings: Vec::new(),
+            },
+            select_entry_name: None,
+        });
+        assert!(app.is_in_storage_sublevel());
+        assert_eq!(app.info_storage_row_count(), 2);
+
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let sub_txt = buffer_text(terminal.backend().buffer());
+        assert!(sub_txt.contains("[Nivel 2]"));
+        assert!(sub_txt.contains("Obra Norte / Documentos / 01_Planos"));
+        assert!(sub_txt.contains(".."));
+        assert!(sub_txt.contains("↑ Subir"));
+        assert!(sub_txt.contains("2026"));
+
+        // Returning up restores selection on "01_Planos" (+1 for parent row)
+        app.handle_async_event(AsyncEvent::StorageMetricsLoaded {
+            metrics: SiteStorageMetrics {
+                site_url: "https://contoso.sharepoint.com/sites/ObraNorte".to_string(),
+                scope_label: "Documentos".to_string(),
+                library_title: Some("Documentos".to_string()),
+                relative_path: String::new(),
+                storage_used_bytes: None,
+                storage_quota_bytes: None,
+                storage_percentage_used: None,
+                recycle_bin_bytes: None,
+                recycle_bin_item_count: None,
+                current_scope_total_bytes: 1024 * 1024 * 100,
+                entries: vec![
+                    StorageMetricEntry {
+                        name: "00_General".to_string(),
+                        server_relative_url: "/sites/ObraNorte/Shared Documents/00_General"
+                            .to_string(),
+                        relative_path: "00_General".to_string(),
+                        is_library: false,
+                        total_size_bytes: 1024 * 1024 * 50,
+                        file_stream_size_bytes: 1024 * 1024 * 50,
+                        version_overhead_bytes: 0,
+                        total_file_count: 4,
+                        percent_of_parent: 50.0,
+                        last_modified: None,
+                    },
+                    StorageMetricEntry {
+                        name: "01_Planos".to_string(),
+                        server_relative_url: "/sites/ObraNorte/Shared Documents/01_Planos"
+                            .to_string(),
+                        relative_path: "01_Planos".to_string(),
+                        is_library: false,
+                        total_size_bytes: 1024 * 1024 * 50,
+                        file_stream_size_bytes: 1024 * 1024 * 40,
+                        version_overhead_bytes: 1024 * 1024 * 10,
+                        total_file_count: 8,
+                        percent_of_parent: 50.0,
+                        last_modified: None,
+                    },
+                ],
+                warnings: Vec::new(),
+            },
+            select_entry_name: Some("01_Planos".to_string()),
+        });
+        assert_eq!(app.info_storage_selected_idx, 2);
+    }
+
+    #[test]
+    fn test_site_info_check_permissions_scrollbar_and_scroll() {
+        use crate::app::AsyncEvent;
+        use crate::models::{PermissionSource, UserEffectivePermissionsReport};
+        use crate::tui_input::handle_key_event;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::SiteInfo;
+        app.focus = PaneFocus::Right;
+        app.info_section = InfoSection::CheckPermissions;
+        app.current_site = Some(SpoSite {
+            title: "Obra Norte".to_string(),
+            url: "https://contoso.sharepoint.com/sites/ObraNorte".to_string(),
+            description: None,
+            role: SiteRole::SiteAdmin,
+            is_site_admin: true,
+        });
+
+        let perms: Vec<String> = (1..=20).map(|i| format!("PermissionKind_{}", i)).collect();
+        app.handle_async_event(AsyncEvent::UserPermissionsChecked(
+            UserEffectivePermissionsReport {
+                site_url: "https://contoso.sharepoint.com/sites/ObraNorte".to_string(),
+                scope_kind: "Site".to_string(),
+                scope_target: "https://contoso.sharepoint.com/sites/ObraNorte".to_string(),
+                has_unique_role_assignments: None,
+                user_title: "Ana García".to_string(),
+                user_email: "ana@contoso.com".to_string(),
+                user_login_name: "i:0#.f|membership|ana@contoso.com".to_string(),
+                is_site_admin: false,
+                has_any_access: true,
+                effective_level_summary: "Full Control".to_string(),
+                effective_permissions: perms,
+                permission_mask_high: 1,
+                permission_mask_low: 2,
+                sources: vec![PermissionSource {
+                    source_type: "SharePointGroup".to_string(),
+                    source_name: "Obra Norte Owners".to_string(),
+                    roles: vec!["Full Control".to_string()],
+                }],
+                other_user_groups: vec!["PRECONSTRUCCION-RW".to_string()],
+                notes: Vec::new(),
+            },
+        ));
+        assert_eq!(app.scroll.info_perms.get(), 0);
+
+        let backend = TestBackend::new(100, 22);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let top_txt = buffer_text(terminal.backend().buffer());
+        assert!(top_txt.contains("▲"));
+        assert!(top_txt.contains("▼"));
+        assert!(top_txt.contains("Ana García"));
+        assert!(!top_txt.contains("PermissionKind_20"));
+
+        // Scroll down a bit to see other_user_groups
+        for _ in 0..6 {
+            handle_key_event(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let mid_txt = buffer_text(terminal.backend().buffer());
+        assert!(mid_txt.contains("PRECONSTRUCCION-RW"));
+
+        // Scroll to bottom with End
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let bottom_txt = buffer_text(terminal.backend().buffer());
+        assert!(app.scroll.info_perms.get() > 0);
+        assert!(bottom_txt.contains("PermissionKind_20"));
+
+        // Scroll back to top with Home
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        assert_eq!(app.scroll.info_perms.get(), 0);
     }
 }

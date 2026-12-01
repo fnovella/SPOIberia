@@ -14,7 +14,7 @@ struct RawGroupIdTitle {
     #[serde(rename = "Id")]
     id: i64,
     #[serde(rename = "Title", default)]
-    _title: String,
+    title: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -170,6 +170,26 @@ fn parse_role_assignments_json(raw_list: Vec<RawRoleAssignment>) -> Vec<FolderPe
         });
     }
     out
+}
+
+fn compute_other_user_groups(
+    user_groups: &[(i64, String)],
+    matched_group_ids: &HashSet<i64>,
+) -> Vec<String> {
+    let mut others: Vec<String> = user_groups
+        .iter()
+        .filter(|(id, title)| {
+            let t = title.trim();
+            !t.is_empty()
+                && !matched_group_ids.contains(id)
+                && !t.starts_with("Limited Access System Group")
+                && !t.starts_with("SharingLinks")
+        })
+        .map(|(_, title)| title.trim().to_string())
+        .collect();
+    others.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    others.dedup();
+    others
 }
 
 impl SpoClient {
@@ -581,6 +601,7 @@ impl SpoClient {
             base, user.id
         );
         let mut user_group_ids = HashSet::new();
+        let mut user_groups: Vec<(i64, String)> = Vec::new();
         if let Ok(resp) = send_with_retry(|| {
             self.http
                 .get(&groups_url)
@@ -593,6 +614,7 @@ impl SpoClient {
                 if let Ok(list) = resp.json::<SpoValueList<RawGroupIdTitle>>().await {
                     for g in list.value {
                         user_group_ids.insert(g.id);
+                        user_groups.push((g.id, g.title));
                     }
                 }
             }
@@ -767,6 +789,7 @@ impl SpoClient {
             });
         }
 
+        let mut matched_group_ids = HashSet::new();
         for ra in role_assignments {
             if ra.principal_id == user.id
                 || ra.principal_login_name.eq_ignore_ascii_case(&user.login_name)
@@ -777,6 +800,7 @@ impl SpoClient {
                     roles: ra.roles,
                 });
             } else if user_group_ids.contains(&ra.principal_id) {
+                matched_group_ids.insert(ra.principal_id);
                 sources.push(PermissionSource {
                     source_type: "SharePointGroup".to_string(),
                     source_name: ra.principal_title,
@@ -785,6 +809,8 @@ impl SpoClient {
             }
         }
 
+        let other_user_groups = compute_other_user_groups(&user_groups, &matched_group_ids);
+
         let has_any_access = user.is_site_admin || mask.has_any();
         let mut notes = Vec::new();
         if has_any_access && sources.is_empty() {
@@ -792,6 +818,12 @@ impl SpoClient {
                 "El usuario tiene acceso efectivo pero no figura directamente ni en un grupo de SharePoint visible; probablemente hereda permisos a través de un grupo de seguridad de Entra ID / M365 anidado o un vínculo compartido."
                     .to_string(),
             );
+        }
+        if !other_user_groups.is_empty() && scope_kind != "Folder" {
+            notes.push(format!(
+                "El usuario pertenece a {} grupo(s) adicional(es) sin rol directo en este ámbito; pueden otorgar permisos en bibliotecas o carpetas con herencia rota. Selecciona una biblioteca/carpeta para comprobar permisos específicos.",
+                other_user_groups.len()
+            ));
         }
 
         let user_email = if !user.email.is_empty() {
@@ -815,6 +847,7 @@ impl SpoClient {
             permission_mask_high: mask.high_u64(),
             permission_mask_low: mask.low_u64(),
             sources,
+            other_user_groups,
             notes,
         })
     }
@@ -920,5 +953,29 @@ mod tests {
         });
         let m2 = parse_effective_permissions_mask(&flat).unwrap();
         assert!(m2.is_full_site_admin());
+    }
+
+    #[test]
+    fn test_compute_other_user_groups() {
+        let user_groups = vec![
+            (5, "Integrantes de la C4003E Amazon".to_string()),
+            (647, "PRECONSTRUCCION-RW".to_string()),
+            (10, "Limited Access System Group For List abc".to_string()),
+            (11, "SharingLinks.12345".to_string()),
+            (12, "   ".to_string()),
+            (13, "administracion_082_opera-ro".to_string()),
+            (14, "PRECONSTRUCCION-RW".to_string()),
+        ];
+        let mut matched = HashSet::new();
+        matched.insert(5);
+
+        let others = compute_other_user_groups(&user_groups, &matched);
+        assert_eq!(
+            others,
+            vec![
+                "administracion_082_opera-ro".to_string(),
+                "PRECONSTRUCCION-RW".to_string(),
+            ]
+        );
     }
 }

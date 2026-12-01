@@ -1216,6 +1216,8 @@ pub struct UserEffectivePermissionsReport {
     pub permission_mask_high: u64,
     pub permission_mask_low: u64,
     pub sources: Vec<PermissionSource>,
+    #[serde(default)]
+    pub other_user_groups: Vec<String>,
     pub notes: Vec<String>,
 }
 

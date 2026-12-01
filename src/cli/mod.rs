@@ -926,6 +926,12 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                             );
                         }
                     }
+                    if !report.other_user_groups.is_empty() {
+                        println!("Otros grupos del usuario (sin rol directo en este ámbito):");
+                        for grp in &report.other_user_groups {
+                            println!("  - {}", grp);
+                        }
+                    }
                     println!("Permisos decodificados:");
                     if report.effective_permissions.is_empty() {
                         println!("  (Ninguno)");

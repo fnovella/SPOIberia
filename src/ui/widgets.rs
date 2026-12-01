@@ -1,8 +1,10 @@
 use ratatui::{
     layout::Rect,
     style::{Color, Style},
+    text::Line,
     widgets::{
-        List, ListState, Scrollbar, ScrollbarOrientation, ScrollbarState, Table, TableState,
+        Block, List, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Table,
+        TableState, Wrap,
     },
     Frame,
 };
@@ -136,6 +138,55 @@ pub(super) fn render_scrollable_table(
             3,
             1,
             total_items,
+            viewport_rows,
+            offset,
+            is_focused,
+        );
+    }
+}
+
+pub(super) fn render_scrollable_paragraph<'a>(
+    f: &mut Frame<'_>,
+    lines: Vec<Line<'a>>,
+    block: Block<'a>,
+    area: Rect,
+    offset_cell: &Cell<usize>,
+    is_focused: bool,
+) {
+    let viewport_rows = area.height.saturating_sub(2) as usize;
+    let inner_width = area.width.saturating_sub(2).max(1) as usize;
+    let total_lines: usize = lines
+        .iter()
+        .map(|l| {
+            let w = l.width();
+            if w == 0 {
+                1
+            } else {
+                w.div_ceil(inner_width)
+            }
+        })
+        .sum();
+    let max_offset = total_lines.saturating_sub(viewport_rows);
+    let offset = if viewport_rows == 0 || total_lines <= viewport_rows {
+        offset_cell.set(0);
+        0
+    } else {
+        let clamped = offset_cell.get().min(max_offset);
+        offset_cell.set(clamped);
+        clamped
+    };
+    let paragraph = Paragraph::new(lines)
+        .block(block)
+        .wrap(Wrap { trim: true })
+        .scroll((offset.min(u16::MAX as usize) as u16, 0));
+    f.render_widget(paragraph, area);
+    if total_lines > viewport_rows && viewport_rows > 0 {
+        render_vertical_scrollbar(
+            f,
+            area,
+            1,
+            1,
+            total_lines,
             viewport_rows,
             offset,
             is_focused,
