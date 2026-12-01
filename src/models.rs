@@ -1159,6 +1159,81 @@ pub struct CloneConfig {
     pub current_actor_upn: Option<String>,
 }
 
+/// Storage metrics for a single SharePoint Document Library or folder.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StorageMetricEntry {
+    pub name: String,
+    pub server_relative_url: String,
+    pub relative_path: String,
+    pub is_library: bool,
+    pub total_size_bytes: u64,
+    pub file_stream_size_bytes: u64,
+    pub version_overhead_bytes: u64,
+    pub total_file_count: u64,
+    pub percent_of_parent: f64,
+    pub last_modified: Option<String>,
+}
+
+/// Aggregated storage metrics for a SharePoint site, library, or folder scope.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SiteStorageMetrics {
+    pub site_url: String,
+    pub scope_label: String,
+    pub library_title: Option<String>,
+    pub relative_path: String,
+    pub storage_used_bytes: Option<u64>,
+    pub storage_quota_bytes: Option<u64>,
+    pub storage_percentage_used: Option<f64>,
+    pub recycle_bin_bytes: Option<u64>,
+    pub recycle_bin_item_count: Option<usize>,
+    pub current_scope_total_bytes: u64,
+    pub entries: Vec<StorageMetricEntry>,
+    pub warnings: Vec<String>,
+}
+
+/// Origin of a user's effective permissions on a SharePoint scope.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PermissionSource {
+    pub source_type: String,
+    pub source_name: String,
+    pub roles: Vec<String>,
+}
+
+/// Effective permissions report for a user on a site, library, or folder.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserEffectivePermissionsReport {
+    pub site_url: String,
+    pub scope_kind: String,
+    pub scope_target: String,
+    pub has_unique_role_assignments: Option<bool>,
+    pub user_title: String,
+    pub user_email: String,
+    pub user_login_name: String,
+    pub is_site_admin: bool,
+    pub has_any_access: bool,
+    pub effective_level_summary: String,
+    pub effective_permissions: Vec<String>,
+    pub permission_mask_high: u64,
+    pub permission_mask_low: u64,
+    pub sources: Vec<PermissionSource>,
+    pub notes: Vec<String>,
+}
+
+/// Format a byte count into human-readable units (`B`, `KB`, `MB`, `GB`, `TB`).
+pub fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{} B", bytes);
+    }
+    let mut val = bytes as f64;
+    let mut unit_idx = 0usize;
+    while val >= 1024.0 && unit_idx + 1 < UNITS.len() {
+        val /= 1024.0;
+        unit_idx += 1;
+    }
+    format!("{:.2} {}", val, UNITS[unit_idx])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1247,5 +1322,15 @@ mod tests {
         assert!(impact_new.will_lose_parent_roles);
         assert!(impact_new.triggers_limited_access_upward);
         assert!(impact_new.wipes_child_unique_scopes);
+    }
+
+    #[test]
+    fn test_format_bytes() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1024), "1.00 KB");
+        assert_eq!(format_bytes(1024 * 1024 * 5), "5.00 MB");
+        assert_eq!(format_bytes(1024 * 1024 * 1024 * 2), "2.00 GB");
+        assert_eq!(format_bytes(1024u64.pow(4) * 3), "3.00 TB");
     }
 }

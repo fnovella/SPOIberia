@@ -666,4 +666,97 @@ impl App {
         });
     }
 
+    pub fn trigger_load_storage_metrics(
+        &mut self,
+        library: Option<String>,
+        relative_path: Option<String>,
+    ) {
+        let Some(site) = self.current_site.clone() else {
+            return;
+        };
+        self.busy_message = Some(
+            self.lang
+                .tr(
+                    "Calculando métricas de almacenamiento del sitio...",
+                    "Loading site storage metrics...",
+                )
+                .to_string(),
+        );
+        let spo = self.spo.clone();
+        let tx = self.tx_sender.clone();
+        tokio::spawn(async move {
+            match spo
+                .get_site_storage_metrics(&site.url, library.as_deref(), relative_path.as_deref())
+                .await
+            {
+                Ok(metrics) => {
+                    let _ = tx.send(AsyncEvent::StorageMetricsLoaded(metrics));
+                }
+                Err(e) => {
+                    let _ = tx.send(AsyncEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn trigger_check_user_permissions(
+        &mut self,
+        user_identifier: String,
+        library: Option<String>,
+        relative_path: Option<String>,
+    ) {
+        let Some(site) = self.current_site.clone() else {
+            return;
+        };
+        self.info_perm_user_query = user_identifier.clone();
+        self.busy_message = Some(
+            match self.lang {
+                Lang::Es => format!(
+                    "Comprobando permisos efectivos de '{}'...",
+                    user_identifier
+                ),
+                Lang::En => format!(
+                    "Checking effective permissions for '{}'...",
+                    user_identifier
+                ),
+            },
+        );
+        let spo = self.spo.clone();
+        let tx = self.tx_sender.clone();
+        tokio::spawn(async move {
+            match spo
+                .check_user_permissions(
+                    &site.url,
+                    &user_identifier,
+                    library.as_deref(),
+                    relative_path.as_deref(),
+                )
+                .await
+            {
+                Ok(report) => {
+                    let _ = tx.send(AsyncEvent::UserPermissionsChecked(report));
+                }
+                Err(e) => {
+                    let _ = tx.send(AsyncEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn info_storage_navigate_up(&mut self) -> bool {
+        let Some(ref lib) = self.info_storage_library.clone() else {
+            return false;
+        };
+        let trimmed = self.info_storage_path.trim_matches('/');
+        if trimmed.is_empty() {
+            // Return from library root to site root
+            self.trigger_load_storage_metrics(None, None);
+        } else if let Some((parent, _)) = trimmed.rsplit_once('/') {
+            self.trigger_load_storage_metrics(Some(lib.clone()), Some(parent.to_string()));
+        } else {
+            // Return to library root
+            self.trigger_load_storage_metrics(Some(lib.clone()), None);
+        }
+        true
+    }
 }

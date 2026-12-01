@@ -1,6 +1,6 @@
 use crate::app::{
-    App, FolderAccessStatus, FolderAddGroupPicker, Modal, PaneFocus, Screen, SyncMenuScope,
-    TextInputKind, WorkspaceTab, STANDARD_ROLES,
+    App, FolderAccessStatus, FolderAddGroupPicker, InfoSection, Modal, PaneFocus, Screen,
+    SyncMenuScope, TextInputKind, WorkspaceTab, STANDARD_ROLES,
 };
 use crate::i18n::Lang;
 use crate::models::{analyze_permission_change_impact, StagingOp};
@@ -173,6 +173,12 @@ fn handle_workspace_keys(app: &mut App, key: KeyEvent) {
             if app.tab == WorkspaceTab::LibrariesAndFolders && app.navigate_up_folder() {
                 return;
             }
+            if app.tab == WorkspaceTab::SiteInfo
+                && app.info_section == InfoSection::StorageMetrics
+                && app.info_storage_navigate_up()
+            {
+                return;
+            }
             app.screen = Screen::SiteSelector;
             return;
         }
@@ -201,6 +207,16 @@ fn handle_workspace_keys(app: &mut App, key: KeyEvent) {
         KeyCode::Char('4') | KeyCode::F(4) | KeyCode::Char('H') | KeyCode::Char('C') => {
             app.tab = WorkspaceTab::StagingAndHistory;
             app.refresh_transactions_from_db();
+            return;
+        }
+        KeyCode::Char('5') | KeyCode::F(5) => {
+            app.tab = WorkspaceTab::SiteInfo;
+            app.focus = PaneFocus::Left;
+            if app.info_section == InfoSection::StorageMetrics
+                && app.info_storage_metrics.is_none()
+            {
+                app.trigger_load_storage_metrics(None, None);
+            }
             return;
         }
         KeyCode::Char('A') => {
@@ -240,6 +256,7 @@ fn handle_workspace_keys(app: &mut App, key: KeyEvent) {
         WorkspaceTab::LibrariesAndFolders => handle_tab_folders_keys(app, key),
         WorkspaceTab::CloneSite => handle_tab_clone_keys(app, key),
         WorkspaceTab::StagingAndHistory => handle_tab_staging_history_keys(app, key),
+        WorkspaceTab::SiteInfo => handle_tab_site_info_keys(app, key),
     }
 }
 
@@ -735,6 +752,173 @@ fn handle_tab_staging_history_keys(app: &mut App, key: KeyEvent) {
     }
 }
 
+fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
+    if app.focus == PaneFocus::Left {
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
+                app.info_section = match app.info_section {
+                    InfoSection::StorageMetrics => InfoSection::CheckPermissions,
+                    InfoSection::CheckPermissions => InfoSection::StorageMetrics,
+                };
+                if app.info_section == InfoSection::StorageMetrics
+                    && app.info_storage_metrics.is_none()
+                {
+                    app.trigger_load_storage_metrics(None, None);
+                }
+            }
+            KeyCode::Enter => {
+                app.focus = PaneFocus::Right;
+                if app.info_section == InfoSection::StorageMetrics
+                    && app.info_storage_metrics.is_none()
+                {
+                    app.trigger_load_storage_metrics(None, None);
+                } else if app.info_section == InfoSection::CheckPermissions
+                    && app.info_perm_report.is_none()
+                {
+                    app.modal = Modal::CheckUserPermissionsPicker {
+                        query: app.info_perm_user_query.clone(),
+                        results: Vec::new(),
+                        selected_idx: 0,
+                        searching: false,
+                    };
+                }
+            }
+            KeyCode::Char('r') if app.info_section == InfoSection::StorageMetrics => {
+                app.trigger_load_storage_metrics(
+                    app.info_storage_library.clone(),
+                    if app.info_storage_path.is_empty() {
+                        None
+                    } else {
+                        Some(app.info_storage_path.clone())
+                    },
+                );
+            }
+            _ => {}
+        }
+        return;
+    }
+
+    // Right pane focused
+    match app.info_section {
+        InfoSection::StorageMetrics => match key.code {
+            KeyCode::Down
+            | KeyCode::Char('j')
+            | KeyCode::Up
+            | KeyCode::Char('k')
+            | KeyCode::PageDown
+            | KeyCode::PageUp
+            | KeyCode::Home
+            | KeyCode::End => {
+                let len = app
+                    .info_storage_metrics
+                    .as_ref()
+                    .map(|m| m.entries.len())
+                    .unwrap_or(0);
+                if len > 0 {
+                    app.info_storage_selected_idx =
+                        move_list_index(app.info_storage_selected_idx, len, key.code);
+                }
+            }
+            KeyCode::Enter => {
+                let selected = app
+                    .info_storage_metrics
+                    .as_ref()
+                    .and_then(|m| m.entries.get(app.info_storage_selected_idx))
+                    .cloned();
+                if let Some(entry) = selected {
+                    if entry.is_library {
+                        app.trigger_load_storage_metrics(Some(entry.name), None);
+                    } else if let Some(lib) = app.info_storage_library.clone() {
+                        app.trigger_load_storage_metrics(Some(lib), Some(entry.relative_path));
+                    }
+                }
+            }
+            KeyCode::Char('r') => {
+                app.trigger_load_storage_metrics(
+                    app.info_storage_library.clone(),
+                    if app.info_storage_path.is_empty() {
+                        None
+                    } else {
+                        Some(app.info_storage_path.clone())
+                    },
+                );
+            }
+            _ => {}
+        },
+        InfoSection::CheckPermissions => match key.code {
+            KeyCode::Char('u') | KeyCode::Enter => {
+                app.modal = Modal::CheckUserPermissionsPicker {
+                    query: app.info_perm_user_query.clone(),
+                    results: Vec::new(),
+                    selected_idx: 0,
+                    searching: false,
+                };
+            }
+            KeyCode::Char('s') => {
+                if app.libraries.is_empty() {
+                    app.info_perm_scope_library_idx = None;
+                } else {
+                    app.info_perm_scope_library_idx = match app.info_perm_scope_library_idx {
+                        None => Some(0),
+                        Some(idx) if idx + 1 < app.libraries.len() => Some(idx + 1),
+                        Some(_) => None,
+                    };
+                }
+                app.info_perm_scope_path.clear();
+            }
+            KeyCode::Char('p') => {
+                if app.info_perm_scope_library_idx.is_some() {
+                    app.modal = Modal::TextInput {
+                        title: app
+                            .lang
+                            .tr(
+                                "Carpeta para comprobar permisos",
+                                "Folder path for permission check",
+                            )
+                            .to_string(),
+                        prompt: app
+                            .lang
+                            .tr(
+                                "Ruta relativa dentro de la biblioteca (vacío = raíz de biblioteca):",
+                                "Relative folder path inside library (empty = library root):",
+                            )
+                            .to_string(),
+                        value: app.info_perm_scope_path.clone(),
+                        kind: TextInputKind::CheckPermFolderPath,
+                    };
+                } else {
+                    app.status_toast = Some((
+                        app.lang
+                            .tr(
+                                "Pulsa 's' primero para seleccionar una biblioteca",
+                                "Press 's' first to select a library",
+                            )
+                            .to_string(),
+                        true,
+                    ));
+                }
+            }
+            KeyCode::Char('r') if !app.info_perm_user_query.trim().is_empty() => {
+                let lib = app
+                    .info_perm_scope_library_idx
+                    .and_then(|idx| app.libraries.get(idx))
+                    .map(|l| l.title.clone());
+                let path = if app.info_perm_scope_path.trim().is_empty() {
+                    None
+                } else {
+                    Some(app.info_perm_scope_path.trim().to_string())
+                };
+                app.trigger_check_user_permissions(
+                    app.info_perm_user_query.clone(),
+                    lib,
+                    path,
+                );
+            }
+            _ => {}
+        },
+    }
+}
+
 fn handle_manage_folder_permissions_modal_key(app: &mut App, key: KeyEvent) {
     let (
         library_title,
@@ -1210,6 +1394,92 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
                         },
                         false,
                     ));
+                }
+            }
+            _ => {}
+        },
+        Modal::CheckUserPermissionsPicker {
+            query,
+            results,
+            selected_idx,
+            searching,
+        } => match key.code {
+            KeyCode::Esc => app.modal = Modal::None,
+            KeyCode::Down
+            | KeyCode::Up
+            | KeyCode::PageDown
+            | KeyCode::PageUp
+            | KeyCode::Home
+            | KeyCode::End => {
+                if !results.is_empty() {
+                    *selected_idx = move_list_index(*selected_idx, results.len(), key.code);
+                }
+            }
+            KeyCode::Tab => {
+                if !query.trim().is_empty() {
+                    *searching = true;
+                    let q_clone = query.clone();
+                    app.trigger_search_directory_users(q_clone);
+                }
+            }
+            KeyCode::Backspace => {
+                query.pop();
+                let should_search = query.trim().len() >= 2;
+                let q_clone = query.clone();
+                *searching = should_search;
+                if !should_search {
+                    results.clear();
+                    *selected_idx = 0;
+                }
+                if should_search {
+                    app.trigger_search_directory_users(q_clone);
+                }
+            }
+            KeyCode::Char(c) => {
+                if key.modifiers.contains(KeyModifiers::CONTROL) && c == 's' {
+                    if !query.trim().is_empty() {
+                        *searching = true;
+                        let q_clone = query.clone();
+                        app.trigger_search_directory_users(q_clone);
+                    }
+                    return;
+                }
+                query.push(c);
+                let should_search = !c.is_whitespace() && query.trim().len() >= 2;
+                let q_clone = query.clone();
+                *searching = should_search;
+                if should_search {
+                    app.trigger_search_directory_users(q_clone);
+                }
+            }
+            KeyCode::Enter => {
+                let picked = results
+                    .get(*selected_idx)
+                    .map(|u| u.identifier().to_string())
+                    .or_else(|| {
+                        let q = query.trim();
+                        if q.contains('@') || q.contains('|') {
+                            Some(q.to_string())
+                        } else {
+                            None
+                        }
+                    });
+                if let Some(ident) = picked {
+                    app.modal = Modal::None;
+                    let lib = app
+                        .info_perm_scope_library_idx
+                        .and_then(|idx| app.libraries.get(idx))
+                        .map(|l| l.title.clone());
+                    let path = if app.info_perm_scope_path.trim().is_empty() {
+                        None
+                    } else {
+                        Some(app.info_perm_scope_path.trim().to_string())
+                    };
+                    app.trigger_check_user_permissions(ident, lib, path);
+                } else if !query.trim().is_empty() {
+                    *searching = true;
+                    let q_clone = query.clone();
+                    app.trigger_search_directory_users(q_clone);
                 }
             }
             _ => {}
@@ -1755,6 +2025,21 @@ fn submit_text_input_modal(app: &mut App, trimmed: String, kind: TextInputKind) 
         }
         TextInputKind::SetCloneSourceUrl => {
             app.clone_source_url = trimmed;
+        }
+        TextInputKind::CheckPermFolderPath => {
+            app.info_perm_scope_path = trimmed.trim_matches('/').to_string();
+            if !app.info_perm_user_query.trim().is_empty() {
+                let lib = app
+                    .info_perm_scope_library_idx
+                    .and_then(|idx| app.libraries.get(idx))
+                    .map(|l| l.title.clone());
+                let path = if app.info_perm_scope_path.is_empty() {
+                    None
+                } else {
+                    Some(app.info_perm_scope_path.clone())
+                };
+                app.trigger_check_user_permissions(app.info_perm_user_query.clone(), lib, path);
+            }
         }
     }
 }

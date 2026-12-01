@@ -5,8 +5,9 @@ use crate::db::Database;
 use crate::i18n::Lang;
 use crate::models::{
     DirectoryUser, FolderAncestorInfo, FolderInheritanceSummary,
-    FolderPermissionEntry, SpoFolder, SpoGroup, SpoLibrary, SpoRoleDefinition, SpoSite, SpoUser,
-    StagingOp, TransactionOpRecord, TransactionRecord,
+    FolderPermissionEntry, SiteStorageMetrics, SpoFolder, SpoGroup, SpoLibrary, SpoRoleDefinition,
+    SpoSite, SpoUser, StagingOp, TransactionOpRecord, TransactionRecord,
+    UserEffectivePermissionsReport,
 };
 use crate::staging::{ExecutionReport, StagingQueue};
 use std::collections::HashSet;
@@ -29,6 +30,13 @@ pub enum WorkspaceTab {
     LibrariesAndFolders, // Tab 2 (Phase 2)
     CloneSite,           // Tab 3 (Phase 3)
     StagingAndHistory,   // Tab 4 (Staging + SQLite History & Rollback)
+    SiteInfo,            // Tab 5 (Storage Metrics & User Effective Permissions)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InfoSection {
+    StorageMetrics,
+    CheckPermissions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +126,12 @@ pub enum Modal {
         target_url: String,
         typed_confirm: String,
     },
+    CheckUserPermissionsPicker {
+        query: String,
+        results: Vec<DirectoryUser>,
+        selected_idx: usize,
+        searching: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +171,7 @@ pub enum TextInputKind {
     ImportMatrixFilePath,
     ExportMatrixFilePath,
     SetCloneSourceUrl,
+    CheckPermFolderPath,
 }
 
 pub const STANDARD_ROLES: &[&str] = &["Read", "Contribute", "Edit", "Full Control"];
@@ -225,6 +240,8 @@ pub enum AsyncEvent {
         tx_id: i64,
         ops: Vec<TransactionOpRecord>,
     },
+    StorageMetricsLoaded(SiteStorageMetrics),
+    UserPermissionsChecked(UserEffectivePermissionsReport),
     Error(String),
 }
 
@@ -296,6 +313,17 @@ pub struct App {
     pub selected_tx_ops: Vec<TransactionOpRecord>,
     pub selected_tx_op_idx: usize,
 
+    // Tab 5: Site Info (Storage Metrics & Check User Permissions)
+    pub info_section: InfoSection,
+    pub info_storage_metrics: Option<SiteStorageMetrics>,
+    pub info_storage_selected_idx: usize,
+    pub info_storage_library: Option<String>,
+    pub info_storage_path: String,
+    pub info_perm_user_query: String,
+    pub info_perm_scope_library_idx: Option<usize>,
+    pub info_perm_scope_path: String,
+    pub info_perm_report: Option<UserEffectivePermissionsReport>,
+
     // Per-panel vertical scroll offsets updated dynamically during rendering
     pub scroll: ScrollOffsets,
 }
@@ -314,6 +342,8 @@ pub struct ScrollOffsets {
     pub modal_folder_perms: std::cell::Cell<usize>,
     pub modal_folder_add_group: std::cell::Cell<usize>,
     pub modal_group_roles: std::cell::Cell<usize>,
+    pub info_storage: std::cell::Cell<usize>,
+    pub info_perms: std::cell::Cell<usize>,
 }
 
 impl App {
@@ -393,6 +423,15 @@ impl App {
             selected_tx_idx: 0,
             selected_tx_ops: Vec::new(),
             selected_tx_op_idx: 0,
+            info_section: InfoSection::StorageMetrics,
+            info_storage_metrics: None,
+            info_storage_selected_idx: 0,
+            info_storage_library: None,
+            info_storage_path: String::new(),
+            info_perm_user_query: String::new(),
+            info_perm_scope_library_idx: None,
+            info_perm_scope_path: String::new(),
+            info_perm_report: None,
             scroll: ScrollOffsets::default(),
         };
 
@@ -1065,6 +1104,13 @@ impl App {
                 }
                 self.transactions = transactions;
                 self.site_exclude_from_offline_client = site_exclude_from_offline_client;
+                self.info_storage_metrics = None;
+                self.info_storage_selected_idx = 0;
+                self.info_storage_library = None;
+                self.info_storage_path.clear();
+                self.info_perm_scope_library_idx = None;
+                self.info_perm_scope_path.clear();
+                self.info_perm_report = None;
                 if let Some(first_tx) = self.transactions.first() {
                     self.selected_tx_ops = self
                         .db
@@ -1107,19 +1153,25 @@ impl App {
                 }
             }
             AsyncEvent::DirectoryUsersFound { query, results } => {
-                if let Modal::AddUserToGroup {
-                    query: ref modal_query,
-                    results: ref mut modal_res,
-                    selected_idx: ref mut sel,
-                    searching: ref mut srch,
-                    ..
-                } = self.modal
-                {
-                    if modal_query.trim().eq_ignore_ascii_case(query.trim()) {
-                        *modal_res = results;
-                        *sel = 0;
-                        *srch = false;
+                match &mut self.modal {
+                    Modal::AddUserToGroup {
+                        query: modal_query,
+                        results: modal_res,
+                        selected_idx,
+                        searching,
+                        ..
                     }
+                    | Modal::CheckUserPermissionsPicker {
+                        query: modal_query,
+                        results: modal_res,
+                        selected_idx,
+                        searching,
+                    } if modal_query.trim().eq_ignore_ascii_case(query.trim()) => {
+                        *modal_res = results;
+                        *selected_idx = 0;
+                        *searching = false;
+                    }
+                    _ => {}
                 }
             }
             AsyncEvent::MatrixImported {
@@ -1237,6 +1289,17 @@ impl App {
                     self.selected_tx_ops = ops;
                     self.selected_tx_op_idx = 0;
                 }
+            }
+            AsyncEvent::StorageMetricsLoaded(metrics) => {
+                self.busy_message = None;
+                self.info_storage_library = metrics.library_title.clone();
+                self.info_storage_path = metrics.relative_path.clone();
+                self.info_storage_selected_idx = 0;
+                self.info_storage_metrics = Some(metrics);
+            }
+            AsyncEvent::UserPermissionsChecked(report) => {
+                self.busy_message = None;
+                self.info_perm_report = Some(report);
             }
             AsyncEvent::Error(err) => {
                 self.busy_message = None;

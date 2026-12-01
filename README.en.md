@@ -40,6 +40,10 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
   2. **OneDrive Shortcuts (`onedrive`)**: hides or restores only the *"Add shortcut to OneDrive"* keys (`addShortcut`, `addShortcutToOneDriveCommand`) via **JSON View Formatting (`commandBarProps`)** on public library views (`CustomFormatter` on `SP.View`) without affecting the rest of the tenant or blocking file downloads.
 - Records previous flags and exact `CustomFormatter` backups in SQLite for full **LIFO Rollback**.
 
+### Phase 5 — Site Information: Storage Metrics & Check User Permissions
+- **Storage Metrics** (`/_api/site/usage`, recycle bin, and `StorageMetrics` per library/folder): shows site storage usage and quota, recycle bin size, and a size-sorted breakdown (total size including versions, version overhead, file count, `%` of scope, and last modified) with interactive *drill-down* across libraries and subfolders.
+- **Check User Permissions** (`getusereffectivepermissions`): inspects effective permissions for any M365/SharePoint user at **site**, **library**, or **folder** level, decodes `BasePermissionsMask`, and reports access sources (*Site Collection Admin*, direct assignment, or SharePoint groups).
+
 ---
 
 ## Interactive Usage (TUI)
@@ -60,12 +64,13 @@ spoiberia
   ```
 
 ### Main TUI Keyboard Shortcuts
-- **Global**: `q` (Quit), `?` (Help), `A` (**Apply Staging queue**), `1`/`2`/`3`/`4` (Switch site tabs), `O` (Open SharePoint Sync / OneDrive Shortcuts menu for site + all libraries).
+- **Global**: `q` (Quit), `?` (Help), `A` (**Apply Staging queue**), `1`/`2`/`3`/`4`/`5` (Switch site tabs), `O` (Open SharePoint Sync / OneDrive Shortcuts menu for site + all libraries).
 - **Site Selector**: `↑`/`↓` (Navigate), `Enter` (Open site), `/` (Local filter), `s` (Search tenant), `u` (Open manual URL), `c` (Set as Clone Source).
 - **Tab 1 (Groups & Users)**: `Tab`/`←`/`→` (Switch pane), `a` (Search M365 user & queue add), `d` (Remove user), `g` (Create group), `p` (Edit site permission levels for selected group).
 - **Tab 2 (Libraries & Folders)**: `Enter` (Open folder / go up if `..`), `Backspace`/`u` (Go up one level), `o` (Open SharePoint Sync / OneDrive Shortcuts menu for selected library), `O` (Site + all libraries), `n` (New folder at current level), `b` (New library), `p`/`d` (Manage folder permissions: group table, `←`/`→` change access level, `a` add group, `d` remove group), `P` (Advanced inheritance options), `x` (Reset parent inheritance), `i` (Import CSV/JSON matrix), `e` (Export CSV/JSON matrix).
 - **Tab 3 (Clone Site)**: `Space` (Toggle options, including Additive vs Destructive mode), `s` (Set Source URL), `Enter` (Generate Clone Plan in Staging).
 - **Tab 4 (Staging & SQLite History)**: `A` (Apply Staging queue), `R` (**Revert full transaction**), `r` (**Revert single operation**), `d` (Remove item from Staging), `X` (Clear Staging).
+- **Tab 5 (Info)**: `↑`/`↓` (Switch between *Storage Metrics* and *Check User Permissions*), `Enter` (Drill into library/folder or pick user), `Backspace` (Go up), `u` (Search user), `s` (Cycle Site/Library scope), `p` (Set folder path), `r` (Refresh/recheck).
 
 ---
 
@@ -81,6 +86,8 @@ spoiberia auth login [--device-code]
 # 2. List or check sites where you are Admin or Owner
 spoiberia sites list --json
 spoiberia sites check --site "https://contoso.sharepoint.com/sites/MySite" --json
+spoiberia sites storage --site "https://contoso.sharepoint.com/sites/MySite" [--library "Documents" --path "01_Exec"] --json
+spoiberia sites check-permissions --site "https://contoso.sharepoint.com/sites/MySite" --user "user@contoso.com" [--library "Documents" --path "01_Exec"] --json
 
 # 3. Groups & members
 spoiberia groups list --site "https://contoso.sharepoint.com/sites/MySite" --json

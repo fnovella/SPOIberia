@@ -135,6 +135,12 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             target_url,
             typed_confirm,
         } => draw_confirm_destructive_clone_modal(f, lang, source_url, target_url, typed_confirm),
+        Modal::CheckUserPermissionsPicker {
+            query,
+            results,
+            selected_idx,
+            searching,
+        } => draw_check_user_perms_picker_modal(f, app, query, results, *selected_idx, *searching),
     }
 }
 
@@ -174,6 +180,10 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  A           APLICAR todos los cambios en Staging y registrar transacción en SQLite"),
             Line::from("  R / r       Revertir (Rollback) una transacción completa (R) o una operación (r)"),
             Line::from(""),
+            Line::from("• Módulo 5 — Información del Sitio (Pestaña 5):"),
+            Line::from("  1 / 2       Métrica de almacenamiento (Enter entrar, Backspace subir, r refrescar)"),
+            Line::from("              Comprobar permisos de usuario (u usuario, s ámbito, p carpeta, r recomprobar)"),
+            Line::from(""),
             Line::from(Span::styled(
                 "Pulsa Esc o ? para cerrar esta ayuda",
                 Style::default().fg(Color::Yellow),
@@ -210,6 +220,10 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("• Staging & SQLite Transactions (Tab 4 / Global):"),
             Line::from("  A           APPLY all Staging changes and record transaction in SQLite"),
             Line::from("  R / r       Revert (Rollback) full transaction (R) or single operation (r)"),
+            Line::from(""),
+            Line::from("• Module 5 — Site Information (Tab 5):"),
+            Line::from("  1 / 2       Storage metrics (Enter drill down, Backspace up, r refresh)"),
+            Line::from("              Check user permissions (u pick user, s cycle scope, p folder, r recheck)"),
             Line::from(""),
             Line::from(Span::styled(
                 "Press Esc or ? to close this help",
@@ -514,6 +528,115 @@ fn draw_add_user_modal(
         Paragraph::new(lang.tr(
             " [↑/↓] Mover | [Tab] Marcar varios | [Ctrl+S] Buscar ahora | [Enter] Encolar en Staging | [Esc] Cancelar",
             " [↑/↓] Move | [Tab] Multi-select | [Ctrl+S] Search now | [Enter] Queue in Staging | [Esc] Cancel",
+        ))
+        .block(help_block),
+        chunks[2],
+    );
+}
+
+fn draw_check_user_perms_picker_modal(
+    f: &mut Frame<'_>,
+    app: &App,
+    query: &str,
+    results: &[DirectoryUser],
+    selected_idx: usize,
+    searching: bool,
+) {
+    let lang = app.lang;
+    let area = centered_rect(76, 70, f.area());
+    f.render_widget(Clear, area);
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(4),
+            Constraint::Min(8),
+            Constraint::Length(3),
+        ])
+        .split(area);
+
+    let status = if searching {
+        lang.tr(" (Buscando...)", " (Searching...)")
+    } else {
+        ""
+    };
+    let search_block = Block::default()
+        .title(match lang {
+            Lang::Es => format!(" Comprobar Permisos de Usuario{} ", status),
+            Lang::En => format!(" Check User Permissions{} ", status),
+        })
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Cyan));
+    let search_line = Line::from(vec![
+        Span::styled(
+            lang.tr(
+                " Buscar en directorio (o escribe email/UPN): ",
+                " Search directory (or type email/UPN): ",
+            ),
+            Style::default().fg(Color::Cyan),
+        ),
+        Span::styled(
+            format!("{}█", query),
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        ),
+    ]);
+    f.render_widget(Paragraph::new(search_line).block(search_block), chunks[0]);
+
+    let items: Vec<ListItem<'_>> = results
+        .iter()
+        .enumerate()
+        .map(|(idx, u)| {
+            let ident = u.identifier();
+            let is_sel = idx == selected_idx;
+            let prefix = if is_sel { "▸ " } else { "  " };
+            let style = if is_sel {
+                Style::default()
+                    .bg(Color::Rgb(30, 58, 95))
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::White)
+            };
+            ListItem::new(Line::from(Span::styled(
+                format!(
+                    "{}{:<30} <{}> ({})",
+                    prefix,
+                    u.display_name,
+                    ident,
+                    u.department.as_deref().unwrap_or("-")
+                ),
+                style,
+            )))
+        })
+        .collect();
+
+    let list_block = Block::default()
+        .title(match lang {
+            Lang::Es => format!(" Resultados del Directorio ({}) ", results.len()),
+            Lang::En => format!(" Directory Results ({}) ", results.len()),
+        })
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Cyan));
+    render_scrollable_list(
+        f,
+        List::new(items).block(list_block),
+        chunks[1],
+        &app.scroll.modal_users,
+        results.len(),
+        selected_idx,
+        true,
+    );
+
+    let help_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded);
+    f.render_widget(
+        Paragraph::new(lang.tr(
+            " [↑/↓] Mover | [Ctrl+S / Tab] Buscar ahora | [Enter] Comprobar usuario | [Esc] Cancelar",
+            " [↑/↓] Move | [Ctrl+S / Tab] Search now | [Enter] Check user | [Esc] Cancel",
         ))
         .block(help_block),
         chunks[2],

@@ -1,7 +1,7 @@
 use super::widgets::{render_scrollable_list, render_scrollable_table};
-use crate::app::{App, PaneFocus, WorkspaceTab};
+use crate::app::{App, InfoSection, PaneFocus, WorkspaceTab};
 use crate::i18n::Lang;
-use crate::models::{FolderPermissionEntry, GroupKind, SiteRole};
+use crate::models::{format_bytes, FolderPermissionEntry, GroupKind, SiteRole};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -236,6 +236,7 @@ pub(super) fn draw_site_workspace(f: &mut Frame<'_>, app: &App, area: Rect) {
                 app.staging.len(),
                 app.transactions.len()
             ),
+            " [5] Información ".to_string(),
         ],
         Lang::En => vec![
             format!(" [1] Groups & Users ({}) ", app.groups.len()),
@@ -246,6 +247,7 @@ pub(super) fn draw_site_workspace(f: &mut Frame<'_>, app: &App, area: Rect) {
                 app.staging.len(),
                 app.transactions.len()
             ),
+            " [5] Info ".to_string(),
         ],
     };
 
@@ -254,6 +256,7 @@ pub(super) fn draw_site_workspace(f: &mut Frame<'_>, app: &App, area: Rect) {
         WorkspaceTab::LibrariesAndFolders => 1,
         WorkspaceTab::CloneSite => 2,
         WorkspaceTab::StagingAndHistory => 3,
+        WorkspaceTab::SiteInfo => 4,
     };
 
     let tabs = Tabs::new(tab_titles)
@@ -270,8 +273,8 @@ pub(super) fn draw_site_workspace(f: &mut Frame<'_>, app: &App, area: Rect) {
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
                 .title(lang.tr(
-                    " Módulos del Sitio (Teclas 1, 2, 3, 4 | Esc: Volver a Sitios) ",
-                    " Site Modules (Keys 1, 2, 3, 4 | Esc: Back to Sites) ",
+                    " Módulos del Sitio (Teclas 1-5 | Esc: Volver a Sitios) ",
+                    " Site Modules (Keys 1-5 | Esc: Back to Sites) ",
                 )),
         );
     f.render_widget(tabs, chunks[0]);
@@ -281,6 +284,7 @@ pub(super) fn draw_site_workspace(f: &mut Frame<'_>, app: &App, area: Rect) {
         WorkspaceTab::LibrariesAndFolders => draw_tab_libraries_and_folders(f, app, chunks[1]),
         WorkspaceTab::CloneSite => draw_tab_clone_site(f, app, chunks[1]),
         WorkspaceTab::StagingAndHistory => draw_tab_staging_and_history(f, app, chunks[1]),
+        WorkspaceTab::SiteInfo => draw_tab_site_info(f, app, chunks[1]),
     }
 }
 
@@ -1269,5 +1273,516 @@ fn draw_tab_staging_and_history(f: &mut Frame<'_>, app: &App, area: Rect) {
         app.selected_tx_ops.len(),
         app.selected_tx_op_idx,
         right_focused,
+    );
+}
+
+fn draw_tab_site_info(f: &mut Frame<'_>, app: &App, area: Rect) {
+    let lang = app.lang;
+    let panes = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(30), Constraint::Percentage(70)])
+        .split(area);
+
+    let left_focused = app.focus == PaneFocus::Left;
+    let right_focused = app.focus == PaneFocus::Right;
+
+    // Left pane: Section selector + Site overview
+    let left_split = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(7), Constraint::Min(5)])
+        .split(panes[0]);
+
+    let options = [
+        (
+            InfoSection::StorageMetrics,
+            lang.tr("1. Métrica de almacenamiento", "1. Storage Metrics"),
+        ),
+        (
+            InfoSection::CheckPermissions,
+            lang.tr(
+                "2. Comprobar permisos de usuario",
+                "2. Check User Permissions",
+            ),
+        ),
+    ];
+    let items: Vec<ListItem<'_>> = options
+        .iter()
+        .map(|(sec, label)| {
+            let is_sel = *sec == app.info_section;
+            let prefix = if is_sel { "▸ " } else { "  " };
+            let style = if is_sel {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::White)
+            };
+            ListItem::new(Line::from(Span::styled(
+                format!("{}{}", prefix, label),
+                style,
+            )))
+        })
+        .collect();
+
+    let menu_block = Block::default()
+        .title(lang.tr(" Información del Sitio ", " Site Information "))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(if left_focused {
+            Color::Cyan
+        } else {
+            Color::DarkGray
+        }));
+    f.render_widget(List::new(items).block(menu_block), left_split[0]);
+
+    let site_summary_lines = if let Some(ref site) = app.current_site {
+        vec![
+            Line::from(vec![
+                Span::styled(
+                    lang.tr("Título: ", "Title: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(&site.title, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+            ]),
+            Line::from(vec![
+                Span::styled("URL: ", Style::default().fg(Color::DarkGray)),
+                Span::styled(&site.url, Style::default().fg(Color::Cyan)),
+            ]),
+            Line::from(vec![
+                Span::styled(
+                    lang.tr("Tu rol: ", "Your role: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(site.role.badge(), Style::default().fg(Color::LightGreen)),
+            ]),
+            Line::from(vec![
+                Span::styled(
+                    lang.tr("Grupos: ", "Groups: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::raw(format!("{}", app.groups.len())),
+                Span::styled(
+                    lang.tr(" | Bibliotecas: ", " | Libraries: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::raw(format!("{}", app.libraries.len())),
+            ]),
+        ]
+    } else {
+        vec![Line::from(lang.tr("Sin sitio seleccionado", "No site selected"))]
+    };
+
+    let summary_block = Block::default()
+        .title(lang.tr(" Resumen ", " Summary "))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::DarkGray));
+    f.render_widget(
+        Paragraph::new(site_summary_lines)
+            .block(summary_block)
+            .wrap(Wrap { trim: true }),
+        left_split[1],
+    );
+
+    // Right pane: Active section content
+    match app.info_section {
+        InfoSection::StorageMetrics => {
+            draw_info_storage_pane(f, app, panes[1], right_focused);
+        }
+        InfoSection::CheckPermissions => {
+            draw_info_check_permissions_pane(f, app, panes[1], right_focused);
+        }
+    }
+}
+
+fn draw_info_storage_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: bool) {
+    let lang = app.lang;
+    let split = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(7), Constraint::Min(6)])
+        .split(area);
+
+    let summary_lines = if let Some(ref m) = app.info_storage_metrics {
+        let used = m
+            .storage_used_bytes
+            .map(format_bytes)
+            .unwrap_or_else(|| "N/D".to_string());
+        let quota = m
+            .storage_quota_bytes
+            .map(format_bytes)
+            .unwrap_or_else(|| "N/D".to_string());
+        let pct = m
+            .storage_percentage_used
+            .map(|p| format!("{:.2}%", p))
+            .unwrap_or_else(|| "N/D".to_string());
+        let rb = match (m.recycle_bin_bytes, m.recycle_bin_item_count) {
+            (Some(b), Some(c)) => format!("{} ({} elem.)", format_bytes(b), c),
+            _ => "N/D".to_string(),
+        };
+        let warn_line = if let Some(first_w) = m.warnings.first() {
+            Line::from(Span::styled(
+                format!("⚠ {}", first_w),
+                Style::default().fg(Color::Yellow),
+            ))
+        } else {
+            Line::from(Span::styled(
+                lang.tr(
+                    "Enter: entrar en biblioteca/carpeta | Backspace: subir | r: actualizar",
+                    "Enter: drill into library/folder | Backspace: up | r: refresh",
+                ),
+                Style::default().fg(Color::DarkGray),
+            ))
+        };
+        vec![
+            Line::from(vec![
+                Span::styled(
+                    lang.tr("Ámbito: ", "Scope: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(
+                    &m.scope_label,
+                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(format!(
+                    "  |  {}: {}",
+                    lang.tr("Total ámbito", "Scope total"),
+                    format_bytes(m.current_scope_total_bytes)
+                )),
+            ]),
+            Line::from(vec![
+                Span::styled(
+                    lang.tr("Uso sitio: ", "Site used: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(
+                    format!("{} / {} ({})", used, quota, pct),
+                    Style::default().fg(Color::LightGreen),
+                ),
+                Span::styled(
+                    lang.tr("  |  Papelera: ", "  |  Recycle bin: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::raw(rb),
+            ]),
+            warn_line,
+        ]
+    } else {
+        vec![
+            Line::from(lang.tr(
+                "Pulsa 'r' o cambia a esta sección para cargar las métricas de almacenamiento.",
+                "Press 'r' or select this section to load storage metrics.",
+            )),
+        ]
+    };
+
+    let summary_block = Block::default()
+        .title(lang.tr(" Métrica de Almacenamiento ", " Storage Metrics "))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(if focused {
+            Color::Cyan
+        } else {
+            Color::DarkGray
+        }));
+    f.render_widget(
+        Paragraph::new(summary_lines)
+            .block(summary_block)
+            .wrap(Wrap { trim: true }),
+        split[0],
+    );
+
+    let entries = app
+        .info_storage_metrics
+        .as_ref()
+        .map(|m| m.entries.as_slice())
+        .unwrap_or(&[]);
+
+    let rows: Vec<Row<'_>> = entries
+        .iter()
+        .enumerate()
+        .map(|(idx, e)| {
+            let is_sel = idx == app.info_storage_selected_idx;
+            let prefix = if is_sel { "▸ " } else { "  " };
+            let kind_icon = if e.is_library { "[Lib] " } else { "[Dir] " };
+            let style = if is_sel && focused {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
+            } else if is_sel {
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::White)
+            };
+            Row::new(vec![
+                format!("{}{}{}", prefix, kind_icon, e.name),
+                format_bytes(e.total_size_bytes),
+                format_bytes(e.version_overhead_bytes),
+                format!("{}", e.total_file_count),
+                format!("{:.1}%", e.percent_of_parent),
+            ])
+            .style(style)
+        })
+        .collect();
+
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Percentage(42),
+            Constraint::Percentage(17),
+            Constraint::Percentage(17),
+            Constraint::Percentage(12),
+            Constraint::Percentage(12),
+        ],
+    )
+    .header(
+        Row::new(vec![
+            lang.tr("Nombre", "Name"),
+            lang.tr("Tamaño total", "Total size"),
+            lang.tr("Versiones", "Versions"),
+            lang.tr("Archivos", "Files"),
+            lang.tr("% Ámbito", "% Scope"),
+        ])
+        .style(
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ),
+    )
+    .block(
+        Block::default()
+            .title(lang.tr(
+                " Desglose por Biblioteca / Carpeta ",
+                " Breakdown by Library / Folder ",
+            ))
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(if focused {
+                Color::Cyan
+            } else {
+                Color::DarkGray
+            })),
+    );
+
+    render_scrollable_table(
+        f,
+        table,
+        split[1],
+        &app.scroll.info_storage,
+        entries.len(),
+        app.info_storage_selected_idx,
+        focused,
+    );
+}
+
+fn draw_info_check_permissions_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: bool) {
+    let lang = app.lang;
+    let split = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(6), Constraint::Min(6)])
+        .split(area);
+
+    let scope_label = match app.info_perm_scope_library_idx {
+        None => lang.tr("Sitio completo", "Full Site").to_string(),
+        Some(idx) => {
+            let lib_name = app
+                .libraries
+                .get(idx)
+                .map(|l| l.title.as_str())
+                .unwrap_or("?");
+            if app.info_perm_scope_path.trim().is_empty() {
+                format!("{}: {}", lang.tr("Biblioteca", "Library"), lib_name)
+            } else {
+                format!(
+                    "{}: {}/{}",
+                    lang.tr("Carpeta", "Folder"),
+                    lib_name,
+                    app.info_perm_scope_path.trim()
+                )
+            }
+        }
+    };
+
+    let user_label = if app.info_perm_user_query.is_empty() {
+        lang.tr("(ninguno — pulsa 'u' para elegir usuario)", "(none — press 'u' to pick user)")
+            .to_string()
+    } else {
+        app.info_perm_user_query.clone()
+    };
+
+    let header_lines = vec![
+        Line::from(vec![
+            Span::styled(
+                lang.tr("Ámbito: ", "Scope: "),
+                Style::default().fg(Color::DarkGray),
+            ),
+            Span::styled(
+                scope_label,
+                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                lang.tr("Usuario: ", "User: "),
+                Style::default().fg(Color::DarkGray),
+            ),
+            Span::styled(user_label, Style::default().fg(Color::White)),
+        ]),
+        Line::from(Span::styled(
+            lang.tr(
+                "u: buscar usuario | s: cambiar ámbito (Sitio/Biblioteca) | p: carpeta | r: recomprobar",
+                "u: pick user | s: cycle scope (Site/Library) | p: folder path | r: recheck",
+            ),
+            Style::default().fg(Color::DarkGray),
+        )),
+    ];
+
+    let header_block = Block::default()
+        .title(lang.tr(
+            " Comprobar Permisos de Usuario ",
+            " Check User Permissions ",
+        ))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(if focused {
+            Color::Cyan
+        } else {
+            Color::DarkGray
+        }));
+    f.render_widget(
+        Paragraph::new(header_lines)
+            .block(header_block)
+            .wrap(Wrap { trim: true }),
+        split[0],
+    );
+
+    let mut report_lines: Vec<Line<'_>> = Vec::new();
+    if let Some(ref rep) = app.info_perm_report {
+        let level_color = if rep.is_site_admin || rep.effective_level_summary.starts_with("Full") {
+            Color::LightMagenta
+        } else if rep.has_any_access {
+            Color::LightGreen
+        } else {
+            Color::LightRed
+        };
+
+        report_lines.push(Line::from(vec![
+            Span::styled(
+                lang.tr("Usuario resuelto: ", "Resolved user: "),
+                Style::default().fg(Color::DarkGray),
+            ),
+            Span::styled(
+                format!("{} ({})", rep.user_title, rep.user_email),
+                Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+            ),
+        ]));
+        report_lines.push(Line::from(vec![
+            Span::styled("LoginName: ", Style::default().fg(Color::DarkGray)),
+            Span::raw(&rep.user_login_name),
+        ]));
+        report_lines.push(Line::from(vec![
+            Span::styled(
+                lang.tr("Nivel efectivo: ", "Effective level: "),
+                Style::default().fg(Color::DarkGray),
+            ),
+            Span::styled(
+                &rep.effective_level_summary,
+                Style::default().fg(level_color).add_modifier(Modifier::BOLD),
+            ),
+            if let Some(uniq) = rep.has_unique_role_assignments {
+                Span::styled(
+                    format!(
+                        "  |  {}: {}",
+                        lang.tr("Permisos únicos", "Unique perms"),
+                        if uniq {
+                            lang.tr("Sí", "Yes")
+                        } else {
+                            lang.tr("No (heredados)", "No (inherited)")
+                        }
+                    ),
+                    Style::default().fg(Color::Yellow),
+                )
+            } else {
+                Span::raw("")
+            },
+        ]));
+        report_lines.push(Line::from(""));
+        report_lines.push(Line::from(Span::styled(
+            lang.tr("Otorgado a través de:", "Granted through:"),
+            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        )));
+        if rep.sources.is_empty() {
+            report_lines.push(Line::from(Span::styled(
+                lang.tr(
+                    "  (Ninguna asignación directa ni grupo de SharePoint visible)",
+                    "  (No direct assignment or visible SharePoint group)",
+                ),
+                Style::default().fg(Color::DarkGray),
+            )));
+        } else {
+            for src in &rep.sources {
+                report_lines.push(Line::from(vec![
+                    Span::styled(
+                        format!("  • [{}] ", src.source_type),
+                        Style::default().fg(Color::Cyan),
+                    ),
+                    Span::styled(&src.source_name, Style::default().fg(Color::White)),
+                    Span::styled(
+                        format!(" => [{}]", src.roles.join(", ")),
+                        Style::default().fg(Color::LightGreen),
+                    ),
+                ]));
+            }
+        }
+        report_lines.push(Line::from(""));
+        report_lines.push(Line::from(Span::styled(
+            lang.tr("Permisos decodificados:", "Decoded permissions:"),
+            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        )));
+        if rep.effective_permissions.is_empty() {
+            report_lines.push(Line::from(Span::styled(
+                lang.tr("  (Ninguno)", "  (None)"),
+                Style::default().fg(Color::DarkGray),
+            )));
+        } else {
+            report_lines.push(Line::from(format!(
+                "  {}",
+                rep.effective_permissions.join(", ")
+            )));
+        }
+        for note in &rep.notes {
+            report_lines.push(Line::from(""));
+            report_lines.push(Line::from(Span::styled(
+                format!("ℹ {}", note),
+                Style::default().fg(Color::Yellow),
+            )));
+        }
+    } else {
+        report_lines.push(Line::from(Span::styled(
+            lang.tr(
+                "Pulsa 'u' para buscar un usuario en M365/SharePoint y comprobar sus permisos efectivos.",
+                "Press 'u' to search for a user in M365/SharePoint and check their effective permissions.",
+            ),
+            Style::default().fg(Color::DarkGray),
+        )));
+    }
+
+    let report_block = Block::default()
+        .title(lang.tr(" Resultado de Permisos ", " Permissions Result "))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(if focused {
+            Color::Cyan
+        } else {
+            Color::DarkGray
+        }));
+    f.render_widget(
+        Paragraph::new(report_lines)
+            .block(report_block)
+            .wrap(Wrap { trim: true }),
+        split[1],
     );
 }

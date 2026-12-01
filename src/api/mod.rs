@@ -2,6 +2,7 @@ pub mod graph;
 pub mod spo;
 pub mod spo_copy;
 pub mod spo_folders;
+pub mod spo_info;
 pub mod spo_views;
 
 use anyhow::{anyhow, Result};

@@ -63,9 +63,21 @@ pub struct BasePermissionsMask {
 }
 
 impl BasePermissionsMask {
+    pub fn high_u64(&self) -> u64 {
+        Self::val_to_u64(&self.high)
+    }
+
+    pub fn low_u64(&self) -> u64 {
+        Self::val_to_u64(&self.low)
+    }
+
+    pub fn has_any(&self) -> bool {
+        self.low_u64() != 0 || self.high_u64() != 0
+    }
+
     /// SharePoint Site Collection Administrators have all high permission bits set (`0x7FFF_FFFF`).
     pub fn is_full_site_admin(&self) -> bool {
-        let high_u64 = Self::val_to_u64(&self.high);
+        let high_u64 = self.high_u64();
         (high_u64 & 0x7FFF_FFFF) == 0x7FFF_FFFF
     }
 
@@ -73,8 +85,8 @@ impl BasePermissionsMask {
     /// `CreateGroups` (bit 25 -> `1 << 24`), `ManagePermissions` (bit 26 -> `1 << 25`),
     /// `ManageWeb` (bit 31 -> `1 << 30`), or `EnumeratePermissions` (`High` `1 << 30`).
     pub fn has_manage_permissions(&self) -> bool {
-        let low_u64 = Self::val_to_u64(&self.low);
-        let high_u64 = Self::val_to_u64(&self.high);
+        let low_u64 = self.low_u64();
+        let high_u64 = self.high_u64();
         let create_groups_bit: u64 = 1 << 24;      // PermissionKind.CreateGroups = 25
         let manage_permissions_bit: u64 = 1 << 25; // PermissionKind.ManagePermissions = 26
         let manage_web_bit: u64 = 1 << 30;         // PermissionKind.ManageWeb = 31
@@ -84,6 +96,73 @@ impl BasePermissionsMask {
             || (low_u64 & manage_web_bit) != 0
             || (low_u64 & create_groups_bit) != 0
             || (high_u64 & enumerate_perms_high) != 0
+    }
+
+    /// Decode key SharePoint `SP.PermissionKind` bits into human-readable permission names.
+    pub fn decode_permissions(&self) -> Vec<String> {
+        let low_u64 = self.low_u64();
+        let high_u64 = self.high_u64();
+        let mut perms = Vec::new();
+
+        if self.is_full_site_admin() && (low_u64 & 0xFFFF_FFFF) == 0xFFFF_FFFF {
+            perms.push("FullMask".to_string());
+        }
+
+        const LOW_BITS: &[(u32, &str)] = &[
+            (0, "ViewListItems"),
+            (1, "AddListItems"),
+            (2, "EditListItems"),
+            (3, "DeleteListItems"),
+            (4, "ApproveItems"),
+            (5, "OpenItems"),
+            (6, "ViewVersions"),
+            (7, "DeleteVersions"),
+            (11, "ManageLists"),
+            (12, "ViewFormPages"),
+            (16, "Open"),
+            (17, "ViewPages"),
+            (18, "AddAndCustomizePages"),
+            (22, "BrowseDirectories"),
+            (24, "CreateGroups"),
+            (25, "ManagePermissions"),
+            (27, "BrowseUserInfo"),
+            (30, "ManageWeb"),
+        ];
+
+        for &(bit, name) in LOW_BITS {
+            if (low_u64 & (1u64 << bit)) != 0 {
+                perms.push(name.to_string());
+            }
+        }
+
+        if (high_u64 & (1u64 << 30)) != 0 {
+            perms.push("EnumeratePermissions".to_string());
+        }
+
+        perms
+    }
+
+    /// Summarize the effective permission mask into a standard SharePoint access level label.
+    pub fn summary_level(&self, is_site_admin: bool) -> String {
+        if is_site_admin {
+            return "Full Control (Site Collection Admin)".to_string();
+        }
+        let low_u64 = self.low_u64();
+        let has_bit = |bit: u32| (low_u64 & (1u64 << bit)) != 0;
+
+        if self.is_full_site_admin() || has_bit(30) || has_bit(25) {
+            "Full Control".to_string()
+        } else if has_bit(11) && has_bit(2) {
+            "Edit".to_string()
+        } else if has_bit(1) && has_bit(2) {
+            "Contribute".to_string()
+        } else if has_bit(0) {
+            "Read".to_string()
+        } else if self.has_any() {
+            "Limited Access".to_string()
+        } else {
+            "None".to_string()
+        }
     }
 
     fn val_to_u64(v: &serde_json::Value) -> u64 {
@@ -1207,6 +1286,32 @@ mod tests {
         };
         assert!(!reader_mask.has_manage_permissions());
         assert!(!reader_mask.is_full_site_admin());
+
+        assert_eq!(
+            admin_mask.summary_level(true),
+            "Full Control (Site Collection Admin)"
+        );
+        assert_eq!(admin_mask.summary_level(false), "Full Control");
+        assert!(admin_mask.decode_permissions().contains(&"FullMask".to_string()));
+        assert_eq!(owner_mask.summary_level(false), "Full Control");
+        assert_eq!(edit_member_mask.summary_level(false), "Contribute");
+        let true_edit_mask = BasePermissionsMask {
+            high: serde_json::json!("432"),
+            low: serde_json::json!((1011028719u64 | (1u64 << 11)).to_string()),
+        };
+        assert_eq!(true_edit_mask.summary_level(false), "Edit");
+        assert_eq!(reader_mask.summary_level(false), "Read");
+        assert!(reader_mask
+            .decode_permissions()
+            .contains(&"ViewListItems".to_string()));
+
+        let empty_mask = BasePermissionsMask {
+            high: serde_json::json!("0"),
+            low: serde_json::json!("0"),
+        };
+        assert!(!empty_mask.has_any());
+        assert_eq!(empty_mask.summary_level(false), "None");
+        assert!(empty_mask.decode_permissions().is_empty());
     }
 
     #[test]

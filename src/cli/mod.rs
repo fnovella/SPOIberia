@@ -5,7 +5,8 @@ use crate::cloner::SiteClonerEngine;
 use crate::db::Database;
 use crate::importer::MatrixImporter;
 use crate::models::{
-    analyze_permission_change_impact, CloneConfig, CloneMode, FolderInheritanceSummary, StagingOp,
+    analyze_permission_change_impact, format_bytes, CloneConfig, CloneMode,
+    FolderInheritanceSummary, StagingOp,
 };
 use crate::staging::{StagingQueue, TransactionExecutor};
 use anyhow::Result;
@@ -248,6 +249,32 @@ pub enum SitesCommand {
     Check {
         #[arg(long = "site")]
         site: String,
+    },
+    /// Muestra métricas de almacenamiento del sitio (y opcionalmente de una biblioteca o carpeta)
+    Storage {
+        #[arg(long = "site")]
+        site: String,
+        /// Nombre de la biblioteca de documentos (opcional; si se omite muestra todas las bibliotecas)
+        #[arg(long = "library")]
+        library: Option<String>,
+        /// Ruta relativa de carpeta dentro de la biblioteca (requiere --library)
+        #[arg(long = "path")]
+        path: Option<String>,
+    },
+    /// Comprueba los permisos efectivos y el origen de acceso de un usuario en el sitio, biblioteca o carpeta
+    #[command(name = "check-permissions")]
+    CheckPermissions {
+        #[arg(long = "site")]
+        site: String,
+        /// Email, UPN o LoginName del usuario a comprobar
+        #[arg(long = "user")]
+        user: String,
+        /// Nombre de la biblioteca de documentos (opcional; si se omite comprueba a nivel de sitio)
+        #[arg(long = "library")]
+        library: Option<String>,
+        /// Ruta relativa de carpeta dentro de la biblioteca (requiere --library)
+        #[arg(long = "path")]
+        path: Option<String>,
     },
 }
 
@@ -780,6 +807,134 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                 print_output(&checked, format, || match &checked {
                     Some(s) => println!("✓ Tienes acceso de {} en '{}' ({})", s.role.badge(), s.title, s.url),
                     None => println!("✗ No eres Administrador ni Propietario en '{}'", site),
+                })?;
+            }
+            SitesCommand::Storage {
+                site,
+                library,
+                path,
+            } => {
+                if path.is_some() && library.is_none() {
+                    return Err(anyhow::anyhow!(
+                        "Debes especificar --library cuando uses --path"
+                    ));
+                }
+                let metrics = spo
+                    .get_site_storage_metrics(site, library.as_deref(), path.as_deref())
+                    .await?;
+                print_output(&metrics, format, || {
+                    println!("Sitio:   {}", metrics.site_url);
+                    println!("Ámbito:  {}", metrics.scope_label);
+                    let used_str = metrics
+                        .storage_used_bytes
+                        .map(format_bytes)
+                        .unwrap_or_else(|| "N/D".to_string());
+                    let quota_str = metrics
+                        .storage_quota_bytes
+                        .map(format_bytes)
+                        .unwrap_or_else(|| "N/D".to_string());
+                    let pct_str = metrics
+                        .storage_percentage_used
+                        .map(|p| format!("{:.2}%", p))
+                        .unwrap_or_else(|| "N/D".to_string());
+                    println!(
+                        "Uso del sitio: {} / {} ({})",
+                        used_str, quota_str, pct_str
+                    );
+                    if let (Some(rb_bytes), Some(rb_cnt)) =
+                        (metrics.recycle_bin_bytes, metrics.recycle_bin_item_count)
+                    {
+                        println!(
+                            "Papelera: {} ({} elementos)",
+                            format_bytes(rb_bytes),
+                            rb_cnt
+                        );
+                    }
+                    println!(
+                        "Total ámbito actual: {}",
+                        format_bytes(metrics.current_scope_total_bytes)
+                    );
+                    for w in &metrics.warnings {
+                        println!("⚠ {}", w);
+                    }
+                    println!("{}", "-".repeat(105));
+                    println!(
+                        "{:<36} | {:>12} | {:>12} | {:>8} | {:>7} | ÚLTIMA MODIF.",
+                        "NOMBRE", "TAMAÑO TOTAL", "VERSIONES", "ARCHIVOS", "% ÁMB."
+                    );
+                    println!("{}", "-".repeat(105));
+                    for e in &metrics.entries {
+                        println!(
+                            "{:<36} | {:>12} | {:>12} | {:>8} | {:>6.1}% | {}",
+                            truncate(&e.name, 36),
+                            format_bytes(e.total_size_bytes),
+                            format_bytes(e.version_overhead_bytes),
+                            e.total_file_count,
+                            e.percent_of_parent,
+                            e.last_modified.as_deref().unwrap_or("-")
+                        );
+                    }
+                })?;
+            }
+            SitesCommand::CheckPermissions {
+                site,
+                user,
+                library,
+                path,
+            } => {
+                if path.is_some() && library.is_none() {
+                    return Err(anyhow::anyhow!(
+                        "Debes especificar --library cuando uses --path"
+                    ));
+                }
+                let report = spo
+                    .check_user_permissions(site, user, library.as_deref(), path.as_deref())
+                    .await?;
+                print_output(&report, format, || {
+                    println!("Sitio:           {}", report.site_url);
+                    println!(
+                        "Ámbito:          [{}] {}",
+                        report.scope_kind, report.scope_target
+                    );
+                    if let Some(uniq) = report.has_unique_role_assignments {
+                        println!(
+                            "Permisos únicos: {}",
+                            if uniq { "Sí (rotos)" } else { "No (heredados)" }
+                        );
+                    }
+                    println!(
+                        "Usuario:         {} ({})",
+                        report.user_title, report.user_email
+                    );
+                    println!("LoginName:       {}", report.user_login_name);
+                    println!(
+                        "Site Admin:      {}",
+                        if report.is_site_admin { "Sí" } else { "No" }
+                    );
+                    println!("Nivel efectivo:  {}", report.effective_level_summary);
+                    println!("{}", "-".repeat(90));
+                    println!("Otorgado a través de:");
+                    if report.sources.is_empty() {
+                        println!("  (Ninguna asignación directa ni grupo de SharePoint visible)");
+                    } else {
+                        for src in &report.sources {
+                            println!(
+                                "  - [{}] {} => [{}]",
+                                src.source_type,
+                                src.source_name,
+                                src.roles.join(", ")
+                            );
+                        }
+                    }
+                    println!("Permisos decodificados:");
+                    if report.effective_permissions.is_empty() {
+                        println!("  (Ninguno)");
+                    } else {
+                        println!("  {}", report.effective_permissions.join(", "));
+                    }
+                    for n in &report.notes {
+                        println!("ℹ {}", n);
+                    }
                 })?;
             }
         },
@@ -2092,6 +2247,77 @@ mod tests {
             Some(Commands::Folders {
                 action: FoldersCommand::Roles { .. }
             })
+        ));
+    }
+
+    #[test]
+    fn test_cli_sites_storage_and_check_permissions() {
+        let storage_site = Cli::try_parse_from([
+            "spoiberia",
+            "sites",
+            "storage",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+        ])
+        .unwrap();
+        assert!(matches!(
+            storage_site.command,
+            Some(Commands::Sites {
+                action: SitesCommand::Storage {
+                    library: None,
+                    path: None,
+                    ..
+                }
+            })
+        ));
+
+        let storage_folder = Cli::try_parse_from([
+            "spoiberia",
+            "sites",
+            "storage",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--library",
+            "Documentos",
+            "--path",
+            "01_Dir/Sub",
+        ])
+        .unwrap();
+        assert!(matches!(
+            storage_folder.command,
+            Some(Commands::Sites {
+                action: SitesCommand::Storage {
+                    library: Some(ref lib),
+                    path: Some(ref p),
+                    ..
+                }
+            }) if lib == "Documentos" && p == "01_Dir/Sub"
+        ));
+
+        let check_perms = Cli::try_parse_from([
+            "spoiberia",
+            "sites",
+            "check-permissions",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--user",
+            "ana@contoso.com",
+            "--library",
+            "Documentos",
+            "--path",
+            "01_Dir",
+        ])
+        .unwrap();
+        assert!(matches!(
+            check_perms.command,
+            Some(Commands::Sites {
+                action: SitesCommand::CheckPermissions {
+                    ref user,
+                    library: Some(ref lib),
+                    path: Some(ref p),
+                    ..
+                }
+            }) if user == "ana@contoso.com" && lib == "Documentos" && p == "01_Dir"
         ));
     }
 }

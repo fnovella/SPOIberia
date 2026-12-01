@@ -419,6 +419,21 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("?", "Ayuda"),
                 ("Esc", "Sitios"),
             ],
+            (WorkspaceTab::SiteInfo, PaneFocus::Left) => vec![
+                ("↑/↓", "Sección"),
+                ("Enter/Tab", "Detalle"),
+                ("?", "Ayuda"),
+                ("Esc", "Sitios"),
+            ],
+            (WorkspaceTab::SiteInfo, PaneFocus::Right) => vec![
+                ("Tab", "Secciones"),
+                ("Enter", "Abrir/Usuario"),
+                ("u/s/p", "Usuario/Ámbito/Carpeta"),
+                ("r", "Actualizar"),
+                ("Backspace", "Subir"),
+                ("?", "Ayuda"),
+                ("Esc", "Sitios"),
+            ],
         },
         (Screen::SiteWorkspace, Lang::En) => match (app.tab, app.focus) {
             (WorkspaceTab::GroupsAndUsers, PaneFocus::Left) => vec![
@@ -486,6 +501,21 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("Tab", "Staging"),
                 ("R", "Revert Tx"),
                 ("r", "Revert Op"),
+                ("?", "Help"),
+                ("Esc", "Sites"),
+            ],
+            (WorkspaceTab::SiteInfo, PaneFocus::Left) => vec![
+                ("↑/↓", "Section"),
+                ("Enter/Tab", "Detail"),
+                ("?", "Help"),
+                ("Esc", "Sites"),
+            ],
+            (WorkspaceTab::SiteInfo, PaneFocus::Right) => vec![
+                ("Tab", "Sections"),
+                ("Enter", "Open/User"),
+                ("u/s/p", "User/Scope/Folder"),
+                ("r", "Refresh"),
+                ("Backspace", "Up"),
                 ("?", "Help"),
                 ("Esc", "Sites"),
             ],
