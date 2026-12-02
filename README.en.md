@@ -8,7 +8,7 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
 
 ## Key Features
 
-### Phase 1 — Group & User Permissions + Staging Queue + SQLite Rollback
+### Group & User Permissions + Staging Queue + SQLite Rollback
 - **Native OAuth2 Authentication against Microsoft Entra ID**:
   - Supports **Interactive Browser (PKCE)** and **Device Code Flow** with no external binaries required.
   - Automatic multi-resource `refresh_token` exchange for **Microsoft Graph** and **SharePoint Online REST API**.
@@ -20,13 +20,13 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
   - In the TUI, additions (`[+]` in green) and removals (`[-]` in red) are queued in **Staging** and only executed when you press **`A` (Apply)**.
   - Each applied batch records a **Transaction** in SQLite (`spoiberia.db`) along with the exact `reverse_payload` for each operation, enabling deterministic **LIFO Rollback** of full transactions or individual operations.
 
-### Phase 2 — Libraries, Folder Tree, Unique Permissions, Inheritance & External Matrix (CSV / JSON)
+### Libraries, Folder Tree, Unique Permissions, Inheritance & External Matrix (CSV / JSON)
 - Multi-level **Document Library** and **Folder/Subfolder** tree navigation (`Enter` to drill down, `Backspace`/`u` or `..` to go up), featuring breadcrumb path, depth badge, and live **ancestor inheritance chain** inspection.
 - Permission inheritance breaking (`BreakRoleInheritance`) with live upward/downward impact analysis (`CopyParentRoles`, automatic replacement of conflicting inherited roles to prevent permission union, `Limited Access` and `ClearSubscopes` warnings), **unified folder permission management (`p` or `d`)** with a table of current groups, inline access-level switching (`←`/`→`), group addition (`a`) and removal (`d`), **auto-creation of missing SharePoint groups**, and parent inheritance reset with **SQLite LIFO Rollback**.
 - **External Matrix Import & Export (`.csv` and `.json`)**:
   - Automatically sorts folders *top-down* by path depth so parent folders are configured before subfolders.
 
-### Phase 3 — Full SharePoint Site Cloning
+### Full SharePoint Site Cloning
 - End-to-end copy from a **Source** site to a **Target** site within the same tenant, with mode selection:
   - **Additive Mode (`--mode additive`, default)**: keeps existing target content and groups, adding/overwriting items from source.
   - **Destructive Mode (`--mode destructive`, with prominent warnings & double confirmation)**: deletes existing non-default libraries, root folders/files in the default library, custom groups missing from source, and current group members (protecting the current operator in Owners) before cloning.
@@ -34,13 +34,13 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
   2. Creates missing document libraries and performs **Server-Side Copy (`SP.MoveCopyUtil`)** of all folders and files while preserving version history without downloading data locally.
   3. Replicates *top-down* **unique folder permissions (broken inheritance)** to the equivalent target groups and users.
 
-### Phase 4 — SharePoint Offline Sync & OneDrive Shortcuts Control
+### SharePoint Offline Sync & OneDrive Shortcuts Control
 - Managed as two independent suboptions within the same TUI menu (`o` / `O`) and CLI (`spoiberia sync`):
   1. **SharePoint Sync (`sharepoint`)**: toggles `ExcludeFromOfflineClient` via SharePoint Online REST API at both **Site (`SP.Web`)** and **Document Library (`SP.List`)** levels (with recursive subsite support via `--include-subsites`) plus `sync` / `syncCommand` keys in `CustomFormatter`.
   2. **OneDrive Shortcuts (`onedrive`)**: hides or restores only the *"Add shortcut to OneDrive"* keys (`addShortcut`, `addShortcutToOneDriveCommand`) via **JSON View Formatting (`commandBarProps`)** on public library views (`CustomFormatter` on `SP.View`) without affecting the rest of the tenant or blocking file downloads.
 - Records previous flags and exact `CustomFormatter` backups in SQLite for full **LIFO Rollback**.
 
-### Phase 5 — Site Information: Storage Metrics & Check User Permissions
+### Site Information: Storage Metrics & Check User Permissions
 - **Storage Metrics** (`/_api/site/usage`, recycle bin, and `StorageMetrics` per library/folder): shows site storage usage and quota, recycle bin size, and a size-sorted breakdown (total size including versions, version overhead, file count, `%` of scope, and last modified) with interactive *drill-down* across libraries and subfolders.
 - **Check User Permissions** (`getusereffectivepermissions`): inspects effective permissions for any M365/SharePoint user at **site**, **library**, or **folder** level, decodes `BasePermissionsMask`, and reports access sources (*Site Collection Admin*, direct assignment, or SharePoint groups).
 
@@ -107,7 +107,7 @@ spoiberia tx list --json
 spoiberia tx show 1 --json
 spoiberia tx revert 1 --json
 
-# 6. Phase 2: Libraries, Multi-level Folders, Inheritance & External Matrix (CSV / JSON)
+# 6. Libraries, Multi-level Folders, Inheritance & External Matrix (CSV / JSON)
 spoiberia folders roles \
   --site "https://contoso.sharepoint.com/sites/MySite" \
   --json
@@ -155,7 +155,7 @@ spoiberia matrix export \
   --library "Documents" \
   --out ./exported-permissions.json
 
-# 7. Phase 3: Full Site Cloning (Additive by default, or Destructive)
+# 7. Full Site Cloning (Additive by default, or Destructive)
 spoiberia clone \
   --source-site "https://contoso.sharepoint.com/sites/TemplateSite" \
   --target-site "https://contoso.sharepoint.com/sites/NewSite" \
@@ -168,7 +168,7 @@ spoiberia clone \
   --mode destructive \
   --dry-run --json
 
-# 8. Phase 4: SharePoint Offline Sync & OneDrive Shortcuts Control
+# 8. SharePoint Offline Sync & OneDrive Shortcuts Control
 spoiberia sync status \
   --site "https://contoso.sharepoint.com/sites/MySite" \
   --include-subsites --json

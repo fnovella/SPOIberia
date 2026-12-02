@@ -1050,8 +1050,8 @@ fn draw_tab_clone_site(f: &mut Frame<'_>, app: &App, area: Rect) {
 
     let block = Block::default()
         .title(lang.tr(
-            " Fase 3: Clonado Completo de un Sitio SharePoint en otro ",
-            " Phase 3: Full SharePoint Site Cloning ",
+            " Clonado Completo de un Sitio SharePoint en otro ",
+            " Full SharePoint Site Cloning ",
         ))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)

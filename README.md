@@ -8,7 +8,7 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
 
 ## Características Principales
 
-### Fase 1 — Autorizaciones de Grupos y Usuarios + Cola Staging + Rollback SQLite
+### Autorizaciones de Grupos y Usuarios + Cola Staging + Rollback SQLite
 - **Autenticación OAuth2 Nativa contra Microsoft Entra ID**:
   - Soporta **Interactive Browser (PKCE)** y **Device Code Flow** sin depender de binarios externos.
   - Intercambio automático de `refresh_token` multi-recurso para **Microsoft Graph** y **SharePoint Online REST API**.
@@ -20,13 +20,13 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
   - En la TUI, las altas (`[+]` en verde) y bajas (`[-]` en rojo) se acumulan en la **Cola de Staging** y solo se ejecutan al pulsar **`A` (Aplicar)**.
   - Cada lote aplicado registra una **Transacción** en SQLite (`spoiberia.db`) junto con el `reverse_payload` exacto de cada operación, permitiendo hacer **Rollback (Revertir)** de transacciones completas o de operaciones individuales en orden inverso (`LIFO`).
 
-### Fase 2 — Bibliotecas, Árbol de Carpetas, Permisos Únicos, Herencia y Matriz Externa (CSV / JSON)
+### Bibliotecas, Árbol de Carpetas, Permisos Únicos, Herencia y Matriz Externa (CSV / JSON)
 - Exploración multinivel del árbol de **Bibliotecas de Documentos** y **Carpetas/Subcarpetas** (`Enter` para bajar, `Backspace`/`u` o `..` para subir), con breadcrumb de ruta, profundidad y visualización en vivo de la **cadena de herencia** de cada nivel.
 - Ruptura de herencia de permisos (`BreakRoleInheritance`) con análisis previo de impacto en niveles superiores/inferiores (`CopyParentRoles`, reemplazo automático de roles heredados conflictivos para evitar suma de permisos, aviso de `Limited Access` y `ClearSubscopes`), **gestión unificada en carpeta (`p` o `d`)** con tabla de grupos actuales, cambio directo de nivel (`←`/`→`), alta de grupos (`a`) y baja (`d`), **creación automática de grupos de SharePoint si no existen** y restauración de herencia con **Rollback LIFO en SQLite**.
 - **Importación y Exportación de Matriz Externa (`.csv` y `.json`)**:
   - Ordena automáticamente las carpetas *top-down* por profundidad de ruta para configurar carpetas padre antes que subcarpetas.
 
-### Fase 3 — Clonado Completo de un Sitio SharePoint en otro
+### Clonado Completo de un Sitio SharePoint en otro
 - Copia integral desde un sitio **Origen** a un sitio **Destino** en el mismo tenant, con selector de modo:
   - **Modo Aditivo (`--mode additive`, por defecto)**: conserva el contenido y grupos previos del destino y añade/sobreescribe lo del origen.
   - **Modo Destructivo (`--mode destructive`, con aviso notorio y doble confirmación)**: elimina previamente bibliotecas no predeterminadas, carpetas/archivos de la biblioteca predeterminada, grupos personalizados no presentes en origen y miembros actuales de grupos (protegiendo al operador actual en Owners) antes de clonar.
@@ -34,13 +34,13 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
   2. Creación de bibliotecas de documentos faltantes y **copia Server-Side (`SP.MoveCopyUtil`)** de todas las carpetas y archivos conservando su historial de versiones sin descargar datos por la máquina local.
   3. Replicación *top-down* de los **permisos únicos (herencia rota)** a nivel de carpeta hacia los grupos y usuarios equivalentes del destino.
 
-### Fase 4 — Control de Sincronización SharePoint y Accesos Directos a OneDrive
+### Control de Sincronización SharePoint y Accesos Directos a OneDrive
 - Gestión separada (como dos subopciones dentro de la misma lógica en menús TUI y CLI):
   1. **Sincronización SharePoint (`sharepoint`)**: activación/desactivación mediante SharePoint Online REST API de `ExcludeFromOfflineClient` tanto a nivel de **Sitio (`SP.Web`)** como de **Bibliotecas de Documentos (`SP.List`)**, con soporte recursivo de subsitios (`--include-subsites`).
   2. **Accesos directos a OneDrive (`onedrive`)**: ocultación/restauración mediante **JSON View Formatting (`commandBarProps`)** sobre las vistas públicas de cada biblioteca (`CustomFormatter` en `SP.View`) únicamente de las claves de acceso directo (`addShortcut`, `addShortcutToOneDriveCommand`) en ese sitio, sin afectar al resto del tenant ni bloquear la descarga de ficheros.
 - Registra en SQLite el estado previo de cada propiedad y el respaldo exacto del `CustomFormatter` de cada vista para permitir **Rollback LIFO** completo.
 
-### Fase 5 — Información del Sitio: Métrica de Almacenamiento y Comprobar Permisos de Usuario
+### Información del Sitio: Métrica de Almacenamiento y Comprobar Permisos de Usuario
 - **Métrica de almacenamiento** (`/_api/site/usage`, papelera de reciclaje y `StorageMetrics` por biblioteca/carpeta): muestra uso y cuota del sitio, espacio en papelera y desglose ordenado por tamaño (tamaño total con versiones, sobrecarga de versiones, número de archivos, `%` del ámbito y última modificación), con navegación *drill-down* por bibliotecas y subcarpetas.
 - **Comprobar permisos de usuario** (`getusereffectivepermissions`): consulta los permisos efectivos de cualquier usuario M365/SharePoint a nivel de **sitio**, **biblioteca** o **carpeta**, decodifica la máscara `BasePermissionsMask` e identifica el origen de acceso (*Site Collection Admin*, asignación directa o grupos de SharePoint).
 
@@ -107,7 +107,7 @@ spoiberia tx list --json
 spoiberia tx show 1 --json
 spoiberia tx revert 1 --json
 
-# 6. Fase 2: Bibliotecas, Carpetas (multinivel), Herencia y Matriz Externa (CSV / JSON)
+# 6. Bibliotecas, Carpetas (multinivel), Herencia y Matriz Externa (CSV / JSON)
 spoiberia folders roles \
   --site "https://contoso.sharepoint.com/sites/MiSitio" \
   --json
@@ -155,7 +155,7 @@ spoiberia matrix export \
   --library "Documentos" \
   --out ./permisos-exportados.json
 
-# 7. Fase 3: Clonado Completo de un SharePoint en otro (Aditivo por defecto o Destructivo)
+# 7. Clonado Completo de un SharePoint en otro (Aditivo por defecto o Destructivo)
 spoiberia clone \
   --source-site "https://contoso.sharepoint.com/sites/PlantillaObra" \
   --target-site "https://contoso.sharepoint.com/sites/NuevaObra" \
@@ -168,7 +168,7 @@ spoiberia clone \
   --mode destructive \
   --dry-run --json
 
-# 8. Fase 4: Control de Sincronización SharePoint y Accesos Directos a OneDrive
+# 8. Control de Sincronización SharePoint y Accesos Directos a OneDrive
 spoiberia sync status \
   --site "https://contoso.sharepoint.com/sites/MiSitio" \
   --include-subsites --json

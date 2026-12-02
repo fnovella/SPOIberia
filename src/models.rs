@@ -357,7 +357,7 @@ pub struct SpoRoleDefinition {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "op_type", content = "params")]
 pub enum StagingOp {
-    // Phase 1: Group membership
+    // Group membership
     AddUserToGroup {
         site_url: String,
         group_id: i64,
@@ -373,7 +373,7 @@ pub enum StagingOp {
         user_identifier: String,
         user_display_name: String,
     },
-    // Phase 2: Libraries, Folders, Groups & Folder-level permissions
+    // Libraries, Folders, Groups & Folder-level permissions
     CreateLibrary {
         site_url: String,
         library_title: String,
@@ -418,7 +418,7 @@ pub enum StagingOp {
         library_title: String,
         relative_folder_path: String,
     },
-    // Phase 3: Site-level role assignment & Server-side copy
+    // Site-level role assignment & Server-side copy
     AssignSiteRole {
         site_url: String,
         group_title: String,
@@ -437,7 +437,7 @@ pub enum StagingOp {
         is_folder: bool,
         overwrite: bool,
     },
-    // Phase 4: Offline Sync / OneDrive Shortcut control (`ExcludeFromOfflineClient`)
+    // Offline Sync / OneDrive Shortcut control (`ExcludeFromOfflineClient`)
     SetSiteOfflineSync {
         site_url: String,
         site_title: String,
@@ -1092,7 +1092,7 @@ pub struct TransactionOpRecord {
     pub error_message: Option<String>,
 }
 
-/// Declarative entry for external CSV / JSON permission matrix (Phase 2).
+/// Declarative entry for external CSV / JSON permission matrix.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatrixFolderSpec {
     #[serde(default = "default_library_name", alias = "Library")]
@@ -1133,7 +1133,7 @@ fn default_true() -> bool {
     true
 }
 
-/// Mode for Phase 3 site cloning.
+/// Mode for site cloning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum CloneMode {
     #[default]
@@ -1141,7 +1141,7 @@ pub enum CloneMode {
     Destructive,
 }
 
-/// Configuration for Phase 3 full site cloning.
+/// Configuration for full site cloning.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloneConfig {
     pub source_site_url: String,

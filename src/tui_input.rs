@@ -147,11 +147,11 @@ fn handle_site_selector_keys(app: &mut App, key: KeyEvent) {
                 app.status_toast = Some((
                     match app.lang {
                         Lang::Es => format!(
-                            "✓ Sitio '{}' fijado como Origen para Clonado (Fase 3)",
+                            "✓ Sitio '{}' fijado como Origen para Clonado",
                             site.title
                         ),
                         Lang::En => format!(
-                            "✓ Site '{}' set as Clone Source (Phase 3)",
+                            "✓ Site '{}' set as Clone Source",
                             site.title
                         ),
                     },

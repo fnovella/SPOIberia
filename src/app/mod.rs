@@ -26,9 +26,9 @@ pub enum Screen {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspaceTab {
-    GroupsAndUsers,      // Tab 1 (Phase 1)
-    LibrariesAndFolders, // Tab 2 (Phase 2)
-    CloneSite,           // Tab 3 (Phase 3)
+    GroupsAndUsers,      // Tab 1
+    LibrariesAndFolders, // Tab 2
+    CloneSite,           // Tab 3
     StagingAndHistory,   // Tab 4 (Staging + SQLite History & Rollback)
     SiteInfo,            // Tab 5 (Storage Metrics & User Effective Permissions)
 }

@@ -136,25 +136,25 @@ pub enum Commands {
         action: TxCommand,
     },
 
-    /// (Fase 2) Gestión de bibliotecas de documentos del sitio
+    /// Gestión de bibliotecas de documentos del sitio
     Libraries {
         #[command(subcommand)]
         action: LibrariesCommand,
     },
 
-    /// (Fase 2) Creación de carpetas y asignación de permisos únicos por carpeta
+    /// Creación de carpetas y asignación de permisos únicos por carpeta
     Folders {
         #[command(subcommand)]
         action: FoldersCommand,
     },
 
-    /// (Fase 2) Importación y exportación de matriz de carpetas y permisos desde fichero externo (CSV / JSON)
+    /// Importación y exportación de matriz de carpetas y permisos desde fichero externo (CSV / JSON)
     Matrix {
         #[command(subcommand)]
         action: MatrixCommand,
     },
 
-    /// (Fase 3) Clonar completamente un sitio SharePoint Origen en un sitio Destino (grupos, datos server-side y permisos)
+    /// Clonar completamente un sitio SharePoint Origen en un sitio Destino (grupos, datos server-side y permisos)
     Clone {
         /// URL del sitio SharePoint Origen
         #[arg(long = "source-site")]
@@ -205,7 +205,7 @@ pub enum Commands {
         dry_run: bool,
     },
 
-    /// (Fase 4) Consultar, activar o desactivar la sincronización offline (OneDrive Sync / Accesos directos)
+    /// Consultar, activar o desactivar la sincronización offline (OneDrive Sync / Accesos directos)
     Sync {
         #[command(subcommand)]
         action: SyncCommand,
