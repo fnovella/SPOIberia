@@ -1,8 +1,8 @@
 use crate::api::spo::{BasePermissionsMask, SpoClient, SpoValueList, SPO_JSON_ACCEPT};
 use crate::api::{send_with_retry, validate_guid, validate_relative_folder_path};
 use crate::models::{
-    FolderPermissionEntry, PermissionSource, SiteStorageMetrics, StorageMetricEntry,
-    UserEffectivePermissionsReport,
+    FolderPermissionEntry, PermissionSource, RecycleBinItem, RecycleBinReport, SiteStorageMetrics,
+    StorageMetricEntry, UserEffectivePermissionsReport,
 };
 use anyhow::{anyhow, Result};
 use futures::stream::{self, StreamExt};
@@ -190,6 +190,97 @@ fn compute_other_user_groups(
     others.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
     others.dedup();
     others
+}
+
+fn json_val_to_i32(v: &serde_json::Value) -> Option<i32> {
+    match v {
+        serde_json::Value::Number(n) => n.as_i64().map(|x| x as i32),
+        serde_json::Value::String(s) => s.trim().parse::<i32>().ok(),
+        _ => None,
+    }
+}
+
+fn parse_recycle_bin_item_json(val: &serde_json::Value) -> Option<RecycleBinItem> {
+    let id = val
+        .get("Id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let title = val
+        .get("Title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let raw_leaf = val
+        .get("LeafName")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let leaf_name = if raw_leaf.is_empty() {
+        title.clone()
+    } else {
+        raw_leaf
+    };
+    let dir_name = val
+        .get("DirName")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let item_type = val.get("ItemType").and_then(json_val_to_i32).unwrap_or(0);
+    let (item_type_label, is_folder) = match item_type {
+        4 | 5 => ("Folder", true),
+        1 => ("File", false),
+        2 => ("ListItem", false),
+        3 => ("List", false),
+        6 => ("Attachment", false),
+        _ => ("Other", false),
+    };
+    let item_state = val.get("ItemState").and_then(json_val_to_i32).unwrap_or(1);
+    let size_bytes = val.get("Size").and_then(json_val_to_u64).unwrap_or(0);
+    let deleted_date = val
+        .get("DeletedDate")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let deleted_by_name = val
+        .get("DeletedByName")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let deleted_by_email = val
+        .get("DeletedByEmail")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let author_name = val
+        .get("AuthorName")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    Some(RecycleBinItem {
+        id,
+        title,
+        leaf_name,
+        dir_name,
+        item_type,
+        item_type_label: item_type_label.to_string(),
+        is_folder,
+        item_state,
+        size_bytes,
+        deleted_date,
+        deleted_by_name,
+        deleted_by_email,
+        author_name,
+    })
 }
 
 impl SpoClient {
@@ -875,6 +966,128 @@ impl SpoClient {
             Err(_) => Vec::new(),
         }
     }
+
+    /// Fetch Recycle Bin items for a SharePoint site (tries site-level first, falls back to web-level).
+    pub async fn get_recycle_bin_items(&self, site_url: &str) -> Result<RecycleBinReport> {
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let select = "Id,Title,LeafName,DirName,ItemType,ItemState,Size,DeletedDate,DeletedByName,DeletedByEmail,AuthorName";
+        let mut last_err = None;
+
+        for (scope, prefix) in [("Site", "site"), ("Web", "web")] {
+            let url = format!(
+                "{}/_api/{}/RecycleBin?$select={}&$orderby=DeletedDate%20desc&$top=5000",
+                base, prefix, select
+            );
+            let resp = send_with_retry(|| {
+                self.http
+                    .get(&url)
+                    .bearer_auth(&token)
+                    .header("Accept", SPO_JSON_ACCEPT)
+            })
+            .await;
+
+            match resp {
+                Ok(r) if r.status().is_success() => {
+                    let list: SpoValueList<serde_json::Value> = r.json().await?;
+                    let items: Vec<RecycleBinItem> = list
+                        .value
+                        .iter()
+                        .filter_map(parse_recycle_bin_item_json)
+                        .collect();
+                    let total_items = items.len();
+                    let total_size_bytes: u64 = items.iter().map(|i| i.size_bytes).sum();
+                    let first_stage_count = items.iter().filter(|i| i.item_state == 1).count();
+                    let second_stage_count = items.iter().filter(|i| i.item_state == 2).count();
+                    return Ok(RecycleBinReport {
+                        site_url: base.to_string(),
+                        scope: scope.to_string(),
+                        total_items,
+                        total_size_bytes,
+                        first_stage_count,
+                        second_stage_count,
+                        items,
+                    });
+                }
+                Ok(r) => {
+                    let status = r.status();
+                    let body = r.text().await.unwrap_or_default();
+                    last_err = Some(anyhow!(
+                        "Error consultando papelera ({}) en '{}' (HTTP {}): {}",
+                        scope,
+                        base,
+                        status,
+                        body
+                    ));
+                }
+                Err(e) => {
+                    last_err = Some(anyhow!(
+                        "Error consultando papelera ({}) en '{}': {}",
+                        scope,
+                        base,
+                        e
+                    ));
+                }
+            }
+        }
+
+        Err(last_err.unwrap_or_else(|| {
+            anyhow!("No se pudo consultar la papelera de reciclaje en '{}'", base)
+        }))
+    }
+
+    /// Restore a single item (file or folder) from the SharePoint Recycle Bin by GUID.
+    pub async fn restore_recycle_bin_item(&self, site_url: &str, item_id: &str) -> Result<()> {
+        let valid_id = validate_guid(item_id)?.to_string();
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+
+        let site_url_ep = format!("{}/_api/site/RecycleBin(guid'{}')/restore()", base, valid_id);
+        let resp = send_with_retry(|| {
+            self.http
+                .post(&site_url_ep)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+                .header("Content-Length", "0")
+        })
+        .await?;
+
+        if resp.status().is_success() {
+            return Ok(());
+        }
+
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        if status.as_u16() == 403 || status.as_u16() == 404 {
+            let web_url_ep = format!("{}/_api/web/RecycleBin(guid'{}')/restore()", base, valid_id);
+            let web_resp = send_with_retry(|| {
+                self.http
+                    .post(&web_url_ep)
+                    .bearer_auth(&token)
+                    .header("Accept", SPO_JSON_ACCEPT)
+                    .header("Content-Length", "0")
+            })
+            .await?;
+            if web_resp.status().is_success() {
+                return Ok(());
+            }
+            let web_status = web_resp.status();
+            let web_body = web_resp.text().await.unwrap_or_default();
+            return Err(anyhow!(
+                "Error restaurando elemento '{}' (HTTP {}): {}",
+                valid_id,
+                web_status,
+                web_body
+            ));
+        }
+
+        Err(anyhow!(
+            "Error restaurando elemento '{}' (HTTP {}): {}",
+            valid_id,
+            status,
+            body
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -977,5 +1190,48 @@ mod tests {
                 "PRECONSTRUCCION-RW".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn test_parse_recycle_bin_item_json() {
+        let file_json = serde_json::json!({
+            "Id": "11111111-2222-3333-4444-555555555555",
+            "Title": "Plano.pdf",
+            "LeafName": "Plano.pdf",
+            "DirName": "sites/C4003E/Documentos compartidos/PRECONSTRUCCION",
+            "ItemType": 1,
+            "ItemState": 1,
+            "Size": "204800",
+            "DeletedDate": "2026-12-01T10:00:00Z",
+            "DeletedByName": "Aranda Cordoba, Hector",
+            "DeletedByEmail": "haranda@acciona.com",
+            "AuthorName": "Novella Benavent, Francisco Javier"
+        });
+        let file_item = parse_recycle_bin_item_json(&file_json).unwrap();
+        assert_eq!(file_item.id, "11111111-2222-3333-4444-555555555555");
+        assert_eq!(file_item.leaf_name, "Plano.pdf");
+        assert!(!file_item.is_folder);
+        assert_eq!(file_item.item_type_label, "File");
+        assert_eq!(file_item.item_state, 1);
+        assert_eq!(file_item.size_bytes, 204_800);
+
+        let folder_json = serde_json::json!({
+            "Id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "Title": "Subcarpeta",
+            "LeafName": "Subcarpeta",
+            "DirName": "sites/C4003E/Documentos compartidos/PRECONSTRUCCION",
+            "ItemType": 5,
+            "ItemState": 2,
+            "Size": 4096,
+            "DeletedDate": "2026-12-01T11:30:00Z",
+            "DeletedByName": "Usuario Prueba",
+            "DeletedByEmail": "prueba@acciona.com",
+            "AuthorName": "Usuario Prueba"
+        });
+        let folder_item = parse_recycle_bin_item_json(&folder_json).unwrap();
+        assert!(folder_item.is_folder);
+        assert_eq!(folder_item.item_type_label, "Folder");
+        assert_eq!(folder_item.item_state, 2);
+        assert_eq!(folder_item.size_bytes, 4096);
     }
 }

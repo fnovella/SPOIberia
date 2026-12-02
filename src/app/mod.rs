@@ -5,9 +5,9 @@ use crate::db::Database;
 use crate::i18n::Lang;
 use crate::models::{
     DirectoryUser, FolderAncestorInfo, FolderInheritanceSummary,
-    FolderPermissionEntry, SiteStorageMetrics, SpoFolder, SpoGroup, SpoLibrary, SpoRoleDefinition,
-    SpoSite, SpoUser, StagingOp, TransactionOpRecord, TransactionRecord,
-    UserEffectivePermissionsReport,
+    FolderPermissionEntry, RecycleBinItem, RecycleBinReport, SiteStorageMetrics, SpoFolder,
+    SpoGroup, SpoLibrary, SpoRoleDefinition, SpoSite, SpoUser, StagingOp, TransactionOpRecord,
+    TransactionRecord, UserEffectivePermissionsReport,
 };
 use crate::staging::{ExecutionReport, StagingQueue};
 use std::collections::HashSet;
@@ -29,14 +29,37 @@ pub enum WorkspaceTab {
     GroupsAndUsers,      // Tab 1
     LibrariesAndFolders, // Tab 2
     CloneSite,           // Tab 3
-    StagingAndHistory,   // Tab 4 (Staging + SQLite History & Rollback)
-    SiteInfo,            // Tab 5 (Storage Metrics & User Effective Permissions)
+    SiteInfo,            // Tab 4 (Otros: Storage Metrics, User Permissions & Recycle Bin)
+    StagingAndHistory,   // Tab 5 (Staging + SQLite History & Rollback)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InfoSection {
     StorageMetrics,
     CheckPermissions,
+    RecycleBin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecycleBinStageFilter {
+    All,
+    FirstStage,
+    SecondStage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecycleBinTypeFilter {
+    All,
+    Folders,
+    Files,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecycleBinSortBy {
+    DeletedDate,
+    Name,
+    Size,
+    Location,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +155,9 @@ pub enum Modal {
         selected_idx: usize,
         searching: bool,
     },
+    ConfirmRestoreRecycleBin {
+        items: Vec<RecycleBinItem>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +198,7 @@ pub enum TextInputKind {
     ExportMatrixFilePath,
     SetCloneSourceUrl,
     CheckPermFolderPath,
+    FilterRecycleBin,
 }
 
 pub const STANDARD_ROLES: &[&str] = &["Read", "Contribute", "Edit", "Full Control"];
@@ -245,6 +272,11 @@ pub enum AsyncEvent {
         select_entry_name: Option<String>,
     },
     UserPermissionsChecked(UserEffectivePermissionsReport),
+    RecycleBinLoaded(RecycleBinReport),
+    RecycleBinItemsRestored {
+        restored_count: usize,
+        failed: Vec<(String, String)>,
+    },
     Error(String),
 }
 
@@ -307,7 +339,7 @@ pub struct App {
     pub clone_destructive: bool,
     pub clone_selected_option: usize,
 
-    // Tab 4: Staging & SQLite Transactions state
+    // Tab 5: Staging & SQLite Transactions state
     pub staging: StagingQueue,
     pub selected_staging_idx: usize,
     pub last_staging_source: String,
@@ -316,7 +348,7 @@ pub struct App {
     pub selected_tx_ops: Vec<TransactionOpRecord>,
     pub selected_tx_op_idx: usize,
 
-    // Tab 5: Site Info (Storage Metrics & Check User Permissions)
+    // Tab 4: Other (Storage Metrics, Check User Permissions & Recycle Bin)
     pub info_section: InfoSection,
     pub info_storage_metrics: Option<SiteStorageMetrics>,
     pub info_storage_selected_idx: usize,
@@ -326,6 +358,14 @@ pub struct App {
     pub info_perm_scope_library_idx: Option<usize>,
     pub info_perm_scope_path: String,
     pub info_perm_report: Option<UserEffectivePermissionsReport>,
+    pub info_recycle_bin: Option<RecycleBinReport>,
+    pub info_recycle_bin_selected_idx: usize,
+    pub info_recycle_bin_marked: HashSet<String>,
+    pub info_recycle_bin_filter: String,
+    pub info_recycle_bin_stage_filter: RecycleBinStageFilter,
+    pub info_recycle_bin_type_filter: RecycleBinTypeFilter,
+    pub info_recycle_bin_sort_by: RecycleBinSortBy,
+    pub info_recycle_bin_sort_desc: bool,
 
     // Per-panel vertical scroll offsets updated dynamically during rendering
     pub scroll: ScrollOffsets,
@@ -347,6 +387,7 @@ pub struct ScrollOffsets {
     pub modal_group_roles: std::cell::Cell<usize>,
     pub info_storage: std::cell::Cell<usize>,
     pub info_perms: std::cell::Cell<usize>,
+    pub info_recycle_bin: std::cell::Cell<usize>,
 }
 
 impl App {
@@ -435,6 +476,14 @@ impl App {
             info_perm_scope_library_idx: None,
             info_perm_scope_path: String::new(),
             info_perm_report: None,
+            info_recycle_bin: None,
+            info_recycle_bin_selected_idx: 0,
+            info_recycle_bin_marked: HashSet::new(),
+            info_recycle_bin_filter: String::new(),
+            info_recycle_bin_stage_filter: RecycleBinStageFilter::All,
+            info_recycle_bin_type_filter: RecycleBinTypeFilter::All,
+            info_recycle_bin_sort_by: RecycleBinSortBy::DeletedDate,
+            info_recycle_bin_sort_desc: true,
             scroll: ScrollOffsets::default(),
         };
 
@@ -443,6 +492,70 @@ impl App {
         }
 
         app
+    }
+
+    pub fn filtered_recycle_bin_items(&self) -> Vec<&RecycleBinItem> {
+        let Some(ref rb) = self.info_recycle_bin else {
+            return Vec::new();
+        };
+        let q = self.info_recycle_bin_filter.trim().to_lowercase();
+        let mut items: Vec<&RecycleBinItem> = rb
+            .items
+            .iter()
+            .filter(|item| {
+                let stage_ok = match self.info_recycle_bin_stage_filter {
+                    RecycleBinStageFilter::All => true,
+                    RecycleBinStageFilter::FirstStage => item.item_state == 1,
+                    RecycleBinStageFilter::SecondStage => item.item_state == 2,
+                };
+                if !stage_ok {
+                    return false;
+                }
+                let type_ok = match self.info_recycle_bin_type_filter {
+                    RecycleBinTypeFilter::All => true,
+                    RecycleBinTypeFilter::Folders => item.is_folder,
+                    RecycleBinTypeFilter::Files => !item.is_folder,
+                };
+                if !type_ok {
+                    return false;
+                }
+                q.is_empty()
+                    || item.leaf_name.to_lowercase().contains(&q)
+                    || item.title.to_lowercase().contains(&q)
+                    || item.dir_name.to_lowercase().contains(&q)
+                    || item.deleted_by_name.to_lowercase().contains(&q)
+                    || item.deleted_by_email.to_lowercase().contains(&q)
+            })
+            .collect();
+
+        items.sort_by(|a, b| {
+            let ord = match self.info_recycle_bin_sort_by {
+                RecycleBinSortBy::DeletedDate => a
+                    .deleted_date
+                    .cmp(&b.deleted_date)
+                    .then_with(|| a.leaf_name.to_lowercase().cmp(&b.leaf_name.to_lowercase())),
+                RecycleBinSortBy::Name => a
+                    .leaf_name
+                    .to_lowercase()
+                    .cmp(&b.leaf_name.to_lowercase())
+                    .then_with(|| a.dir_name.to_lowercase().cmp(&b.dir_name.to_lowercase())),
+                RecycleBinSortBy::Size => a
+                    .size_bytes
+                    .cmp(&b.size_bytes)
+                    .then_with(|| a.leaf_name.to_lowercase().cmp(&b.leaf_name.to_lowercase())),
+                RecycleBinSortBy::Location => a
+                    .dir_name
+                    .to_lowercase()
+                    .cmp(&b.dir_name.to_lowercase())
+                    .then_with(|| a.leaf_name.to_lowercase().cmp(&b.leaf_name.to_lowercase())),
+            };
+            if self.info_recycle_bin_sort_desc {
+                ord.reverse()
+            } else {
+                ord
+            }
+        });
+        items
     }
 
     pub fn filtered_sites(&self) -> Vec<&SpoSite> {
@@ -1128,6 +1241,15 @@ impl App {
                 self.info_perm_scope_path.clear();
                 self.info_perm_report = None;
                 self.scroll.info_perms.set(0);
+                self.info_recycle_bin = None;
+                self.info_recycle_bin_selected_idx = 0;
+                self.info_recycle_bin_marked.clear();
+                self.info_recycle_bin_filter.clear();
+                self.info_recycle_bin_stage_filter = RecycleBinStageFilter::All;
+                self.info_recycle_bin_type_filter = RecycleBinTypeFilter::All;
+                self.info_recycle_bin_sort_by = RecycleBinSortBy::DeletedDate;
+                self.info_recycle_bin_sort_desc = true;
+                self.scroll.info_recycle_bin.set(0);
                 if let Some(first_tx) = self.transactions.first() {
                     self.selected_tx_ops = self
                         .db
@@ -1334,6 +1456,62 @@ impl App {
                 self.busy_message = None;
                 self.scroll.info_perms.set(0);
                 self.info_perm_report = Some(report);
+            }
+            AsyncEvent::RecycleBinLoaded(report) => {
+                self.busy_message = None;
+                let present_ids: HashSet<String> =
+                    report.items.iter().map(|i| i.id.clone()).collect();
+                self.info_recycle_bin_marked
+                    .retain(|id| present_ids.contains(id));
+                self.info_recycle_bin = Some(report);
+                let len = self.filtered_recycle_bin_items().len();
+                if len == 0 {
+                    self.info_recycle_bin_selected_idx = 0;
+                } else if self.info_recycle_bin_selected_idx >= len {
+                    self.info_recycle_bin_selected_idx = len - 1;
+                }
+            }
+            AsyncEvent::RecycleBinItemsRestored {
+                restored_count,
+                failed,
+            } => {
+                self.busy_message = None;
+                self.info_recycle_bin_marked.clear();
+                self.info_storage_metrics = None;
+                if failed.is_empty() {
+                    let msg = match self.lang {
+                        Lang::Es => format!(
+                            "✓ Restaurado(s) {} elemento(s) de la papelera de reciclaje.",
+                            restored_count
+                        ),
+                        Lang::En => format!(
+                            "✓ Restored {} item(s) from the Recycle Bin.",
+                            restored_count
+                        ),
+                    };
+                    self.status_toast = Some((msg, false));
+                } else {
+                    let first_err = failed
+                        .first()
+                        .map(|(n, e)| format!("{}: {}", n, e))
+                        .unwrap_or_default();
+                    let msg = match self.lang {
+                        Lang::Es => format!(
+                            "⚠ Restaurados: {}, con error: {} ({})",
+                            restored_count,
+                            failed.len(),
+                            first_err
+                        ),
+                        Lang::En => format!(
+                            "⚠ Restored: {}, failed: {} ({})",
+                            restored_count,
+                            failed.len(),
+                            first_err
+                        ),
+                    };
+                    self.status_toast = Some((msg, true));
+                }
+                self.trigger_load_recycle_bin();
             }
             AsyncEvent::Error(err) => {
                 self.busy_message = None;

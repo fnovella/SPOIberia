@@ -444,6 +444,18 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                     ("?", "Ayuda"),
                     ("Esc", "Sitios"),
                 ],
+                InfoSection::RecycleBin => vec![
+                    ("Tab", "Secciones"),
+                    ("Espacio", "Marcar"),
+                    ("Enter/R", "Restaurar"),
+                    ("/", "Filtrar"),
+                    ("s", "Etapa"),
+                    ("t", "Tipo"),
+                    ("o/d", "Orden"),
+                    ("r", "Actualizar"),
+                    ("?", "Ayuda"),
+                    ("Esc", "Sitios"),
+                ],
             },
         },
         (Screen::SiteWorkspace, Lang::En) => match (app.tab, app.focus) {
@@ -537,6 +549,18 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                     ("s", "Scope"),
                     ("p", "Folder"),
                     ("r", "Recheck"),
+                    ("?", "Help"),
+                    ("Esc", "Sites"),
+                ],
+                InfoSection::RecycleBin => vec![
+                    ("Tab", "Sections"),
+                    ("Space", "Mark"),
+                    ("Enter/R", "Restore"),
+                    ("/", "Filter"),
+                    ("s", "Stage"),
+                    ("t", "Type"),
+                    ("o/d", "Sort"),
+                    ("r", "Refresh"),
                     ("?", "Help"),
                     ("Esc", "Sites"),
                 ],
@@ -1499,5 +1523,145 @@ mod tests {
         handle_key_event(&mut app, KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
         terminal.draw(|f| draw_ui(f, &app)).unwrap();
         assert_eq!(app.scroll.info_perms.get(), 0);
+    }
+
+    #[test]
+    fn test_tab_otros_recycle_bin_navigation_filtering_and_restore_modal() {
+        use crate::app::{AsyncEvent, RecycleBinSortBy, RecycleBinStageFilter, RecycleBinTypeFilter};
+        use crate::models::{RecycleBinItem, RecycleBinReport};
+        use crate::tui_input::handle_key_event;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::SiteInfo;
+        app.focus = PaneFocus::Right;
+        app.info_section = InfoSection::RecycleBin;
+        app.current_site = Some(SpoSite {
+            title: "C4003E Amazon".to_string(),
+            url: "https://acciona365.sharepoint.com/sites/C4003E".to_string(),
+            description: None,
+            role: SiteRole::SiteAdmin,
+            is_site_admin: true,
+        });
+
+        app.handle_async_event(AsyncEvent::RecycleBinLoaded(RecycleBinReport {
+            site_url: "https://acciona365.sharepoint.com/sites/C4003E".to_string(),
+            scope: "Site".to_string(),
+            total_items: 2,
+            total_size_bytes: 2048,
+            first_stage_count: 1,
+            second_stage_count: 1,
+            items: vec![
+                RecycleBinItem {
+                    id: "11111111-1111-1111-1111-111111111111".to_string(),
+                    title: "CarpetaBorrada".to_string(),
+                    leaf_name: "CarpetaBorrada".to_string(),
+                    dir_name: "sites/C4003E/Documentos compartidos/PRECONSTRUCCION".to_string(),
+                    item_type: 5,
+                    item_type_label: "Folder".to_string(),
+                    is_folder: true,
+                    item_state: 1,
+                    size_bytes: 0,
+                    deleted_date: "2026-12-01T10:00:00Z".to_string(),
+                    deleted_by_name: "Aranda Cordoba, Hector".to_string(),
+                    deleted_by_email: "haranda@acciona.com".to_string(),
+                    author_name: "Aranda Cordoba, Hector".to_string(),
+                },
+                RecycleBinItem {
+                    id: "22222222-2222-2222-2222-222222222222".to_string(),
+                    title: "Presupuesto.xlsx".to_string(),
+                    leaf_name: "Presupuesto.xlsx".to_string(),
+                    dir_name: "sites/C4003E/Documentos compartidos/COMPRAS".to_string(),
+                    item_type: 1,
+                    item_type_label: "File".to_string(),
+                    is_folder: false,
+                    item_state: 2,
+                    size_bytes: 2048,
+                    deleted_date: "2026-12-01T11:00:00Z".to_string(),
+                    deleted_by_name: "Novella".to_string(),
+                    deleted_by_email: "novella@acciona.com".to_string(),
+                    author_name: "Novella".to_string(),
+                },
+            ],
+        }));
+
+        let backend = TestBackend::new(160, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let txt = buffer_text(terminal.backend().buffer());
+        assert!(txt.contains("[4] Otros"));
+        assert!(txt.contains("[5] Cola Staging"));
+        assert!(txt.contains("Otras opciones"));
+        assert!(txt.contains("3. Papelera de reciclaje"));
+        assert!(txt.contains("CarpetaBorrada"));
+        assert!(txt.contains("Presupuesto.xlsx"));
+
+        // Verify sorting: default DeletedDate desc -> Presupuesto.xlsx (11:00) then CarpetaBorrada (10:00)
+        assert_eq!(app.info_recycle_bin_sort_by, RecycleBinSortBy::DeletedDate);
+        assert_eq!(app.filtered_recycle_bin_items()[0].leaf_name, "Presupuesto.xlsx");
+
+        // 'o' -> Name asc -> CarpetaBorrada then Presupuesto.xlsx
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+        assert_eq!(app.info_recycle_bin_sort_by, RecycleBinSortBy::Name);
+        assert!(!app.info_recycle_bin_sort_desc);
+        assert_eq!(app.filtered_recycle_bin_items()[0].leaf_name, "CarpetaBorrada");
+
+        // 'd' -> reverse to Name desc -> Presupuesto.xlsx first
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        assert!(app.info_recycle_bin_sort_desc);
+        assert_eq!(app.filtered_recycle_bin_items()[0].leaf_name, "Presupuesto.xlsx");
+
+        // 'o' -> Size desc -> Presupuesto.xlsx (2048) first
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+        assert_eq!(app.info_recycle_bin_sort_by, RecycleBinSortBy::Size);
+        assert!(app.info_recycle_bin_sort_desc);
+        assert_eq!(app.filtered_recycle_bin_items()[0].leaf_name, "Presupuesto.xlsx");
+
+        // 'o' -> Location asc -> COMPRAS before PRECONSTRUCCION -> Presupuesto.xlsx first
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+        assert_eq!(app.info_recycle_bin_sort_by, RecycleBinSortBy::Location);
+        assert!(!app.info_recycle_bin_sort_desc);
+        assert_eq!(app.filtered_recycle_bin_items()[0].leaf_name, "Presupuesto.xlsx");
+
+        // 'o' -> back to DeletedDate desc
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+        assert_eq!(app.info_recycle_bin_sort_by, RecycleBinSortBy::DeletedDate);
+
+        // Cycle stage filter ('s') -> FirstStage
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+        assert_eq!(app.info_recycle_bin_stage_filter, RecycleBinStageFilter::FirstStage);
+        assert_eq!(app.filtered_recycle_bin_items().len(), 1);
+
+        // Cycle back to All ('s', 's') and test type filter ('t') -> Folders
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+        assert_eq!(app.info_recycle_bin_stage_filter, RecycleBinStageFilter::All);
+
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+        assert_eq!(app.info_recycle_bin_type_filter, RecycleBinTypeFilter::Folders);
+        assert_eq!(app.filtered_recycle_bin_items().len(), 1);
+        assert_eq!(app.filtered_recycle_bin_items()[0].leaf_name, "CarpetaBorrada");
+
+        // Mark item with Space and press R to open ConfirmRestoreRecycleBin modal
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert_eq!(app.info_recycle_bin_marked.len(), 1);
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('R'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Modal::ConfirmRestoreRecycleBin { .. }));
+
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let modal_txt = buffer_text(terminal.backend().buffer());
+        assert!(modal_txt.contains("Restaurar de la Papelera de Reciclaje"));
+        assert!(modal_txt.contains("CarpetaBorrada"));
+
+        // Cancel with Esc
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Modal::None));
+
+        // Verify Tab 5 = StagingAndHistory and Tab 4 = SiteInfo ("Otros")
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE));
+        assert_eq!(app.tab, WorkspaceTab::StagingAndHistory);
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE));
+        assert_eq!(app.tab, WorkspaceTab::SiteInfo);
     }
 }

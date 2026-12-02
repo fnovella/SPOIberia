@@ -6,7 +6,7 @@ use crate::app::{
 use crate::i18n::Lang;
 use crate::models::{
     analyze_permission_change_impact, DirectoryUser, FolderInheritanceSummary,
-    FolderPermissionEntry,
+    FolderPermissionEntry, RecycleBinItem,
 };
 use ratatui::{
     layout::{Constraint, Direction, Layout},
@@ -141,6 +141,9 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             selected_idx,
             searching,
         } => draw_check_user_perms_picker_modal(f, app, query, results, *selected_idx, *searching),
+        Modal::ConfirmRestoreRecycleBin { items } => {
+            draw_confirm_restore_recycle_bin_modal(f, lang, items)
+        }
     }
 }
 
@@ -176,13 +179,13 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  P / x       Permisos avanzados con opciones de herencia (P) o restaurar herencia (x)"),
             Line::from("  i / e       Importar matriz de carpetas/permisos CSV/JSON (i) o exportar (e)"),
             Line::from(""),
-            Line::from("• Staging y Transacciones SQLite (Pestaña 4 / Global):"),
+            Line::from("• Módulo 4 — Otros (Pestaña 4):"),
+            Line::from("  1 / 2 / 3   Métrica de almacenamiento (1), Comprobar permisos (2), Papelera de reciclaje (3)"),
+            Line::from("              Papelera: Espacio marcar, Enter/R restaurar, / filtrar, s etapa, t tipo, o/d ordenar, r recargar"),
+            Line::from(""),
+            Line::from("• Staging y Transacciones SQLite (Pestaña 5 / Global):"),
             Line::from("  A           APLICAR todos los cambios en Staging y registrar transacción en SQLite"),
             Line::from("  R / r       Revertir (Rollback) una transacción completa (R) o una operación (r)"),
-            Line::from(""),
-            Line::from("• Módulo 5 — Información del Sitio (Pestaña 5):"),
-            Line::from("  1 / 2       Métrica de almacenamiento (Enter entrar, Backspace subir, r refrescar)"),
-            Line::from("              Comprobar permisos de usuario (u usuario, s ámbito, p carpeta, r recomprobar)"),
             Line::from(""),
             Line::from(Span::styled(
                 "Pulsa Esc o ? para cerrar esta ayuda",
@@ -217,13 +220,13 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  P / x       Advanced inheritance options (P) or reset parent inheritance (x)"),
             Line::from("  i / e       Import folders/permissions CSV/JSON matrix (i) or export (e)"),
             Line::from(""),
-            Line::from("• Staging & SQLite Transactions (Tab 4 / Global):"),
+            Line::from("• Module 4 — Other (Tab 4):"),
+            Line::from("  1 / 2 / 3   Storage metrics (1), Check permissions (2), Recycle Bin (3)"),
+            Line::from("              Recycle Bin: Space mark, Enter/R restore, / filter, s stage, t type, o/d sort, r refresh"),
+            Line::from(""),
+            Line::from("• Staging & SQLite Transactions (Tab 5 / Global):"),
             Line::from("  A           APPLY all Staging changes and record transaction in SQLite"),
             Line::from("  R / r       Revert (Rollback) full transaction (R) or single operation (r)"),
-            Line::from(""),
-            Line::from("• Module 5 — Site Information (Tab 5):"),
-            Line::from("  1 / 2       Storage metrics (Enter drill down, Backspace up, r refresh)"),
-            Line::from("              Check user permissions (u pick user, s cycle scope, p folder, r recheck)"),
             Line::from(""),
             Line::from(Span::styled(
                 "Press Esc or ? to close this help",
@@ -1821,4 +1824,90 @@ fn draw_confirm_destructive_clone_modal(
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(Color::LightRed));
     f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
+}
+
+fn draw_confirm_restore_recycle_bin_modal(
+    f: &mut Frame<'_>,
+    lang: Lang,
+    items: &[RecycleBinItem],
+) {
+    let area = centered_rect(72, 58, f.area());
+    f.render_widget(Clear, area);
+
+    let mut lines = vec![
+        Line::from(Span::styled(
+            match lang {
+                Lang::Es => format!(
+                    "Se restaurarán {} elemento(s) a su ubicación original en SharePoint:",
+                    items.len()
+                ),
+                Lang::En => format!(
+                    "{} item(s) will be restored to their original SharePoint location:",
+                    items.len()
+                ),
+            },
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+    ];
+
+    for item in items.iter().take(8) {
+        let icon = if item.is_folder { "📁" } else { "📄" };
+        let stage = match (item.item_state, lang) {
+            (2, Lang::Es) => "2ª",
+            (2, Lang::En) => "2nd",
+            (_, Lang::Es) => "1ª",
+            (_, Lang::En) => "1st",
+        };
+        lines.push(Line::from(vec![
+            Span::raw(format!("  {} [{}] ", icon, stage)),
+            Span::styled(
+                item.leaf_name.clone(),
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("  <-  {}", item.dir_name),
+                Style::default().fg(Color::DarkGray),
+            ),
+        ]));
+    }
+    if items.len() > 8 {
+        lines.push(Line::from(Span::styled(
+            match lang {
+                Lang::Es => format!("  ... y {} elemento(s) más", items.len() - 8),
+                Lang::En => format!("  ... and {} more item(s)", items.len() - 8),
+            },
+            Style::default().fg(Color::Yellow),
+        )));
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        lang.tr(
+            "  [Enter / y] Confirmar restauración   [Esc / n] Cancelar",
+            "  [Enter / y] Confirm restore          [Esc / n] Cancel",
+        ),
+        Style::default()
+            .fg(Color::LightGreen)
+            .add_modifier(Modifier::BOLD),
+    )));
+
+    let block = Block::default()
+        .title(lang.tr(
+            " Restaurar de la Papelera de Reciclaje ",
+            " Restore from Recycle Bin ",
+        ))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Cyan));
+    f.render_widget(
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        area,
+    );
 }

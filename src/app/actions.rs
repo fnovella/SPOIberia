@@ -767,4 +767,63 @@ impl App {
         }
         true
     }
+
+    pub fn trigger_load_recycle_bin(&mut self) {
+        let Some(site) = self.current_site.clone() else {
+            return;
+        };
+        self.busy_message = Some(
+            self.lang
+                .tr(
+                    "Cargando elementos de la papelera de reciclaje...",
+                    "Loading Recycle Bin items...",
+                )
+                .to_string(),
+        );
+        let spo = self.spo.clone();
+        let tx = self.tx_sender.clone();
+        tokio::spawn(async move {
+            match spo.get_recycle_bin_items(&site.url).await {
+                Ok(report) => {
+                    let _ = tx.send(AsyncEvent::RecycleBinLoaded(report));
+                }
+                Err(e) => {
+                    let _ = tx.send(AsyncEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn trigger_restore_recycle_bin_items(&mut self, items: Vec<RecycleBinItem>) {
+        let Some(site) = self.current_site.clone() else {
+            return;
+        };
+        if items.is_empty() {
+            return;
+        }
+        let count = items.len();
+        self.busy_message = Some(match self.lang {
+            Lang::Es => format!(
+                "Restaurando {} elemento(s) de la papelera de reciclaje...",
+                count
+            ),
+            Lang::En => format!("Restoring {} item(s) from the Recycle Bin...", count),
+        });
+        let spo = self.spo.clone();
+        let tx = self.tx_sender.clone();
+        tokio::spawn(async move {
+            let mut restored_count = 0usize;
+            let mut failed = Vec::new();
+            for item in items {
+                match spo.restore_recycle_bin_item(&site.url, &item.id).await {
+                    Ok(()) => restored_count += 1,
+                    Err(e) => failed.push((item.leaf_name, e.to_string())),
+                }
+            }
+            let _ = tx.send(AsyncEvent::RecycleBinItemsRestored {
+                restored_count,
+                failed,
+            });
+        });
+    }
 }

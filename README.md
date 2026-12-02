@@ -40,9 +40,10 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
   2. **Accesos directos a OneDrive (`onedrive`)**: ocultación/restauración mediante **JSON View Formatting (`commandBarProps`)** sobre las vistas públicas de cada biblioteca (`CustomFormatter` en `SP.View`) únicamente de las claves de acceso directo (`addShortcut`, `addShortcutToOneDriveCommand`) en ese sitio, sin afectar al resto del tenant ni bloquear la descarga de ficheros.
 - Registra en SQLite el estado previo de cada propiedad y el respaldo exacto del `CustomFormatter` de cada vista para permitir **Rollback LIFO** completo.
 
-### Información del Sitio: Métrica de Almacenamiento y Comprobar Permisos de Usuario
+### Otros: Métrica de Almacenamiento, Permisos de Usuario y Papelera de Reciclaje
 - **Métrica de almacenamiento** (`/_api/site/usage`, papelera de reciclaje y `StorageMetrics` por biblioteca/carpeta): muestra uso y cuota del sitio, espacio en papelera y desglose ordenado por tamaño (tamaño total con versiones, sobrecarga de versiones, número de archivos, `%` del ámbito y última modificación), con navegación *drill-down* por bibliotecas y subcarpetas.
-- **Comprobar permisos de usuario** (`getusereffectivepermissions`): consulta los permisos efectivos de cualquier usuario M365/SharePoint a nivel de **sitio**, **biblioteca** o **carpeta**, decodifica la máscara `BasePermissionsMask` e identifica el origen de acceso (*Site Collection Admin*, asignación directa o grupos de SharePoint).
+- **Comprobar permisos de usuario** (`getusereffectivepermissions`): consulta los permisos efectivos de cualquier usuario M365/SharePoint a nivel de **sitio**, **biblioteca** o **carpeta**, decodifica la máscara `BasePermissionsMask` e identifica el origen de acceso (*Site Collection Admin*, asignación directa o grupos de SharePoint), mostrando también los grupos adicionales del usuario sin rol directo en ese ámbito.
+- **Papelera de reciclaje** (`/_api/site/RecycleBin` y `/restore()`): explora los ficheros y carpetas eliminados (1ª y 2ª etapa) con filtros por etapa, tipo y texto, selección múltiple y restauración a su ubicación original.
 
 ---
 
@@ -69,8 +70,8 @@ spoiberia
 - **Pestaña 1 (Grupos y Usuarios)**: `Tab`/`←`/`→` (Cambiar panel), `a` (Buscar usuario en directorio M365 y asignar), `d` (Remover usuario), `g` (Crear grupo), `p` (Editar niveles de permiso del grupo en el sitio).
 - **Pestaña 2 (Bibliotecas y Carpetas)**: `Enter` (Entrar en carpeta / subir si `..`), `Backspace`/`u` (Subir nivel), `o` (Menú Sync SharePoint / Accesos OneDrive en biblioteca seleccionada), `O` (Menú en sitio y todas sus bibliotecas), `n` (Nueva carpeta en nivel actual), `b` (Nueva biblioteca), `p`/`d` (Gestionar permisos de carpeta: tabla de grupos, `←`/`→` cambiar nivel, `a` añadir grupo, `d` quitar grupo), `P` (Permisos avanzados de herencia), `x` (Restaurar herencia del padre), `i` (Importar matriz CSV/JSON), `e` (Exportar matriz CSV/JSON).
 - **Pestaña 3 (Clonar Sitio)**: `Espacio` (Marcar/desmarcar opciones), `s` (URL Sitio Origen), `Enter` (Generar plan de clonado en Staging).
-- **Pestaña 4 (Staging e Historial SQLite)**: `A` (Aplicar cola Staging), `R` (**Revertir transacción completa**), `r` (**Revertir operación individual**), `d` (Descartar ítem de Staging), `X` (Vaciar Staging).
-- **Pestaña 5 (Información)**: `↑`/`↓` (Cambiar entre *Métrica de almacenamiento* y *Comprobar permisos de usuario*), `Enter` (Entrar en biblioteca/carpeta o elegir usuario), `Backspace` (Subir nivel), `u` (Buscar usuario), `s` (Cambiar ámbito Sitio/Biblioteca), `p` (Indicar ruta de carpeta), `r` (Actualizar/recomprobar).
+- **Pestaña 4 (Otros)**: `↑`/`↓` (Cambiar entre *Métrica de almacenamiento*, *Comprobar permisos de usuario* y *Papelera de reciclaje*), `Enter` (Entrar en biblioteca/carpeta, elegir usuario o restaurar en papelera), `Backspace` (Subir nivel), `u` (Buscar usuario), `s` (Cambiar ámbito o etapa), `t` (Filtrar carpetas/ficheros), `/` (Filtrar texto), `o`/`d` (Ordenar papelera por fecha/nombre/tamaño/ubicación y sentido), `Espacio` (Marcar en papelera), `R` (Restaurar), `r` (Actualizar/recomprobar).
+- **Pestaña 5 (Staging e Historial SQLite)**: `A` (Aplicar cola Staging), `R` (**Revertir transacción completa**), `r` (**Revertir operación individual**), `d` (Descartar ítem de Staging), `X` (Vaciar Staging).
 
 ---
 
@@ -88,6 +89,8 @@ spoiberia sites list --json
 spoiberia sites check --site "https://contoso.sharepoint.com/sites/MiSitio" --json
 spoiberia sites storage --site "https://contoso.sharepoint.com/sites/MiSitio" [--library "Documentos" --path "01_Direccion"] --json
 spoiberia sites check-permissions --site "https://contoso.sharepoint.com/sites/MiSitio" --user "usuario@contoso.com" [--library "Documentos" --path "01_Direccion"] --json
+spoiberia sites recycle-bin --site "https://contoso.sharepoint.com/sites/MiSitio" [--stage all|1|2 --type all|folder|file --search "texto"] --json
+spoiberia sites restore-recycle-bin --site "https://contoso.sharepoint.com/sites/MiSitio" --id "<guid>" --dry-run --json
 
 # 3. Grupos y miembros
 spoiberia groups list --site "https://contoso.sharepoint.com/sites/MiSitio" --json

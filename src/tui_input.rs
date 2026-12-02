@@ -1,6 +1,7 @@
 use crate::app::{
-    App, FolderAccessStatus, FolderAddGroupPicker, InfoSection, Modal, PaneFocus, Screen,
-    SyncMenuScope, TextInputKind, WorkspaceTab, STANDARD_ROLES,
+    App, FolderAccessStatus, FolderAddGroupPicker, InfoSection, Modal, PaneFocus,
+    RecycleBinSortBy, RecycleBinStageFilter, RecycleBinTypeFilter, Screen, SyncMenuScope,
+    TextInputKind, WorkspaceTab, STANDARD_ROLES,
 };
 use crate::i18n::Lang;
 use crate::models::{analyze_permission_change_impact, StagingOp};
@@ -204,19 +205,23 @@ fn handle_workspace_keys(app: &mut App, key: KeyEvent) {
             app.tab = WorkspaceTab::CloneSite;
             return;
         }
-        KeyCode::Char('4') | KeyCode::F(4) | KeyCode::Char('H') | KeyCode::Char('C') => {
-            app.tab = WorkspaceTab::StagingAndHistory;
-            app.refresh_transactions_from_db();
-            return;
-        }
-        KeyCode::Char('5') | KeyCode::F(5) => {
+        KeyCode::Char('4') | KeyCode::F(4) => {
             app.tab = WorkspaceTab::SiteInfo;
             app.focus = PaneFocus::Left;
             if app.info_section == InfoSection::StorageMetrics
                 && app.info_storage_metrics.is_none()
             {
                 app.trigger_load_storage_metrics(None, None, None);
+            } else if app.info_section == InfoSection::RecycleBin
+                && app.info_recycle_bin.is_none()
+            {
+                app.trigger_load_recycle_bin();
             }
+            return;
+        }
+        KeyCode::Char('5') | KeyCode::F(5) | KeyCode::Char('H') | KeyCode::Char('C') => {
+            app.tab = WorkspaceTab::StagingAndHistory;
+            app.refresh_transactions_from_db();
             return;
         }
         KeyCode::Char('A') => {
@@ -755,15 +760,36 @@ fn handle_tab_staging_history_keys(app: &mut App, key: KeyEvent) {
 fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
     if app.focus == PaneFocus::Left {
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Down | KeyCode::Char('j') => {
                 app.info_section = match app.info_section {
                     InfoSection::StorageMetrics => InfoSection::CheckPermissions,
-                    InfoSection::CheckPermissions => InfoSection::StorageMetrics,
+                    InfoSection::CheckPermissions => InfoSection::RecycleBin,
+                    InfoSection::RecycleBin => InfoSection::StorageMetrics,
                 };
                 if app.info_section == InfoSection::StorageMetrics
                     && app.info_storage_metrics.is_none()
                 {
                     app.trigger_load_storage_metrics(None, None, None);
+                } else if app.info_section == InfoSection::RecycleBin
+                    && app.info_recycle_bin.is_none()
+                {
+                    app.trigger_load_recycle_bin();
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                app.info_section = match app.info_section {
+                    InfoSection::StorageMetrics => InfoSection::RecycleBin,
+                    InfoSection::CheckPermissions => InfoSection::StorageMetrics,
+                    InfoSection::RecycleBin => InfoSection::CheckPermissions,
+                };
+                if app.info_section == InfoSection::StorageMetrics
+                    && app.info_storage_metrics.is_none()
+                {
+                    app.trigger_load_storage_metrics(None, None, None);
+                } else if app.info_section == InfoSection::RecycleBin
+                    && app.info_recycle_bin.is_none()
+                {
+                    app.trigger_load_recycle_bin();
                 }
             }
             KeyCode::Enter => {
@@ -781,6 +807,10 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
                         selected_idx: 0,
                         searching: false,
                     };
+                } else if app.info_section == InfoSection::RecycleBin
+                    && app.info_recycle_bin.is_none()
+                {
+                    app.trigger_load_recycle_bin();
                 }
             }
             KeyCode::Char('r') if app.info_section == InfoSection::StorageMetrics => {
@@ -793,6 +823,9 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
                     },
                     None,
                 );
+            }
+            KeyCode::Char('r') if app.info_section == InfoSection::RecycleBin => {
+                app.trigger_load_recycle_bin();
             }
             _ => {}
         }
@@ -951,6 +984,120 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
                     lib,
                     path,
                 );
+            }
+            _ => {}
+        },
+        InfoSection::RecycleBin => match key.code {
+            KeyCode::Down
+            | KeyCode::Char('j')
+            | KeyCode::Up
+            | KeyCode::Char('k')
+            | KeyCode::PageDown
+            | KeyCode::PageUp
+            | KeyCode::Home
+            | KeyCode::End => {
+                let len = app.filtered_recycle_bin_items().len();
+                if len > 0 {
+                    app.info_recycle_bin_selected_idx =
+                        move_list_index(app.info_recycle_bin_selected_idx, len, key.code);
+                }
+            }
+            KeyCode::Char(' ') => {
+                let maybe_id = app
+                    .filtered_recycle_bin_items()
+                    .get(app.info_recycle_bin_selected_idx)
+                    .map(|item| item.id.clone());
+                if let Some(id) = maybe_id {
+                    if !app.info_recycle_bin_marked.remove(&id) {
+                        app.info_recycle_bin_marked.insert(id);
+                    }
+                }
+            }
+            KeyCode::Enter | KeyCode::Char('R') => {
+                let items: Vec<_> = if !app.info_recycle_bin_marked.is_empty() {
+                    app.info_recycle_bin
+                        .as_ref()
+                        .map(|rb| {
+                            rb.items
+                                .iter()
+                                .filter(|i| app.info_recycle_bin_marked.contains(&i.id))
+                                .cloned()
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    app.filtered_recycle_bin_items()
+                        .get(app.info_recycle_bin_selected_idx)
+                        .map(|i| vec![(*i).clone()])
+                        .unwrap_or_default()
+                };
+                if !items.is_empty() {
+                    app.modal = Modal::ConfirmRestoreRecycleBin { items };
+                }
+            }
+            KeyCode::Char('/') => {
+                app.modal = Modal::TextInput {
+                    title: app
+                        .lang
+                        .tr("Filtrar papelera de reciclaje", "Filter Recycle Bin")
+                        .to_string(),
+                    prompt: app
+                        .lang
+                        .tr(
+                            "Nombre, ruta original o usuario que eliminó (vacío = limpiar):",
+                            "Name, original path or deleted-by user (empty = clear):",
+                        )
+                        .to_string(),
+                    value: app.info_recycle_bin_filter.clone(),
+                    kind: TextInputKind::FilterRecycleBin,
+                };
+            }
+            KeyCode::Char('s') => {
+                app.info_recycle_bin_stage_filter = match app.info_recycle_bin_stage_filter {
+                    RecycleBinStageFilter::All => RecycleBinStageFilter::FirstStage,
+                    RecycleBinStageFilter::FirstStage => RecycleBinStageFilter::SecondStage,
+                    RecycleBinStageFilter::SecondStage => RecycleBinStageFilter::All,
+                };
+                app.info_recycle_bin_selected_idx = 0;
+                app.scroll.info_recycle_bin.set(0);
+            }
+            KeyCode::Char('t') => {
+                app.info_recycle_bin_type_filter = match app.info_recycle_bin_type_filter {
+                    RecycleBinTypeFilter::All => RecycleBinTypeFilter::Folders,
+                    RecycleBinTypeFilter::Folders => RecycleBinTypeFilter::Files,
+                    RecycleBinTypeFilter::Files => RecycleBinTypeFilter::All,
+                };
+                app.info_recycle_bin_selected_idx = 0;
+                app.scroll.info_recycle_bin.set(0);
+            }
+            KeyCode::Char('o') => {
+                let (next_sort, default_desc) = match app.info_recycle_bin_sort_by {
+                    RecycleBinSortBy::DeletedDate => (RecycleBinSortBy::Name, false),
+                    RecycleBinSortBy::Name => (RecycleBinSortBy::Size, true),
+                    RecycleBinSortBy::Size => (RecycleBinSortBy::Location, false),
+                    RecycleBinSortBy::Location => (RecycleBinSortBy::DeletedDate, true),
+                };
+                app.info_recycle_bin_sort_by = next_sort;
+                app.info_recycle_bin_sort_desc = default_desc;
+                app.info_recycle_bin_selected_idx = 0;
+                app.scroll.info_recycle_bin.set(0);
+            }
+            KeyCode::Char('d') => {
+                app.info_recycle_bin_sort_desc = !app.info_recycle_bin_sort_desc;
+                app.info_recycle_bin_selected_idx = 0;
+                app.scroll.info_recycle_bin.set(0);
+            }
+            KeyCode::Char('c') => {
+                if !app.info_recycle_bin_marked.is_empty() {
+                    app.info_recycle_bin_marked.clear();
+                } else if !app.info_recycle_bin_filter.is_empty() {
+                    app.info_recycle_bin_filter.clear();
+                    app.info_recycle_bin_selected_idx = 0;
+                    app.scroll.info_recycle_bin.set(0);
+                }
+            }
+            KeyCode::Char('r') => {
+                app.trigger_load_recycle_bin();
             }
             _ => {}
         },
@@ -1913,6 +2060,17 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             }
             _ => {}
         },
+        Modal::ConfirmRestoreRecycleBin { items } => match key.code {
+            KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
+                let to_restore = items.clone();
+                app.modal = Modal::None;
+                app.trigger_restore_recycle_bin_items(to_restore);
+            }
+            KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
+                app.modal = Modal::None;
+            }
+            _ => {}
+        },
     }
 }
 
@@ -2078,6 +2236,11 @@ fn submit_text_input_modal(app: &mut App, trimmed: String, kind: TextInputKind) 
                 };
                 app.trigger_check_user_permissions(app.info_perm_user_query.clone(), lib, path);
             }
+        }
+        TextInputKind::FilterRecycleBin => {
+            app.info_recycle_bin_filter = trimmed;
+            app.info_recycle_bin_selected_idx = 0;
+            app.scroll.info_recycle_bin.set(0);
         }
     }
 }

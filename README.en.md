@@ -40,9 +40,10 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
   2. **OneDrive Shortcuts (`onedrive`)**: hides or restores only the *"Add shortcut to OneDrive"* keys (`addShortcut`, `addShortcutToOneDriveCommand`) via **JSON View Formatting (`commandBarProps`)** on public library views (`CustomFormatter` on `SP.View`) without affecting the rest of the tenant or blocking file downloads.
 - Records previous flags and exact `CustomFormatter` backups in SQLite for full **LIFO Rollback**.
 
-### Site Information: Storage Metrics & Check User Permissions
+### Other: Storage Metrics, User Permissions & Recycle Bin
 - **Storage Metrics** (`/_api/site/usage`, recycle bin, and `StorageMetrics` per library/folder): shows site storage usage and quota, recycle bin size, and a size-sorted breakdown (total size including versions, version overhead, file count, `%` of scope, and last modified) with interactive *drill-down* across libraries and subfolders.
-- **Check User Permissions** (`getusereffectivepermissions`): inspects effective permissions for any M365/SharePoint user at **site**, **library**, or **folder** level, decodes `BasePermissionsMask`, and reports access sources (*Site Collection Admin*, direct assignment, or SharePoint groups).
+- **Check User Permissions** (`getusereffectivepermissions`): inspects effective permissions for any M365/SharePoint user at **site**, **library**, or **folder** level, decodes `BasePermissionsMask`, and reports access sources (*Site Collection Admin*, direct assignment, or SharePoint groups) plus additional user groups without a direct role on that scope.
+- **Recycle Bin** (`/_api/site/RecycleBin` & `/restore()`): browses deleted files and folders (1st and 2nd stage) with stage/type/text filters, multi-selection, and restoration to their original location.
 
 ---
 
@@ -69,8 +70,8 @@ spoiberia
 - **Tab 1 (Groups & Users)**: `Tab`/`←`/`→` (Switch pane), `a` (Search M365 user & queue add), `d` (Remove user), `g` (Create group), `p` (Edit site permission levels for selected group).
 - **Tab 2 (Libraries & Folders)**: `Enter` (Open folder / go up if `..`), `Backspace`/`u` (Go up one level), `o` (Open SharePoint Sync / OneDrive Shortcuts menu for selected library), `O` (Site + all libraries), `n` (New folder at current level), `b` (New library), `p`/`d` (Manage folder permissions: group table, `←`/`→` change access level, `a` add group, `d` remove group), `P` (Advanced inheritance options), `x` (Reset parent inheritance), `i` (Import CSV/JSON matrix), `e` (Export CSV/JSON matrix).
 - **Tab 3 (Clone Site)**: `Space` (Toggle options, including Additive vs Destructive mode), `s` (Set Source URL), `Enter` (Generate Clone Plan in Staging).
-- **Tab 4 (Staging & SQLite History)**: `A` (Apply Staging queue), `R` (**Revert full transaction**), `r` (**Revert single operation**), `d` (Remove item from Staging), `X` (Clear Staging).
-- **Tab 5 (Info)**: `↑`/`↓` (Switch between *Storage Metrics* and *Check User Permissions*), `Enter` (Drill into library/folder or pick user), `Backspace` (Go up), `u` (Search user), `s` (Cycle Site/Library scope), `p` (Set folder path), `r` (Refresh/recheck).
+- **Tab 4 (Other)**: `↑`/`↓` (Switch between *Storage Metrics*, *Check User Permissions*, and *Recycle Bin*), `Enter` (Drill into library/folder, pick user, or restore from Recycle Bin), `Backspace` (Go up), `u` (Search user), `s` (Cycle scope or stage), `t` (Filter folders/files), `/` (Text filter), `o`/`d` (Sort Recycle Bin by date/name/size/location and direction), `Space` (Mark in Recycle Bin), `R` (Restore), `r` (Refresh/recheck).
+- **Tab 5 (Staging & SQLite History)**: `A` (Apply Staging queue), `R` (**Revert full transaction**), `r` (**Revert single operation**), `d` (Remove item from Staging), `X` (Clear Staging).
 
 ---
 
@@ -88,6 +89,8 @@ spoiberia sites list --json
 spoiberia sites check --site "https://contoso.sharepoint.com/sites/MySite" --json
 spoiberia sites storage --site "https://contoso.sharepoint.com/sites/MySite" [--library "Documents" --path "01_Exec"] --json
 spoiberia sites check-permissions --site "https://contoso.sharepoint.com/sites/MySite" --user "user@contoso.com" [--library "Documents" --path "01_Exec"] --json
+spoiberia sites recycle-bin --site "https://contoso.sharepoint.com/sites/MySite" [--stage all|1|2 --type all|folder|file --search "text"] --json
+spoiberia sites restore-recycle-bin --site "https://contoso.sharepoint.com/sites/MySite" --id "<guid>" --dry-run --json
 
 # 3. Groups & members
 spoiberia groups list --site "https://contoso.sharepoint.com/sites/MySite" --json

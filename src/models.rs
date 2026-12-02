@@ -1221,6 +1221,36 @@ pub struct UserEffectivePermissionsReport {
     pub notes: Vec<String>,
 }
 
+/// Entry in a SharePoint site or web Recycle Bin.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecycleBinItem {
+    pub id: String,
+    pub title: String,
+    pub leaf_name: String,
+    pub dir_name: String,
+    pub item_type: i32,
+    pub item_type_label: String,
+    pub is_folder: bool,
+    pub item_state: i32, // 1 = FirstStage, 2 = SecondStage
+    pub size_bytes: u64,
+    pub deleted_date: String,
+    pub deleted_by_name: String,
+    pub deleted_by_email: String,
+    pub author_name: String,
+}
+
+/// Summary and items of a SharePoint site's Recycle Bin.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecycleBinReport {
+    pub site_url: String,
+    pub scope: String, // "Site" or "Web"
+    pub total_items: usize,
+    pub total_size_bytes: u64,
+    pub first_stage_count: usize,
+    pub second_stage_count: usize,
+    pub items: Vec<RecycleBinItem>,
+}
+
 /// Format a byte count into human-readable units (`B`, `KB`, `MB`, `GB`, `TB`).
 pub fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];

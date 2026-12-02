@@ -276,6 +276,32 @@ pub enum SitesCommand {
         #[arg(long = "path")]
         path: Option<String>,
     },
+    /// Lista los elementos (ficheros y carpetas) de la papelera de reciclaje del sitio
+    #[command(name = "recycle-bin")]
+    RecycleBin {
+        #[arg(long = "site")]
+        site: String,
+        /// Filtrar por etapa: all, 1, 2
+        #[arg(long = "stage", default_value = "all")]
+        stage: String,
+        /// Filtrar por tipo: all, folder, file
+        #[arg(long = "type", default_value = "all")]
+        item_type: String,
+        /// Filtro de texto por nombre, ruta original o usuario que eliminó
+        #[arg(long = "search")]
+        search: Option<String>,
+    },
+    /// Restaura uno o varios ficheros/carpetas de la papelera de reciclaje por su GUID
+    #[command(name = "restore-recycle-bin")]
+    RestoreRecycleBin {
+        #[arg(long = "site")]
+        site: String,
+        /// GUID(s) del elemento en la papelera de reciclaje (puede repetirse --id)
+        #[arg(long = "id", required = true)]
+        ids: Vec<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -942,6 +968,132 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                         println!("ℹ {}", n);
                     }
                 })?;
+            }
+            SitesCommand::RecycleBin {
+                site,
+                stage,
+                item_type,
+                search,
+            } => {
+                let mut report = spo.get_recycle_bin_items(site).await?;
+                let stage_norm = stage.trim().to_lowercase();
+                let type_norm = item_type.trim().to_lowercase();
+                let q = search
+                    .as_deref()
+                    .map(|s| s.trim().to_lowercase())
+                    .unwrap_or_default();
+
+                report.items.retain(|item| {
+                    let stage_ok = match stage_norm.as_str() {
+                        "1" | "first" | "firststage" => item.item_state == 1,
+                        "2" | "second" | "secondstage" => item.item_state == 2,
+                        _ => true,
+                    };
+                    if !stage_ok {
+                        return false;
+                    }
+                    let type_ok = match type_norm.as_str() {
+                        "folder" | "folders" | "carpeta" | "carpetas" => item.is_folder,
+                        "file" | "files" | "fichero" | "ficheros" | "archivo" | "archivos" => {
+                            !item.is_folder
+                        }
+                        _ => true,
+                    };
+                    if !type_ok {
+                        return false;
+                    }
+                    q.is_empty()
+                        || item.leaf_name.to_lowercase().contains(&q)
+                        || item.title.to_lowercase().contains(&q)
+                        || item.dir_name.to_lowercase().contains(&q)
+                        || item.deleted_by_name.to_lowercase().contains(&q)
+                        || item.deleted_by_email.to_lowercase().contains(&q)
+                });
+                report.total_items = report.items.len();
+                report.total_size_bytes = report.items.iter().map(|i| i.size_bytes).sum();
+                report.first_stage_count =
+                    report.items.iter().filter(|i| i.item_state == 1).count();
+                report.second_stage_count =
+                    report.items.iter().filter(|i| i.item_state == 2).count();
+
+                print_output(&report, format, || {
+                    println!(
+                        "Papelera de reciclaje [{}] — {} ({} elemento(s), {})",
+                        report.scope,
+                        report.site_url,
+                        report.total_items,
+                        crate::models::format_bytes(report.total_size_bytes)
+                    );
+                    println!("{}", "-".repeat(110));
+                    println!(
+                        "{:<36} | {:<7} | {:<4} | {:<10} | {:<28} | RUTA ORIGINAL",
+                        "ID", "TIPO", "ETAPA", "TAMAÑO", "NOMBRE"
+                    );
+                    println!("{}", "-".repeat(110));
+                    for item in &report.items {
+                        println!(
+                            "{:<36} | {:<7} | {:<4} | {:<10} | {:<28} | {}",
+                            item.id,
+                            item.item_type_label,
+                            if item.item_state == 2 { "2ª" } else { "1ª" },
+                            crate::models::format_bytes(item.size_bytes),
+                            truncate(&item.leaf_name, 28),
+                            item.dir_name
+                        );
+                    }
+                })?;
+            }
+            SitesCommand::RestoreRecycleBin { site, ids, dry_run } => {
+                if *dry_run {
+                    let preview = serde_json::json!({
+                        "status": "DRY_RUN",
+                        "site": site,
+                        "ids": ids,
+                    });
+                    print_output(&preview, format, || {
+                        println!(
+                            "[DRY-RUN] Se restaurarían {} elemento(s) de la papelera en '{}': {:?}",
+                            ids.len(),
+                            site,
+                            ids
+                        );
+                    })?;
+                    return Ok(());
+                }
+
+                let mut restored = Vec::new();
+                let mut failed = Vec::new();
+                for id in ids {
+                    match spo.restore_recycle_bin_item(site, id).await {
+                        Ok(()) => restored.push(id.clone()),
+                        Err(e) => failed.push(serde_json::json!({
+                            "id": id,
+                            "error": e.to_string(),
+                        })),
+                    }
+                }
+                let result = serde_json::json!({
+                    "site": site,
+                    "restored_count": restored.len(),
+                    "restored_ids": restored,
+                    "failed": failed,
+                });
+                print_output(&result, format, || {
+                    println!(
+                        "Restaurados: {}, con error: {}",
+                        restored.len(),
+                        failed.len()
+                    );
+                    for f in &failed {
+                        println!("  ✗ {}", f);
+                    }
+                })?;
+                if !failed.is_empty() {
+                    return Err(anyhow::anyhow!(
+                        "Algunos elementos no pudieron restaurarse ({} errores)",
+                        failed.len()
+                    ));
+                }
             }
         },
         Commands::Groups { action } => match action {

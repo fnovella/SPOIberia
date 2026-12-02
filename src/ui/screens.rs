@@ -1,5 +1,8 @@
 use super::widgets::{render_scrollable_list, render_scrollable_paragraph, render_scrollable_table};
-use crate::app::{App, InfoSection, PaneFocus, WorkspaceTab};
+use crate::app::{
+    App, InfoSection, PaneFocus, RecycleBinSortBy, RecycleBinStageFilter, RecycleBinTypeFilter,
+    WorkspaceTab,
+};
 use crate::i18n::Lang;
 use crate::models::{format_bytes, FolderPermissionEntry, GroupKind, SiteRole};
 use ratatui::{
@@ -231,23 +234,23 @@ pub(super) fn draw_site_workspace(f: &mut Frame<'_>, app: &App, area: Rect) {
             format!(" [1] Grupos y Usuarios ({}) ", app.groups.len()),
             format!(" [2] Bibliotecas y Carpetas ({}) ", app.libraries.len()),
             " [3] Clonar Sitio SharePoint ".to_string(),
+            " [4] Otros ".to_string(),
             format!(
-                " [4] Cola Staging ({}) e Historial SQLite ({}) ",
+                " [5] Cola Staging ({}) e Historial SQLite ({}) ",
                 app.staging.len(),
                 app.transactions.len()
             ),
-            " [5] Información ".to_string(),
         ],
         Lang::En => vec![
             format!(" [1] Groups & Users ({}) ", app.groups.len()),
             format!(" [2] Libraries & Folders ({}) ", app.libraries.len()),
             " [3] Clone SharePoint Site ".to_string(),
+            " [4] Other ".to_string(),
             format!(
-                " [4] Staging Queue ({}) & SQLite History ({}) ",
+                " [5] Staging Queue ({}) & SQLite History ({}) ",
                 app.staging.len(),
                 app.transactions.len()
             ),
-            " [5] Info ".to_string(),
         ],
     };
 
@@ -255,8 +258,8 @@ pub(super) fn draw_site_workspace(f: &mut Frame<'_>, app: &App, area: Rect) {
         WorkspaceTab::GroupsAndUsers => 0,
         WorkspaceTab::LibrariesAndFolders => 1,
         WorkspaceTab::CloneSite => 2,
-        WorkspaceTab::StagingAndHistory => 3,
-        WorkspaceTab::SiteInfo => 4,
+        WorkspaceTab::SiteInfo => 3,
+        WorkspaceTab::StagingAndHistory => 4,
     };
 
     let tabs = Tabs::new(tab_titles)
@@ -1304,6 +1307,10 @@ fn draw_tab_site_info(f: &mut Frame<'_>, app: &App, area: Rect) {
                 "2. Check User Permissions",
             ),
         ),
+        (
+            InfoSection::RecycleBin,
+            lang.tr("3. Papelera de reciclaje", "3. Recycle Bin"),
+        ),
     ];
     let items: Vec<ListItem<'_>> = options
         .iter()
@@ -1326,7 +1333,7 @@ fn draw_tab_site_info(f: &mut Frame<'_>, app: &App, area: Rect) {
         .collect();
 
     let menu_block = Block::default()
-        .title(lang.tr(" Información del Sitio ", " Site Information "))
+        .title(lang.tr(" Otras opciones ", " Other Options "))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(if left_focused {
@@ -1392,6 +1399,9 @@ fn draw_tab_site_info(f: &mut Frame<'_>, app: &App, area: Rect) {
         }
         InfoSection::CheckPermissions => {
             draw_info_check_permissions_pane(f, app, panes[1], right_focused);
+        }
+        InfoSection::RecycleBin => {
+            draw_info_recycle_bin_pane(f, app, panes[1], right_focused);
         }
     }
 }
@@ -1884,5 +1894,330 @@ fn draw_info_check_permissions_pane(f: &mut Frame<'_>, app: &App, area: Rect, fo
         split[1],
         &app.scroll.info_perms,
         focused,
+    );
+}
+
+fn draw_info_recycle_bin_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: bool) {
+    let lang = app.lang;
+    let split = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(4),
+            Constraint::Min(6),
+            Constraint::Length(5),
+        ])
+        .split(area);
+
+    let stage_lbl = match (app.info_recycle_bin_stage_filter, lang) {
+        (RecycleBinStageFilter::All, Lang::Es) => "Todas",
+        (RecycleBinStageFilter::FirstStage, Lang::Es) => "1ª etapa",
+        (RecycleBinStageFilter::SecondStage, Lang::Es) => "2ª etapa",
+        (RecycleBinStageFilter::All, Lang::En) => "All",
+        (RecycleBinStageFilter::FirstStage, Lang::En) => "1st stage",
+        (RecycleBinStageFilter::SecondStage, Lang::En) => "2nd stage",
+    };
+    let type_lbl = match (app.info_recycle_bin_type_filter, lang) {
+        (RecycleBinTypeFilter::All, Lang::Es) => "Todos",
+        (RecycleBinTypeFilter::Folders, Lang::Es) => "Carpetas",
+        (RecycleBinTypeFilter::Files, Lang::Es) => "Ficheros",
+        (RecycleBinTypeFilter::All, Lang::En) => "All",
+        (RecycleBinTypeFilter::Folders, Lang::En) => "Folders",
+        (RecycleBinTypeFilter::Files, Lang::En) => "Files",
+    };
+    let filter_lbl = if app.info_recycle_bin_filter.trim().is_empty() {
+        lang.tr("(ninguno)", "(none)")
+    } else {
+        app.info_recycle_bin_filter.as_str()
+    };
+    let sort_lbl = match (app.info_recycle_bin_sort_by, lang) {
+        (RecycleBinSortBy::DeletedDate, Lang::Es) => "Fecha",
+        (RecycleBinSortBy::Name, Lang::Es) => "Nombre",
+        (RecycleBinSortBy::Size, Lang::Es) => "Tamaño",
+        (RecycleBinSortBy::Location, Lang::Es) => "Ubicación",
+        (RecycleBinSortBy::DeletedDate, Lang::En) => "Date",
+        (RecycleBinSortBy::Name, Lang::En) => "Name",
+        (RecycleBinSortBy::Size, Lang::En) => "Size",
+        (RecycleBinSortBy::Location, Lang::En) => "Location",
+    };
+    let sort_dir = if app.info_recycle_bin_sort_desc {
+        "↓"
+    } else {
+        "↑"
+    };
+
+    let header_lines = if let Some(ref rb) = app.info_recycle_bin {
+        vec![
+            Line::from(vec![
+                Span::styled(
+                    lang.tr("Ámbito: ", "Scope: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(
+                    &rb.scope,
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    lang.tr(" | Elementos: ", " | Items: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(
+                    format!(
+                        "{} (1ª: {}, 2ª: {})",
+                        rb.total_items, rb.first_stage_count, rb.second_stage_count
+                    ),
+                    Style::default().fg(Color::White),
+                ),
+                Span::styled(
+                    lang.tr(" | Tamaño: ", " | Size: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(
+                    format_bytes(rb.total_size_bytes),
+                    Style::default()
+                        .fg(Color::LightGreen)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled(
+                    lang.tr("Etapa (s): ", "Stage (s): "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(stage_lbl, Style::default().fg(Color::Yellow)),
+                Span::styled(
+                    lang.tr(" | Tipo (t): ", " | Type (t): "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(type_lbl, Style::default().fg(Color::Yellow)),
+                Span::styled(
+                    lang.tr(" | Filtro (/): ", " | Filter (/): "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(filter_lbl, Style::default().fg(Color::White)),
+                Span::styled(
+                    lang.tr(" | Marcados: ", " | Marked: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(
+                    format!("{}", app.info_recycle_bin_marked.len()),
+                    Style::default()
+                        .fg(Color::LightMagenta)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    lang.tr(" | Orden (o/d): ", " | Sort (o/d): "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(
+                    format!("{} {}", sort_lbl, sort_dir),
+                    Style::default().fg(Color::Cyan),
+                ),
+            ]),
+        ]
+    } else {
+        vec![Line::from(Span::styled(
+            lang.tr(
+                "Pulsa 'r' o Enter para cargar la papelera de reciclaje del sitio.",
+                "Press 'r' or Enter to load the site's Recycle Bin.",
+            ),
+            Style::default().fg(Color::DarkGray),
+        ))]
+    };
+
+    let header_block = Block::default()
+        .title(lang.tr(" Papelera de Reciclaje ", " Recycle Bin "))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(if focused {
+            Color::Cyan
+        } else {
+            Color::DarkGray
+        }));
+    f.render_widget(
+        Paragraph::new(header_lines)
+            .block(header_block)
+            .wrap(Wrap { trim: true }),
+        split[0],
+    );
+
+    let filtered = app.filtered_recycle_bin_items();
+    let list_items: Vec<ListItem<'_>> = if filtered.is_empty() {
+        vec![ListItem::new(Line::from(Span::styled(
+            if app.info_recycle_bin.is_none() {
+                lang.tr("  (Sin cargar)", "  (Not loaded)")
+            } else {
+                lang.tr(
+                    "  (No hay elementos que coincidan con el filtro)",
+                    "  (No items match the current filter)",
+                )
+            },
+            Style::default().fg(Color::DarkGray),
+        )))]
+    } else {
+        filtered
+            .iter()
+            .map(|item| {
+                let marked = app.info_recycle_bin_marked.contains(&item.id);
+                let mark_str = if marked { "[✓]" } else { "[ ]" };
+                let icon = if item.is_folder { "📁" } else { "📄" };
+                let stage_tag = match (item.item_state, lang) {
+                    (2, Lang::Es) => "[2ª]",
+                    (2, Lang::En) => "[2nd]",
+                    (_, Lang::Es) => "[1ª]",
+                    (_, Lang::En) => "[1st]",
+                };
+                let date_short = item
+                    .deleted_date
+                    .get(..16)
+                    .map(|s| s.replace('T', " "))
+                    .unwrap_or_else(|| item.deleted_date.clone());
+                let size_str = if item.is_folder && item.size_bytes == 0 {
+                    "-".to_string()
+                } else {
+                    format_bytes(item.size_bytes)
+                };
+                let by = if item.deleted_by_name.is_empty() {
+                    item.deleted_by_email.as_str()
+                } else {
+                    item.deleted_by_name.as_str()
+                };
+                ListItem::new(Line::from(vec![
+                    Span::styled(
+                        format!("{} ", mark_str),
+                        Style::default().fg(if marked {
+                            Color::LightMagenta
+                        } else {
+                            Color::DarkGray
+                        }),
+                    ),
+                    Span::raw(format!("{} ", icon)),
+                    Span::styled(
+                        format!("{} ", stage_tag),
+                        Style::default().fg(if item.item_state == 2 {
+                            Color::LightRed
+                        } else {
+                            Color::Yellow
+                        }),
+                    ),
+                    Span::styled(
+                        item.leaf_name.clone(),
+                        Style::default()
+                            .fg(if item.is_folder {
+                                Color::Cyan
+                            } else {
+                                Color::White
+                            })
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        format!("  ({})  {}  {}  {}", size_str, date_short, by, item.dir_name),
+                        Style::default().fg(Color::DarkGray),
+                    ),
+                ]))
+            })
+            .collect()
+    };
+
+    let list_block = Block::default()
+        .title(lang.tr(
+            " Elementos eliminados [Espacio: Marcar | Enter/R: Restaurar] ",
+            " Deleted Items [Space: Mark | Enter/R: Restore] ",
+        ))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(if focused {
+            Color::Cyan
+        } else {
+            Color::DarkGray
+        }));
+
+    let list_widget = List::new(list_items).block(list_block).highlight_style(
+        Style::default()
+            .bg(Color::DarkGray)
+            .add_modifier(Modifier::BOLD),
+    );
+    render_scrollable_list(
+        f,
+        list_widget,
+        split[1],
+        &app.scroll.info_recycle_bin,
+        filtered.len(),
+        app.info_recycle_bin_selected_idx,
+        focused,
+    );
+
+    let detail_lines = if let Some(sel) = filtered.get(app.info_recycle_bin_selected_idx) {
+        let stage_full = match (sel.item_state, lang) {
+            (2, Lang::Es) => "2ª etapa (Colección)",
+            (2, Lang::En) => "2nd stage (Site Collection)",
+            (_, Lang::Es) => "1ª etapa (Usuario)",
+            (_, Lang::En) => "1st stage (User)",
+        };
+        let by_full = if sel.deleted_by_email.is_empty() {
+            sel.deleted_by_name.clone()
+        } else if sel.deleted_by_name.is_empty() {
+            sel.deleted_by_email.clone()
+        } else {
+            format!("{} ({})", sel.deleted_by_name, sel.deleted_by_email)
+        };
+        vec![
+            Line::from(vec![
+                Span::styled(
+                    lang.tr("Elemento: ", "Item: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(
+                    &sel.leaf_name,
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!("  [{} | {} | {}]", sel.item_type_label, stage_full, format_bytes(sel.size_bytes)),
+                    Style::default().fg(Color::Cyan),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled(
+                    lang.tr("Ubicación original: ", "Original location: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::styled(&sel.dir_name, Style::default().fg(Color::Yellow)),
+            ]),
+            Line::from(vec![
+                Span::styled(
+                    lang.tr("Eliminado por: ", "Deleted by: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::raw(by_full),
+                Span::styled(
+                    lang.tr(" | Fecha: ", " | Date: "),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::raw(&sel.deleted_date),
+            ]),
+        ]
+    } else {
+        vec![Line::from(Span::styled(
+            lang.tr(
+                "Selecciona un fichero o carpeta para ver su ruta original y restaurarlo.",
+                "Select a file or folder to view its original path and restore it.",
+            ),
+            Style::default().fg(Color::DarkGray),
+        ))]
+    };
+
+    let detail_block = Block::default()
+        .title(lang.tr(" Detalle del Elemento ", " Item Details "))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::DarkGray));
+    f.render_widget(
+        Paragraph::new(detail_lines)
+            .block(detail_block)
+            .wrap(Wrap { trim: true }),
+        split[2],
     );
 }
