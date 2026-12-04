@@ -155,7 +155,7 @@ pub enum Commands {
         action: MatrixCommand,
     },
 
-    /// Clonar completamente un sitio SharePoint Origen en un sitio Destino (grupos, datos server-side y permisos)
+    /// Clonar completamente un sitio SharePoint Origen en un sitio Destino (grupos, niveles de permiso, datos server-side, permisos y verificación)
     Clone {
         /// URL del sitio SharePoint Origen
         #[arg(long = "source-site")]

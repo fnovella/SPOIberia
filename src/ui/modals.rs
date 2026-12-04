@@ -152,7 +152,7 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
 }
 
 fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
-    let area = centered_rect(76, 82, f.area());
+    let area = centered_rect(78, 88, f.area());
     f.render_widget(Clear, area);
     let lines = match lang {
         Lang::Es => vec![
@@ -183,13 +183,19 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  P / x       Permisos avanzados con opciones de herencia (P) o restaurar herencia (x)"),
             Line::from("  i / e       Importar matriz de carpetas/permisos CSV/JSON (i) o exportar (e)"),
             Line::from(""),
+            Line::from("• Módulo 3 — Clonar Sitio (Pestaña 3):"),
+            Line::from("  Espacio     Activar/desactivar opciones y alternar modo Aditivo / Destructivo"),
+            Line::from("  s / Enter   Fijar URL de sitio Origen (s) y generar plan de clonado en Staging (Enter)"),
+            Line::from("  L           Abrir log de ejecución/verificación (f auto-scroll, e exportar .log)"),
+            Line::from(""),
             Line::from("• Módulo 4 — Otros (Pestaña 4):"),
-            Line::from("  1 / 2 / 3   Métrica de almacenamiento (1), Comprobar permisos (2), Papelera de reciclaje (3)"),
+            Line::from("  ↑ / ↓ (j/k) Cambiar entre Métrica de almacenamiento, Comprobar permisos y Papelera"),
             Line::from("              Papelera: Espacio marcar, Enter/R restaurar, / filtrar, s etapa, t tipo, o/d ordenar, r recargar"),
             Line::from(""),
             Line::from("• Staging y Transacciones SQLite (Pestaña 5 / Global):"),
             Line::from("  A           APLICAR todos los cambios en Staging y registrar transacción en SQLite"),
-            Line::from("  R / r       Revertir (Rollback) una transacción completa (R) o una operación (r)"),
+            Line::from("  d / X       Descartar ítem de Staging (d) o vaciar la cola (X)"),
+            Line::from("  R / r / L   Revertir transacción (R) u operación (r); reabrir último log de clonado (L)"),
             Line::from(""),
             Line::from(Span::styled(
                 "Pulsa Esc o ? para cerrar esta ayuda",
@@ -224,13 +230,19 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  P / x       Advanced inheritance options (P) or reset parent inheritance (x)"),
             Line::from("  i / e       Import folders/permissions CSV/JSON matrix (i) or export (e)"),
             Line::from(""),
+            Line::from("• Module 3 — Clone Site (Tab 3):"),
+            Line::from("  Space       Toggle options and switch between Additive / Destructive mode"),
+            Line::from("  s / Enter   Set Source site URL (s) and generate clone plan in Staging (Enter)"),
+            Line::from("  L           Open clone execution/verification log (f auto-scroll, e export .log)"),
+            Line::from(""),
             Line::from("• Module 4 — Other (Tab 4):"),
-            Line::from("  1 / 2 / 3   Storage metrics (1), Check permissions (2), Recycle Bin (3)"),
+            Line::from("  ↑ / ↓ (j/k) Switch between Storage metrics, Check permissions, and Recycle Bin"),
             Line::from("              Recycle Bin: Space mark, Enter/R restore, / filter, s stage, t type, o/d sort, r refresh"),
             Line::from(""),
             Line::from("• Staging & SQLite Transactions (Tab 5 / Global):"),
             Line::from("  A           APPLY all Staging changes and record transaction in SQLite"),
-            Line::from("  R / r       Revert (Rollback) full transaction (R) or single operation (r)"),
+            Line::from("  d / X       Discard item from Staging (d) or clear queue (X)"),
+            Line::from("  R / r / L   Revert full transaction (R) or operation (r); reopen last clone log (L)"),
             Line::from(""),
             Line::from(Span::styled(
                 "Press Esc or ? to close this help",

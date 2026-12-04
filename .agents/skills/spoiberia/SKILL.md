@@ -49,13 +49,14 @@ description: >-
   - `--create-group` es **`true` por defecto**: un error tipográfico en `--group` crea un grupo nuevo en SharePoint. Pasa **`--no-create-group`** siempre que apuntes a grupos ya existentes.
   - `--group` es repetible (`--group "A" --group "B"`). `--principal-type` admite `SharePointGroup` (defecto), `User` o `SecurityGroup`.
   - Si la carpeta ya tiene permisos únicos, `folders grant` omite `BreakFolderInheritance` salvo que pases `--clear-subscopes`.
-- **Nombres de `--role` dependientes del idioma**: no asumas `"Read"` o `"Edit"` sin comprobar antes los niveles reales del sitio con `spoiberia folders roles --site <url> --json --non-interactive`.
+- **Nombres de `--role` dependientes del idioma**: los niveles integrados estándar en español e inglés (`Read`/`Leer`, `Contribute`/`Colaborar`, `Edit`/`Editar`, `Full Control`/`Control total`, `Restricted View`/`Vista restringida`, `Restricted Read`/`Lectura restringida`, `View Only`/`Solo ver`, `Design`/`Diseño`, `Approve`/`Aprobar`, `Manage Hierarchy`/`Administrar jerarquía`) se resuelven automáticamente entre idiomas, pero consulta siempre `spoiberia folders roles --site <url> --json --non-interactive` para verificar niveles personalizados o nombres exactos del sitio.
 - **Permisos de grupo a nivel de sitio**: la edición directa de roles de un grupo sobre el sitio completo (`AssignSiteRole`/`RemoveSiteRole`) solo existe en la TUI; la CLI `groups` únicamente ofrece `list`, `members` y `create`.
 - **`sites storage` y `sites check-permissions`**: si pasas `--path`, es obligatorio especificar `--library`.
 - **`sites restore-recycle-bin` no genera transacción SQLite**: restaura directamente en SharePoint; `tx revert` no puede deshacerlo. Lista primero con `sites recycle-bin` y valida con `--dry-run`.
 - **`clone`**:
   - Modo por defecto: `additive`.
-  - `--mode destructive` borra bibliotecas no predeterminadas, contenido de la biblioteca predeterminada, grupos personalizados y miembros de grupos (protegiendo al operador actual en Owners) antes de clonar. **Nunca** añadas `--confirm-destructive` sin aprobación explícita tras mostrar el `--dry-run`.
+  - Mapea automáticamente grupos estándar bilingües ES/EN (`Owners`/`Propietarios`, `Members`/`Integrantes`/`Miembros`, `Visitors`/`Visitantes`), resuelve niveles integrados entre idiomas y clona los niveles de permiso personalizados faltantes en destino (`CreateRoleDefinition`, reversible con `tx revert`).
+  - `--mode destructive` borra bibliotecas no predeterminadas, contenido de la biblioteca predeterminada, **todos** los grupos personalizados existentes en destino (antes de recrear los del origen) y miembros de grupos (protegiendo principales del sistema, el grupo M365 del sitio destino y al operador actual en Owners) antes de clonar. **Nunca** añadas `--confirm-destructive` sin aprobación explícita tras mostrar el `--dry-run`.
   - Las eliminaciones destructivas y las copias server-side (`SP.MoveCopyUtil`) guardan `NoOp` como payload inverso en SQLite: **no** asumas que `tx revert` revierte un clonado completo.
   - Al ejecutar sin `--dry-run`, verifica cada paso en destino (`verified` y `verification_detail` en el reporte JSON) y admite `--log-file <ruta.log>` para exportar la bitácora completa.
 - **`sync`**:

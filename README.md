@@ -29,10 +29,11 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
 ### Clonado Completo de un Sitio SharePoint en otro
 - Copia integral desde un sitio **Origen** a un sitio **Destino** en el mismo tenant, con selector de modo:
   - **Modo Aditivo (`--mode additive`, por defecto)**: conserva el contenido y grupos previos del destino y añade/sobreescribe lo del origen.
-  - **Modo Destructivo (`--mode destructive`, con aviso notorio y doble confirmación)**: elimina previamente bibliotecas no predeterminadas, carpetas/archivos de la biblioteca predeterminada, grupos personalizados no presentes en origen y miembros actuales de grupos (protegiendo al operador actual en Owners) antes de clonar.
-  1. Sincronización de miembros en grupos asociados (`Owners`, `Members`, `Visitors`) y creación de grupos personalizados con sus miembros y roles de sitio.
+  - **Modo Destructivo (`--mode destructive`, con aviso notorio y doble confirmación)**: elimina previamente bibliotecas no predeterminadas, carpetas/archivos de la biblioteca predeterminada, todos los grupos personalizados existentes en destino (antes de recrear los del origen) y miembros actuales de grupos (protegiendo los principales del sistema, el grupo M365 del sitio destino y al operador actual en Owners) antes de clonar.
+  1. Mapeo automático bilingüe ES/EN de grupos estándar (`Owners`/`Propietarios`, `Members`/`Integrantes`/`Miembros`, `Visitors`/`Visitantes`), clonado de niveles de permiso personalizados faltantes (`RoleDefinitions`, reversible en SQLite), sincronización de miembros y creación de grupos personalizados con sus miembros y roles de sitio.
   2. Creación de bibliotecas de documentos faltantes y **copia Server-Side (`SP.MoveCopyUtil`)** de todas las carpetas y archivos conservando su historial de versiones sin descargar datos por la máquina local.
-  3. Replicación *top-down* de los **permisos únicos (herencia rota)** a nivel de carpeta hacia los grupos y usuarios equivalentes del destino.
+  3. Replicación *top-down* de los **permisos únicos (herencia rota)** a nivel de carpeta hacia los grupos y usuarios equivalentes del destino, con resolución entre idiomas de niveles integrados (*Vista restringida*/*Restricted View*, *Solo ver*/*View Only*, etc.).
+  4. **Log de ejecución en vivo, verificación post-paso en destino y exportación `.log`**: comprueba automáticamente cada paso en destino (ventana modal en TUI accesible con `L` y exportable con `e`, o en CLI con `--log-file`).
 
 ### Control de Sincronización SharePoint y Accesos Directos a OneDrive
 - Gestión separada (como dos subopciones dentro de la misma lógica en menús TUI y CLI):
@@ -69,9 +70,9 @@ spoiberia
 - **Selector de Sitios**: `↑`/`↓` (Navegar), `Enter` (Abrir sitio), `/` (Filtrar local), `s` (Buscar en el tenant), `u` (Abrir URL manual), `c` (Fijar como sitio Origen para Clonado).
 - **Pestaña 1 (Grupos y Usuarios)**: `Tab`/`←`/`→` (Cambiar panel), `a` (Buscar usuario en directorio M365 y asignar), `d` (Remover usuario), `g` (Crear grupo), `p` (Editar niveles de permiso del grupo en el sitio).
 - **Pestaña 2 (Bibliotecas y Carpetas)**: `Enter` (Entrar en carpeta / subir si `..`), `Backspace`/`u` (Subir nivel), `o` (Menú Sync SharePoint / Accesos OneDrive en biblioteca seleccionada), `O` (Menú en sitio y todas sus bibliotecas), `n` (Nueva carpeta en nivel actual), `b` (Nueva biblioteca), `p`/`d` (Gestionar permisos de carpeta: tabla de grupos, `←`/`→` cambiar nivel, `a` añadir grupo, `d` quitar grupo), `P` (Permisos avanzados de herencia), `x` (Restaurar herencia del padre), `i` (Importar matriz CSV/JSON), `e` (Exportar matriz CSV/JSON).
-- **Pestaña 3 (Clonar Sitio)**: `Espacio` (Marcar/desmarcar opciones), `s` (URL Sitio Origen), `Enter` (Generar plan de clonado en Staging).
+- **Pestaña 3 (Clonar Sitio)**: `Espacio` (Marcar/desmarcar opciones), `s` (URL Sitio Origen), `Enter` (Generar plan de clonado en Staging), `L` (Abrir log de ejecución y verificación; `f` auto-scroll, `e` exportar `.log`).
 - **Pestaña 4 (Otros)**: `↑`/`↓` (Cambiar entre *Métrica de almacenamiento*, *Comprobar permisos de usuario* y *Papelera de reciclaje*), `Enter` (Entrar en biblioteca/carpeta, elegir usuario o restaurar en papelera), `Backspace` (Subir nivel), `u` (Buscar usuario), `s` (Cambiar ámbito o etapa), `t` (Filtrar carpetas/ficheros), `/` (Filtrar texto), `o`/`d` (Ordenar papelera por fecha/nombre/tamaño/ubicación y sentido), `Espacio` (Marcar en papelera), `R` (Restaurar), `r` (Actualizar/recomprobar).
-- **Pestaña 5 (Staging e Historial SQLite)**: `A` (Aplicar cola Staging), `R` (**Revertir transacción completa**), `r` (**Revertir operación individual**), `d` (Descartar ítem de Staging), `X` (Vaciar Staging).
+- **Pestaña 5 (Staging e Historial SQLite)**: `A` (Aplicar cola Staging), `R` (**Revertir transacción completa**), `r` (**Revertir operación individual**), `d` (Descartar ítem de Staging), `X` (Vaciar Staging), `L` (Reabrir último log de ejecución de clonado).
 
 ---
 
@@ -164,6 +165,13 @@ spoiberia clone \
   --target-site "https://contoso.sharepoint.com/sites/NuevaObra" \
   --dry-run --json
 
+# Ejecutar clonado con verificación en destino y exportación de bitácora `.log`
+spoiberia clone \
+  --source-site "https://contoso.sharepoint.com/sites/PlantillaObra" \
+  --target-site "https://contoso.sharepoint.com/sites/NuevaObra" \
+  --note "Clonado de plantilla" \
+  --log-file ./clone-audit.log --json
+
 # Modo destructivo (borra contenido, grupos y usuarios previos del destino; requiere --confirm-destructive para ejecutar)
 spoiberia clone \
   --source-site "https://contoso.sharepoint.com/sites/PlantillaObra" \
@@ -203,6 +211,14 @@ spoiberia sync enable \
   --target sharepoint \
   --dry-run --json
 ```
+
+---
+
+## Skill para Agentes Autónomos
+
+El repositorio incluye una skill operativa lista para agentes en `.agents/skills/spoiberia/SKILL.md` (con el esquema detallado de matrices CSV/JSON en `.agents/skills/spoiberia/references/matrix-schemas.md`).
+
+Si deseas que esté disponible globalmente fuera de este repositorio, puedes enlazar o copiar `.agents/skills/spoiberia` a `~/.gemini/config/skills/spoiberia`.
 
 ---
 

@@ -29,10 +29,11 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
 ### Full SharePoint Site Cloning
 - End-to-end copy from a **Source** site to a **Target** site within the same tenant, with mode selection:
   - **Additive Mode (`--mode additive`, default)**: keeps existing target content and groups, adding/overwriting items from source.
-  - **Destructive Mode (`--mode destructive`, with prominent warnings & double confirmation)**: deletes existing non-default libraries, root folders/files in the default library, custom groups missing from source, and current group members (protecting the current operator in Owners) before cloning.
-  1. Synchronizes members in associated groups (`Owners`, `Members`, `Visitors`) and creates custom groups with their members and site roles.
+  - **Destructive Mode (`--mode destructive`, with prominent warnings & double confirmation)**: deletes existing non-default libraries, root folders/files in the default library, all existing custom groups in target (before recreating source ones), and current group members (protecting system principals, the target site's M365 group, and the current operator in Owners) before cloning.
+  1. Automatic bilingual ES/EN mapping of standard groups (`Owners`/`Propietarios`, `Members`/`Integrantes`/`Miembros`, `Visitors`/`Visitantes`), cloning of missing custom permission levels (`RoleDefinitions`, reversible in SQLite), member synchronization, and creation of custom groups with their members and site roles.
   2. Creates missing document libraries and performs **Server-Side Copy (`SP.MoveCopyUtil`)** of all folders and files while preserving version history without downloading data locally.
-  3. Replicates *top-down* **unique folder permissions (broken inheritance)** to the equivalent target groups and users.
+  3. Replicates *top-down* **unique folder permissions (broken inheritance)** to the equivalent target groups and users, with cross-language resolution of built-in permission levels (*Restricted View*/*Vista restringida*, *View Only*/*Solo ver*, etc.).
+  4. **Live execution log, post-step destination verification, and `.log` export**: automatically verifies each step on the target site (TUI modal via `L` and exportable with `e`, or CLI via `--log-file`).
 
 ### SharePoint Offline Sync & OneDrive Shortcuts Control
 - Managed as two independent suboptions within the same TUI menu (`o` / `O`) and CLI (`spoiberia sync`):
@@ -69,9 +70,9 @@ spoiberia
 - **Site Selector**: `↑`/`↓` (Navigate), `Enter` (Open site), `/` (Local filter), `s` (Search tenant), `u` (Open manual URL), `c` (Set as Clone Source).
 - **Tab 1 (Groups & Users)**: `Tab`/`←`/`→` (Switch pane), `a` (Search M365 user & queue add), `d` (Remove user), `g` (Create group), `p` (Edit site permission levels for selected group).
 - **Tab 2 (Libraries & Folders)**: `Enter` (Open folder / go up if `..`), `Backspace`/`u` (Go up one level), `o` (Open SharePoint Sync / OneDrive Shortcuts menu for selected library), `O` (Site + all libraries), `n` (New folder at current level), `b` (New library), `p`/`d` (Manage folder permissions: group table, `←`/`→` change access level, `a` add group, `d` remove group), `P` (Advanced inheritance options), `x` (Reset parent inheritance), `i` (Import CSV/JSON matrix), `e` (Export CSV/JSON matrix).
-- **Tab 3 (Clone Site)**: `Space` (Toggle options, including Additive vs Destructive mode), `s` (Set Source URL), `Enter` (Generate Clone Plan in Staging).
+- **Tab 3 (Clone Site)**: `Space` (Toggle options, including Additive vs Destructive mode), `s` (Set Source URL), `Enter` (Generate Clone Plan in Staging), `L` (Open clone execution & verification log; `f` auto-scroll, `e` export `.log`).
 - **Tab 4 (Other)**: `↑`/`↓` (Switch between *Storage Metrics*, *Check User Permissions*, and *Recycle Bin*), `Enter` (Drill into library/folder, pick user, or restore from Recycle Bin), `Backspace` (Go up), `u` (Search user), `s` (Cycle scope or stage), `t` (Filter folders/files), `/` (Text filter), `o`/`d` (Sort Recycle Bin by date/name/size/location and direction), `Space` (Mark in Recycle Bin), `R` (Restore), `r` (Refresh/recheck).
-- **Tab 5 (Staging & SQLite History)**: `A` (Apply Staging queue), `R` (**Revert full transaction**), `r` (**Revert single operation**), `d` (Remove item from Staging), `X` (Clear Staging).
+- **Tab 5 (Staging & SQLite History)**: `A` (Apply Staging queue), `R` (**Revert full transaction**), `r` (**Revert single operation**), `d` (Remove item from Staging), `X` (Clear Staging), `L` (Reopen last clone execution log).
 
 ---
 
@@ -164,6 +165,13 @@ spoiberia clone \
   --target-site "https://contoso.sharepoint.com/sites/NewSite" \
   --dry-run --json
 
+# Run clone with destination verification and `.log` audit export
+spoiberia clone \
+  --source-site "https://contoso.sharepoint.com/sites/TemplateSite" \
+  --target-site "https://contoso.sharepoint.com/sites/NewSite" \
+  --note "Template clone" \
+  --log-file ./clone-audit.log --json
+
 # Destructive mode (deletes existing target content, groups and users; requires --confirm-destructive to execute)
 spoiberia clone \
   --source-site "https://contoso.sharepoint.com/sites/TemplateSite" \
@@ -203,6 +211,14 @@ spoiberia sync enable \
   --target sharepoint \
   --dry-run --json
 ```
+
+---
+
+## Agent Skill
+
+The repository bundles an agent-ready operational skill at `.agents/skills/spoiberia/SKILL.md` (with CSV/JSON matrix schemas in `.agents/skills/spoiberia/references/matrix-schemas.md`).
+
+To make it globally available outside this repository, symlink or copy `.agents/skills/spoiberia` to `~/.gemini/config/skills/spoiberia`.
 
 ---
 
