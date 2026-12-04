@@ -1,0 +1,146 @@
+---
+name: spoiberia
+description: >-
+  Use this skill whenever managing, auditing, or automating SharePoint Online
+  (Microsoft 365) with the `spoiberia` CLI: site discovery, storage metrics,
+  user effective permissions, recycle bin inspection/restore, groups and
+  members, document libraries, multi-level folder permissions and inheritance,
+  CSV/JSON permission matrices, additive or destructive site cloning,
+  SharePoint offline sync and OneDrive shortcut controls, or SQLite transaction
+  rollbacks (`tx revert`).
+---
+
+# SPOIberia Agent Runbook (`spoiberia`)
+
+`spoiberia` is a dual-mode (TUI + headless CLI) SharePoint Online administration tool backed by transactional SQLite logging (`spoiberia.db`) and LIFO rollback.
+
+## Reglas obligatorias para agentes
+
+1. **Nunca lances `spoiberia` sin subcomando ni `spoiberia tui`**: abre la interfaz interactiva y bloqueará la terminal.
+2. **Usa siempre `--json --non-interactive`**:
+   - `--json` emite JSON legible por máquina en todos los subcomandos.
+   - `--non-interactive` evita cualquier prompt interactivo en `stdin`.
+   - **No uses `-o csv`** esperando formato CSV: actualmente serializa JSON compacto.
+3. **Resolución del binario y entorno**:
+   - Usa `spoiberia` si está en `PATH`; dentro del repo puedes recurrir a `./target/release/spoiberia`, `./target/debug/spoiberia` o `./dist/spoiberia-*`.
+   - Requiere salida HTTPS hacia Microsoft Graph (`graph.microsoft.com`) y SharePoint Online (`*.sharepoint.com`), más lectura/escritura en el directorio de configuración del usuario (`session.json` con permisos `0600` y `spoiberia.db`).
+4. **Validaciones de entrada**:
+   - `--site`, `--source-site` y `--target-site` deben usar `https://` y no contener credenciales embebidas (`user:pass@`).
+   - `--path` no admite segmentos `..` ni bytes NUL.
+   - Los `--id` de `restore-recycle-bin` deben ser GUIDs hexadecimales válidos (32 o 36 caracteres).
+5. **Protocolo obligatorio antes de mutar**:
+   1. **Comprueba sesión**: `spoiberia auth status --json --non-interactive`. Si `"authenticated": false`, detente e indica al usuario que inicie sesión manualmente (`spoiberia auth login` o `spoiberia auth login --device-code --email <upn>`).
+   2. **Inspecciona el estado actual** antes de planificar cambios (`sites check`, `libraries list`, `groups list`, `folders roles`, `folders permissions`, `sync status`).
+   3. **Previsualiza siempre con `--dry-run --json`** y revisa las operaciones planificadas.
+   4. **Pide confirmación explícita al usuario** antes de ejecutar operaciones de alto impacto o no reversibles:
+      - `clone --mode destructive --confirm-destructive`
+      - `folders grant` sin `--copy-parent-roles` o con `--clear-subscopes`
+      - `folders reset-inheritance`
+      - `matrix apply`
+      - `sites restore-recycle-bin`
+   5. **Etiqueta y audita**: incluye siempre `--note "<motivo>"` en los comandos que lo acepten y devuelve al usuario el `transaction_id` resultante (cuando exista) para poder auditar o revertir con `spoiberia tx revert <id>`.
+
+## Trampas y valores por defecto críticos
+
+- **`--library` vale `"Documents"` por defecto**: en tenants en español suele llamarse `"Documentos"`. Ejecuta siempre `spoiberia libraries list --site <url> --json --non-interactive` antes de operar sobre bibliotecas o carpetas.
+- **`folders grant` — defaults peligrosos**:
+  - `--copy-parent-roles` es **`false` por defecto**: al romper herencia por primera vez elimina todos los permisos heredados del padre si no se pasa este flag.
+  - `--replace-inherited` es **`false` por defecto**: en SharePoint los permisos se suman. Pásalo cuando quieras rebajar o sustituir un rol heredado (ej. de `Edit` a `Read`).
+  - `--create-group` es **`true` por defecto**: un error tipográfico en `--group` crea un grupo nuevo en SharePoint. Pasa **`--no-create-group`** siempre que apuntes a grupos ya existentes.
+  - `--group` es repetible (`--group "A" --group "B"`). `--principal-type` admite `SharePointGroup` (defecto), `User` o `SecurityGroup`.
+  - Si la carpeta ya tiene permisos únicos, `folders grant` omite `BreakFolderInheritance` salvo que pases `--clear-subscopes`.
+- **Nombres de `--role` dependientes del idioma**: no asumas `"Read"` o `"Edit"` sin comprobar antes los niveles reales del sitio con `spoiberia folders roles --site <url> --json --non-interactive`.
+- **Permisos de grupo a nivel de sitio**: la edición directa de roles de un grupo sobre el sitio completo (`AssignSiteRole`/`RemoveSiteRole`) solo existe en la TUI; la CLI `groups` únicamente ofrece `list`, `members` y `create`.
+- **`sites storage` y `sites check-permissions`**: si pasas `--path`, es obligatorio especificar `--library`.
+- **`sites restore-recycle-bin` no genera transacción SQLite**: restaura directamente en SharePoint; `tx revert` no puede deshacerlo. Lista primero con `sites recycle-bin` y valida con `--dry-run`.
+- **`clone`**:
+  - Modo por defecto: `additive`.
+  - `--mode destructive` borra bibliotecas no predeterminadas, contenido de la biblioteca predeterminada, grupos personalizados y miembros de grupos (protegiendo al operador actual en Owners) antes de clonar. **Nunca** añadas `--confirm-destructive` sin aprobación explícita tras mostrar el `--dry-run`.
+  - Las eliminaciones destructivas y las copias server-side (`SP.MoveCopyUtil`) guardan `NoOp` como payload inverso en SQLite: **no** asumas que `tx revert` revierte un clonado completo.
+  - Al ejecutar sin `--dry-run`, verifica cada paso en destino (`verified` y `verification_detail` en el reporte JSON) y admite `--log-file <ruta.log>` para exportar la bitácora completa.
+- **`sync`**:
+  - `sync sharepoint` (alias `offline`) gestiona `ExcludeFromOfflineClient` en sitio (`SP.Web`) y bibliotecas (`SP.List`).
+  - `sync onedrive` (alias `shortcuts`) oculta/restaura el botón *"Agregar acceso directo a OneDrive"* mediante `CustomFormatter` en vistas públicas.
+  - `sync disable|enable --target all|sharepoint|onedrive` unifica ambos. Conflictos de flags: `--library` es incompatible con `--site-only`, `--libraries-only` y `--include-subsites`; `--site-only` es incompatible con `--libraries-only`.
+
+## Flujos operativos por tarea
+
+### 1. Sesión y descubrimiento
+```bash
+spoiberia auth status --json --non-interactive
+spoiberia sites list --json --non-interactive
+spoiberia sites check --site "<URL>" --json --non-interactive
+```
+
+### 2. Diagnóstico de almacenamiento y permisos efectivos
+```bash
+spoiberia sites storage --site "<URL>" [--library "<LIB>" --path "<RUTA>"] --json --non-interactive
+spoiberia sites check-permissions --site "<URL>" --user "<UPN>" [--library "<LIB>" --path "<RUTA>"] --json --non-interactive
+spoiberia folders roles --site "<URL>" --json --non-interactive
+```
+
+### 3. Grupos y miembros
+```bash
+spoiberia users search -q "<texto>" --site "<URL>" --json --non-interactive
+spoiberia groups list --site "<URL>" --json --non-interactive
+spoiberia groups members --site "<URL>" --group "<NOMBRE_O_ID>" --json --non-interactive
+spoiberia members add --site "<URL>" --group "<GRUPO>" --users "a@dom.com,b@dom.com" --note "<motivo>" --dry-run --json --non-interactive
+```
+
+### 4. Carpetas, herencia y permisos únicos
+```bash
+spoiberia libraries list --site "<URL>" --json --non-interactive
+spoiberia folders list --site "<URL>" --library "<LIB>" [--path "<RUTA>"] --json --non-interactive
+spoiberia folders permissions --site "<URL>" --library "<LIB>" --path "<RUTA>" --json --non-interactive
+
+# Conservar permisos del padre y evitar crear grupos por error:
+spoiberia folders grant --site "<URL>" --library "<LIB>" --path "<RUTA>" \
+  --group "<GRUPO_1>" --group "<GRUPO_2>" --role "<ROL>" \
+  --copy-parent-roles --replace-inherited --no-create-group \
+  --note "<motivo>" --dry-run --json --non-interactive
+
+spoiberia folders revoke --site "<URL>" --library "<LIB>" --path "<RUTA>" \
+  --group "<GRUPO>" --role "<ROL>" --note "<motivo>" --dry-run --json --non-interactive
+
+spoiberia folders reset-inheritance --site "<URL>" --library "<LIB>" --path "<RUTA>" \
+  --note "<motivo>" --dry-run --json --non-interactive
+```
+
+### 5. Matrices externas (CSV / JSON)
+Consulta el esquema exacto, alias de columnas y reglas de parseo en [references/matrix-schemas.md](./references/matrix-schemas.md).
+```bash
+spoiberia matrix export --site "<URL>" --library "<LIB>" --out ./matriz-actual.json --non-interactive
+spoiberia matrix apply --site "<URL>" --file ./matriz.csv [--library "<LIB>"] --note "<motivo>" --dry-run --json --non-interactive
+```
+
+### 6. Papelera de reciclaje
+```bash
+spoiberia sites recycle-bin --site "<URL>" --stage all --type all --search "<texto>" --json --non-interactive
+spoiberia sites restore-recycle-bin --site "<URL>" --id "<GUID_1>" --id "<GUID_2>" --dry-run --json --non-interactive
+```
+
+### 7. Clonado de sitios
+```bash
+spoiberia clone --source-site "<ORIGEN>" --target-site "<DESTINO>" --dry-run --json --non-interactive
+spoiberia clone --source-site "<ORIGEN>" --target-site "<DESTINO>" \
+  --note "<motivo>" --log-file ./clone-audit.log --json --non-interactive
+```
+Revisa en el JSON devuelto los campos `verified` y `verification_detail` de cada operación en `operations`.
+
+### 8. Control de sincronización SharePoint y accesos OneDrive
+```bash
+spoiberia sync status --site "<URL>" --include-subsites --json --non-interactive
+spoiberia sync sharepoint disable --site "<URL>" --include-subsites --note "<motivo>" --dry-run --json --non-interactive
+spoiberia sync onedrive disable --site "<URL>" --library "<LIB>" --note "<motivo>" --dry-run --json --non-interactive
+```
+
+### 9. Auditoría y Rollback en SQLite
+```bash
+spoiberia tx list --site "<URL>" --limit 20 --json --non-interactive
+spoiberia tx show <TX_ID> --json --non-interactive
+spoiberia tx revert <TX_ID> [--op-id <OP_ID>] --dry-run --json --non-interactive
+```
+
+## Referencia de flags
+
+Para descubrir opciones adicionales o exactas de cualquier subcomando, ejecuta `spoiberia <subcomando> --help` (o `spoiberia <subcomando> <acción> --help`) antes de construir el comando.
