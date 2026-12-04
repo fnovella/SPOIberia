@@ -614,6 +614,36 @@ impl SpoClient {
         Ok(all_sites)
     }
 
+    /// Fetch the SharePoint web `Title` (`GET /_api/web?$select=Title`).
+    pub async fn get_web_title(&self, site_url: &str) -> Result<String> {
+        #[derive(Debug, Deserialize)]
+        struct RawWebTitle {
+            #[serde(rename = "Title")]
+            title: Option<String>,
+        }
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!("{}/_api/web?$select=Title", base);
+
+        let resp = send_with_retry(|| {
+            self.http
+                .get(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+        })
+        .await?;
+
+        if !resp.status().is_success() {
+            return Ok(String::new());
+        }
+
+        let raw: RawWebTitle = match resp.json().await {
+            Ok(v) => v,
+            Err(_) => return Ok(String::new()),
+        };
+        Ok(raw.title.unwrap_or_default().trim().to_string())
+    }
+
     /// Fetch the associated Microsoft 365 Group GUID (`SPSite.GroupId`) if this is a Group-connected site.
     pub async fn get_site_m365_group_id(&self, site_url: &str) -> Result<Option<String>> {
         let base = site_url.trim_end_matches('/');

@@ -1,10 +1,244 @@
 use crate::api::spo::SpoClient;
+use crate::api::spo_folders::role_names_equivalent;
 use crate::models::{
     CloneConfig, CloneMode, GroupKind, SpoGroup, SpoRoleDefinition, SpoUser, StagingOp,
 };
 use crate::staging::StagingQueue;
 use anyhow::{anyhow, Result};
 use std::collections::{HashMap, HashSet};
+
+pub(crate) fn extract_standard_group_stems(
+    site_title: Option<&str>,
+    groups: &[SpoGroup],
+) -> Vec<String> {
+    let mut stems: Vec<String> = Vec::new();
+    let mut push_stem = |raw: &str| {
+        let s = raw.trim().to_lowercase();
+        if !s.is_empty() && !stems.contains(&s) {
+            stems.push(s);
+        }
+    };
+
+    if let Some(title) = site_title {
+        push_stem(title);
+    }
+
+    const SUFFIXES: &[&str] = &[
+        " owners",
+        " members",
+        " visitors",
+        " propietarios",
+        " integrantes",
+        " miembros",
+        " visitantes",
+    ];
+    const PREFIXES: &[&str] = &[
+        "owners of ",
+        "members of ",
+        "visitors of ",
+        "propietarios de la ",
+        "propietarios del ",
+        "propietarios de ",
+        "propietarios ",
+        "integrantes de la ",
+        "integrantes del ",
+        "integrantes de ",
+        "integrantes ",
+        "miembros de la ",
+        "miembros del ",
+        "miembros de ",
+        "miembros ",
+        "visitantes de la ",
+        "visitantes del ",
+        "visitantes de ",
+        "visitantes ",
+    ];
+
+    for g in groups {
+        if g.kind == GroupKind::Custom {
+            continue;
+        }
+        let low = g.title.trim().to_lowercase();
+        for suf in SUFFIXES {
+            if let Some(stem) = low.strip_suffix(suf) {
+                push_stem(stem);
+            }
+        }
+        for pre in PREFIXES {
+            if let Some(stem) = low.strip_prefix(pre) {
+                push_stem(stem);
+            }
+        }
+    }
+
+    stems
+}
+
+pub(crate) fn effective_standard_group_kind(
+    group: &SpoGroup,
+    site_stems: &[String],
+) -> Option<GroupKind> {
+    if group.kind != GroupKind::Custom {
+        return Some(group.kind.clone());
+    }
+
+    let low = group.title.trim().to_lowercase();
+    for s in site_stems {
+        if low == format!("{} owners", s)
+            || low == format!("owners of {}", s)
+            || low == format!("propietarios de {}", s)
+            || low == format!("propietarios de la {}", s)
+            || low == format!("propietarios del {}", s)
+            || low == format!("propietarios {}", s)
+            || low == format!("{} propietarios", s)
+        {
+            return Some(GroupKind::AssociatedOwner);
+        }
+        if low == format!("{} members", s)
+            || low == format!("members of {}", s)
+            || low == format!("integrantes de {}", s)
+            || low == format!("integrantes de la {}", s)
+            || low == format!("integrantes del {}", s)
+            || low == format!("integrantes {}", s)
+            || low == format!("miembros de {}", s)
+            || low == format!("miembros de la {}", s)
+            || low == format!("miembros del {}", s)
+            || low == format!("miembros {}", s)
+            || low == format!("{} integrantes", s)
+            || low == format!("{} miembros", s)
+        {
+            return Some(GroupKind::AssociatedMember);
+        }
+        if low == format!("{} visitors", s)
+            || low == format!("visitors of {}", s)
+            || low == format!("visitantes de {}", s)
+            || low == format!("visitantes de la {}", s)
+            || low == format!("visitantes del {}", s)
+            || low == format!("visitantes {}", s)
+            || low == format!("{} visitantes", s)
+        {
+            return Some(GroupKind::AssociatedVisitor);
+        }
+    }
+
+    None
+}
+
+pub(crate) fn build_group_name_map(
+    src_groups: &[SpoGroup],
+    src_site_title: Option<&str>,
+    tgt_groups: &[SpoGroup],
+) -> HashMap<String, String> {
+    let tgt_owner = tgt_groups
+        .iter()
+        .find(|g| g.kind == GroupKind::AssociatedOwner)
+        .map(|g| g.title.clone());
+    let tgt_member = tgt_groups
+        .iter()
+        .find(|g| g.kind == GroupKind::AssociatedMember)
+        .map(|g| g.title.clone());
+    let tgt_visitor = tgt_groups
+        .iter()
+        .find(|g| g.kind == GroupKind::AssociatedVisitor)
+        .map(|g| g.title.clone());
+
+    let stems = extract_standard_group_stems(src_site_title, src_groups);
+    let mut map = HashMap::new();
+
+    for src in src_groups {
+        let key = src.title.trim().to_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        let target_title = match effective_standard_group_kind(src, &stems) {
+            Some(GroupKind::AssociatedOwner) => tgt_owner.clone().unwrap_or_else(|| src.title.clone()),
+            Some(GroupKind::AssociatedMember) => {
+                tgt_member.clone().unwrap_or_else(|| src.title.clone())
+            }
+            Some(GroupKind::AssociatedVisitor) => {
+                tgt_visitor.clone().unwrap_or_else(|| src.title.clone())
+            }
+            _ => src.title.clone(),
+        };
+        map.insert(key, target_title);
+    }
+
+    map
+}
+
+pub(crate) fn stage_standard_group_site_roles(
+    tgt_url: &str,
+    src_roles: &[String],
+    tgt_grp: &SpoGroup,
+    mode: &CloneMode,
+    queue: &mut StagingQueue,
+) {
+    for src_role in src_roles {
+        let already_present = tgt_grp
+            .permission_levels
+            .iter()
+            .any(|tgt_role| role_names_equivalent(tgt_role, src_role));
+        if !already_present {
+            queue.push(StagingOp::AssignSiteRole {
+                site_url: tgt_url.to_string(),
+                group_title: tgt_grp.title.clone(),
+                role_name: src_role.clone(),
+            });
+        }
+    }
+
+    if *mode == CloneMode::Destructive {
+        for tgt_role in &tgt_grp.permission_levels {
+            if tgt_grp.kind == GroupKind::AssociatedOwner
+                && SpoClient::role_name_to_kind(tgt_role) == Some(5)
+            {
+                continue;
+            }
+            let still_wanted = src_roles
+                .iter()
+                .any(|src_role| role_names_equivalent(tgt_role, src_role));
+            if !still_wanted {
+                queue.push(StagingOp::RemoveSiteRole {
+                    site_url: tgt_url.to_string(),
+                    group_title: tgt_grp.title.clone(),
+                    role_name: tgt_role.clone(),
+                });
+            }
+        }
+    }
+}
+
+fn is_assignable_hidden_role(role: &SpoRoleDefinition) -> bool {
+    let low = role.name.trim().to_lowercase();
+    role.role_type_kind == 8
+        || matches!(
+            low.as_str(),
+            "vista restringida" | "restricted view" | "lectura restringida" | "restricted read"
+        )
+}
+
+fn match_src_m365_group_slot(login_name: &str, src_m365_group_id: Option<&str>) -> Option<GroupKind> {
+    let gid = src_m365_group_id?;
+    let gid_low = gid
+        .trim()
+        .trim_matches(|c| c == '{' || c == '}')
+        .to_lowercase();
+    if gid_low.is_empty() || gid_low == "00000000-0000-0000-0000-000000000000" {
+        return None;
+    }
+    let login_low = login_name.trim().to_lowercase();
+    if !login_low.contains("federateddirectoryclaimprovider|") {
+        return None;
+    }
+    let claim_val = login_low.rsplit('|').next().unwrap_or("");
+    if claim_val == format!("{}_o", gid_low) {
+        Some(GroupKind::AssociatedOwner)
+    } else if claim_val == gid_low {
+        Some(GroupKind::AssociatedMember)
+    } else {
+        None
+    }
+}
 
 pub(crate) fn member_principal_identifier(user: &SpoUser) -> String {
     if user.principal_type == 4
@@ -114,16 +348,18 @@ pub(crate) fn find_missing_role_definitions<'a>(
         .iter()
         .filter(|src| {
             let clean = src.name.trim();
-            if src.hidden
-                || src.role_type_kind == 1
+            if src.role_type_kind == 1
                 || clean.eq_ignore_ascii_case("Limited Access")
                 || clean.eq_ignore_ascii_case("Acceso limitado")
                 || clean.eq_ignore_ascii_case("System.LimitedView")
             {
                 return false;
             }
+            if src.hidden && !is_assignable_hidden_role(src) {
+                return false;
+            }
             !tgt_defs.iter().any(|tgt| {
-                tgt.name.trim().eq_ignore_ascii_case(clean)
+                role_names_equivalent(&tgt.name, clean)
                     || (src.role_type_kind > 0 && tgt.role_type_kind == src.role_type_kind)
             })
         })
@@ -156,12 +392,17 @@ impl SiteClonerEngine {
         let tgt_groups = self.spo.get_site_groups(tgt_url).await?;
         let src_libs = self.spo.get_document_libraries(src_url).await?;
         let tgt_libs = self.spo.get_document_libraries(tgt_url).await?;
-        let (src_m365_res, tgt_m365_res) = tokio::join!(
+        let (src_m365_res, tgt_m365_res, src_title_res) = tokio::join!(
             self.spo.get_site_m365_group_id(src_url),
-            self.spo.get_site_m365_group_id(tgt_url)
+            self.spo.get_site_m365_group_id(tgt_url),
+            self.spo.get_web_title(src_url)
         );
         let src_m365_group_id = src_m365_res.ok().flatten();
         let tgt_m365_group_id = tgt_m365_res.ok().flatten();
+        let src_site_title = src_title_res
+            .ok()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
 
         let mut deleted_tgt_lib_ids: HashSet<String> = HashSet::new();
         let mut deleted_tgt_group_titles: HashSet<String> = HashSet::new();
@@ -271,21 +512,35 @@ impl SiteClonerEngine {
             }
         }
 
-        // Map source group title -> target group title (handling associated Owner/Member/Visitor groups automatically)
-        let mut group_name_map: HashMap<String, String> = HashMap::new();
+        // Always build the source -> target group name translation map (even if `include_groups == false`)
+        // so Step 3 folder permissions referencing standard groups map cleanly to target standard groups.
+        let src_stems = extract_standard_group_stems(src_site_title.as_deref(), &src_groups);
+        let group_name_map = build_group_name_map(&src_groups, src_site_title.as_deref(), &tgt_groups);
 
         // Step 1: Clone Groups, Members, and Site-Level Role Assignments
         if cfg.include_groups {
+            let mut has_owner_src = false;
+            let mut has_member_src = false;
+            let mut has_visitor_src = false;
+            let mut owner_src_roles: Vec<String> = Vec::new();
+            let mut member_src_roles: Vec<String> = Vec::new();
+            let mut visitor_src_roles: Vec<String> = Vec::new();
+
             for src_grp in &src_groups {
-                match src_grp.kind {
-                    GroupKind::AssociatedOwner => {
+                match effective_standard_group_kind(src_grp, &src_stems) {
+                    Some(GroupKind::AssociatedOwner) => {
+                        has_owner_src = true;
+                        for role in &src_grp.permission_levels {
+                            if !owner_src_roles.iter().any(|r| role_names_equivalent(r, role)) {
+                                owner_src_roles.push(role.clone());
+                            }
+                        }
                         if let Some(tgt_g) = tgt_owner_grp {
-                            group_name_map.insert(src_grp.title.clone(), tgt_g.title.clone());
                             self.stage_group_members_sync(
                                 src_url,
                                 tgt_url,
                                 src_grp.id,
-                                &src_grp.kind,
+                                &GroupKind::AssociatedOwner,
                                 tgt_g.id,
                                 &tgt_g.title,
                                 src_m365_group_id.as_deref(),
@@ -294,14 +549,19 @@ impl SiteClonerEngine {
                             .await?;
                         }
                     }
-                    GroupKind::AssociatedMember => {
+                    Some(GroupKind::AssociatedMember) => {
+                        has_member_src = true;
+                        for role in &src_grp.permission_levels {
+                            if !member_src_roles.iter().any(|r| role_names_equivalent(r, role)) {
+                                member_src_roles.push(role.clone());
+                            }
+                        }
                         if let Some(tgt_g) = tgt_member_grp {
-                            group_name_map.insert(src_grp.title.clone(), tgt_g.title.clone());
                             self.stage_group_members_sync(
                                 src_url,
                                 tgt_url,
                                 src_grp.id,
-                                &src_grp.kind,
+                                &GroupKind::AssociatedMember,
                                 tgt_g.id,
                                 &tgt_g.title,
                                 src_m365_group_id.as_deref(),
@@ -310,14 +570,19 @@ impl SiteClonerEngine {
                             .await?;
                         }
                     }
-                    GroupKind::AssociatedVisitor => {
+                    Some(GroupKind::AssociatedVisitor) => {
+                        has_visitor_src = true;
+                        for role in &src_grp.permission_levels {
+                            if !visitor_src_roles.iter().any(|r| role_names_equivalent(r, role)) {
+                                visitor_src_roles.push(role.clone());
+                            }
+                        }
                         if let Some(tgt_g) = tgt_visitor_grp {
-                            group_name_map.insert(src_grp.title.clone(), tgt_g.title.clone());
                             self.stage_group_members_sync(
                                 src_url,
                                 tgt_url,
                                 src_grp.id,
-                                &src_grp.kind,
+                                &GroupKind::AssociatedVisitor,
                                 tgt_g.id,
                                 &tgt_g.title,
                                 src_m365_group_id.as_deref(),
@@ -326,8 +591,7 @@ impl SiteClonerEngine {
                             .await?;
                         }
                     }
-                    GroupKind::Custom => {
-                        group_name_map.insert(src_grp.title.clone(), src_grp.title.clone());
+                    Some(GroupKind::Custom) | None => {
                         let existing_tgt = tgt_group_by_title
                             .get(&src_grp.title.to_lowercase())
                             .filter(|_| !deleted_tgt_group_titles.contains(&src_grp.title.to_lowercase()));
@@ -357,6 +621,40 @@ impl SiteClonerEngine {
                         )
                         .await?;
                     }
+                }
+            }
+
+            if has_owner_src {
+                if let Some(tgt_g) = tgt_owner_grp {
+                    stage_standard_group_site_roles(
+                        tgt_url,
+                        &owner_src_roles,
+                        tgt_g,
+                        &cfg.mode,
+                        &mut queue,
+                    );
+                }
+            }
+            if has_member_src {
+                if let Some(tgt_g) = tgt_member_grp {
+                    stage_standard_group_site_roles(
+                        tgt_url,
+                        &member_src_roles,
+                        tgt_g,
+                        &cfg.mode,
+                        &mut queue,
+                    );
+                }
+            }
+            if has_visitor_src {
+                if let Some(tgt_g) = tgt_visitor_grp {
+                    stage_standard_group_site_roles(
+                        tgt_url,
+                        &visitor_src_roles,
+                        tgt_g,
+                        &cfg.mode,
+                        &mut queue,
+                    );
                 }
             }
         }
@@ -469,18 +767,52 @@ impl SiteClonerEngine {
                     });
 
                     for ra in ufolder.role_assignments {
-                        let mapped_principal = if ra.principal_type == "SharePointGroup" {
-                            group_name_map
-                                .get(&ra.principal_title)
-                                .cloned()
-                                .unwrap_or(ra.principal_title.clone())
-                        } else {
-                            ra.principal_login_name
-                                .split('|')
-                                .next_back()
-                                .unwrap_or(&ra.principal_login_name)
-                                .to_string()
-                        };
+                        let (mapped_principal, mapped_principal_type) =
+                            if ra.principal_type == "SharePointGroup" {
+                                let name = group_name_map
+                                    .get(&ra.principal_title.trim().to_lowercase())
+                                    .cloned()
+                                    .unwrap_or_else(|| ra.principal_title.clone());
+                                (name, ra.principal_type.clone())
+                            } else if ra.principal_type == "SecurityGroup" {
+                                match match_src_m365_group_slot(
+                                    &ra.principal_login_name,
+                                    src_m365_group_id.as_deref(),
+                                ) {
+                                    Some(GroupKind::AssociatedOwner) => {
+                                        if let Some(tgt_g) = tgt_owner_grp {
+                                            (tgt_g.title.clone(), "SharePointGroup".to_string())
+                                        } else {
+                                            (
+                                                ra.principal_login_name.clone(),
+                                                ra.principal_type.clone(),
+                                            )
+                                        }
+                                    }
+                                    Some(GroupKind::AssociatedMember) => {
+                                        if let Some(tgt_g) = tgt_member_grp {
+                                            (tgt_g.title.clone(), "SharePointGroup".to_string())
+                                        } else {
+                                            (
+                                                ra.principal_login_name.clone(),
+                                                ra.principal_type.clone(),
+                                            )
+                                        }
+                                    }
+                                    _ => (
+                                        ra.principal_login_name.clone(),
+                                        ra.principal_type.clone(),
+                                    ),
+                                }
+                            } else {
+                                let user_ident = ra
+                                    .principal_login_name
+                                    .split('|')
+                                    .next_back()
+                                    .unwrap_or(&ra.principal_login_name)
+                                    .to_string();
+                                (user_ident, ra.principal_type.clone())
+                            };
 
                         for role in ra.roles {
                             queue.push(StagingOp::AssignFolderRole {
@@ -488,7 +820,7 @@ impl SiteClonerEngine {
                                 library_title: tgt_lib_title.clone(),
                                 relative_folder_path: target_rel_path.clone(),
                                 principal_name: mapped_principal.clone(),
-                                principal_type: ra.principal_type.clone(),
+                                principal_type: mapped_principal_type.clone(),
                                 role_name: role,
                                 create_group_if_missing: true,
                             });
@@ -829,5 +1161,165 @@ mod tests {
             src_m365_id,
             None,
         ));
+    }
+
+    #[test]
+    fn test_build_group_name_map_translates_associated_and_bilingual_standard_groups() {
+        let src_groups = vec![
+            make_group(
+                1,
+                "Propietarios de Plantillas SPO de Obras Construccion",
+                GroupKind::AssociatedOwner,
+            ),
+            make_group(
+                2,
+                "Integrantes de Plantillas SPO de Obras Construccion",
+                GroupKind::AssociatedMember,
+            ),
+            make_group(
+                3,
+                "Visitantes de Plantillas SPO de Obras Construccion",
+                GroupKind::AssociatedVisitor,
+            ),
+            make_group(
+                4,
+                "Plantillas SPO de Obras Construccion Owners",
+                GroupKind::Custom,
+            ),
+            make_group(
+                5,
+                "Plantillas SPO de Obras Construccion Members",
+                GroupKind::Custom,
+            ),
+            make_group(
+                6,
+                "Plantillas SPO de Obras Construccion Visitors",
+                GroupKind::Custom,
+            ),
+            make_group(7, "01-RO", GroupKind::Custom),
+            make_group(8, "01-RW", GroupKind::Custom),
+        ];
+
+        let tgt_groups = vec![
+            make_group(11, "Propietarios TEST SPO", GroupKind::AssociatedOwner),
+            make_group(12, "Integrantes de la TEST SPO", GroupKind::AssociatedMember),
+            make_group(13, "Visitantes TEST SPO", GroupKind::AssociatedVisitor),
+        ];
+
+        let map = build_group_name_map(
+            &src_groups,
+            Some("Plantillas SPO de Obras Construccion"),
+            &tgt_groups,
+        );
+
+        assert_eq!(
+            map.get("propietarios de plantillas spo de obras construccion").map(String::as_str),
+            Some("Propietarios TEST SPO")
+        );
+        assert_eq!(
+            map.get("integrantes de plantillas spo de obras construccion").map(String::as_str),
+            Some("Integrantes de la TEST SPO")
+        );
+        assert_eq!(
+            map.get("visitantes de plantillas spo de obras construccion").map(String::as_str),
+            Some("Visitantes TEST SPO")
+        );
+        assert_eq!(
+            map.get("plantillas spo de obras construccion owners").map(String::as_str),
+            Some("Propietarios TEST SPO")
+        );
+        assert_eq!(
+            map.get("plantillas spo de obras construccion members").map(String::as_str),
+            Some("Integrantes de la TEST SPO")
+        );
+        assert_eq!(
+            map.get("plantillas spo de obras construccion visitors").map(String::as_str),
+            Some("Visitantes TEST SPO")
+        );
+        assert_eq!(map.get("01-ro").map(String::as_str), Some("01-RO"));
+        assert_eq!(map.get("01-rw").map(String::as_str), Some("01-RW"));
+    }
+
+    #[test]
+    fn test_stage_standard_group_site_roles_additive_and_destructive() {
+        let tgt_url = "https://contoso.sharepoint.com/sites/TESTSPO";
+        let mut tgt_members = make_group(5, "Integrantes de la TEST SPO", GroupKind::AssociatedMember);
+        tgt_members.permission_levels = vec!["Editar".to_string(), "Read".to_string()];
+
+        let src_roles = vec![
+            "Editar sin borrado de N1".to_string(),
+            "Leer".to_string(),
+        ];
+
+        let mut q_add = StagingQueue::new();
+        stage_standard_group_site_roles(
+            tgt_url,
+            &src_roles,
+            &tgt_members,
+            &CloneMode::Additive,
+            &mut q_add,
+        );
+        assert_eq!(q_add.ops.len(), 1);
+        assert!(matches!(
+            &q_add.ops[0],
+            StagingOp::AssignSiteRole { group_title, role_name, .. }
+                if group_title == "Integrantes de la TEST SPO" && role_name == "Editar sin borrado de N1"
+        ));
+
+        let mut q_dest = StagingQueue::new();
+        stage_standard_group_site_roles(
+            tgt_url,
+            &src_roles,
+            &tgt_members,
+            &CloneMode::Destructive,
+            &mut q_dest,
+        );
+        assert_eq!(q_dest.ops.len(), 2);
+        assert!(matches!(
+            &q_dest.ops[0],
+            StagingOp::AssignSiteRole { role_name, .. } if role_name == "Editar sin borrado de N1"
+        ));
+        assert!(matches!(
+            &q_dest.ops[1],
+            StagingOp::RemoveSiteRole { role_name, .. } if role_name == "Editar"
+        ));
+
+        // AssociatedOwner must NEVER lose Control total / Full Control even if missing from src_roles
+        let mut tgt_owners = make_group(3, "Propietarios TEST SPO", GroupKind::AssociatedOwner);
+        tgt_owners.permission_levels = vec!["Control total".to_string(), "Editar".to_string()];
+        let mut q_owner = StagingQueue::new();
+        stage_standard_group_site_roles(
+            tgt_url,
+            &["Leer".to_string()],
+            &tgt_owners,
+            &CloneMode::Destructive,
+            &mut q_owner,
+        );
+        assert!(!q_owner.ops.iter().any(|op| matches!(
+            op,
+            StagingOp::RemoveSiteRole { role_name, .. } if role_name == "Control total"
+        )));
+    }
+
+    #[test]
+    fn test_find_missing_role_definitions_handles_hidden_restricted_view() {
+        let src = vec![
+            role_def(7, "Vista restringida", 8, true),
+            role_def(8, "HiddenSys", 0, true),
+            role_def(5, "Acceso limitado", 1, true),
+        ];
+        // When target has no Restricted View / Vista restringida, Vista restringida IS queued
+        let missing_empty = find_missing_role_definitions(&src, &[]);
+        assert_eq!(
+            missing_empty.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            vec!["Vista restringida"]
+        );
+
+        // When target already has English Restricted View (even with kind 8 or 0), do NOT duplicate
+        let tgt_en_kind8 = vec![role_def(107, "Restricted View", 8, true)];
+        assert!(find_missing_role_definitions(&src, &tgt_en_kind8).is_empty());
+
+        let tgt_en_kind0 = vec![role_def(107, "Restricted View", 0, true)];
+        assert!(find_missing_role_definitions(&src, &tgt_en_kind0).is_empty());
     }
 }

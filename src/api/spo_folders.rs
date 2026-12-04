@@ -1100,7 +1100,7 @@ impl SpoClient {
         Ok(())
     }
 
-    /// Language-independent Role Definition resolver: matches exact name or maps common English/Spanish names to `RoleTypeKind`.
+    /// Language-independent Role Definition resolver: matches exact name, `RoleTypeKind`, or cross-language built-in names.
     pub async fn resolve_role_definition(
         &self,
         site_url: &str,
@@ -1120,6 +1120,10 @@ impl SpoClient {
             }
         }
 
+        if let Some(equiv) = defs.iter().find(|d| role_names_equivalent(&d.name, clean)) {
+            return Ok(equiv.clone());
+        }
+
         Err(anyhow!(
             "No se encontró el nivel de permiso '{}' en '{}'",
             role_name,
@@ -1133,6 +1137,11 @@ impl SpoClient {
             "contribute" | "colaborar" | "colaboración" | "contributor" => Some(3),
             "edit" | "editar" | "edición" | "edicion" | "design" | "diseño" => Some(4),
             "full control" | "fullcontrol" | "control total" | "admin" | "administrator" => Some(5),
+            "restricted view"
+            | "vista restringida"
+            | "restricted read"
+            | "lectura restringida"
+            | "restrictedreader" => Some(8),
             _ => None,
         }
     }
@@ -1290,6 +1299,33 @@ impl SpoClient {
     }
 }
 
+pub(crate) fn role_names_equivalent(a: &str, b: &str) -> bool {
+    let ca = a.trim();
+    let cb = b.trim();
+    if ca.eq_ignore_ascii_case(cb) {
+        return true;
+    }
+    if let (Some(ka), Some(kb)) = (SpoClient::role_name_to_kind(ca), SpoClient::role_name_to_kind(cb)) {
+        if ka == kb {
+            return true;
+        }
+    }
+    fn canonical_builtin(name: &str) -> Option<&'static str> {
+        match name.trim().to_lowercase().as_str() {
+            "vista restringida" | "restricted view" => Some("restricted_view"),
+            "lectura restringida" | "restricted read" => Some("restricted_read"),
+            "solo ver" | "sólo ver" | "view only" => Some("view_only"),
+            "diseño" | "diseno" | "design" => Some("design"),
+            "aprobar" | "approve" => Some("approve"),
+            "administrar jerarquía" | "administrar jerarquia" | "manage hierarchy" => {
+                Some("manage_hierarchy")
+            }
+            _ => None,
+        }
+    }
+    matches!((canonical_builtin(ca), canonical_builtin(cb)), (Some(x), Some(y)) if x == y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1304,6 +1340,11 @@ mod tests {
         assert_eq!(SpoClient::role_name_to_kind("Editar"), Some(4));
         assert_eq!(SpoClient::role_name_to_kind("Full Control"), Some(5));
         assert_eq!(SpoClient::role_name_to_kind("Control total"), Some(5));
+        assert_eq!(SpoClient::role_name_to_kind("Vista restringida"), Some(8));
+        assert_eq!(SpoClient::role_name_to_kind("Restricted View"), Some(8));
+        assert!(role_names_equivalent("Vista restringida", "Restricted View"));
+        assert!(role_names_equivalent("Solo ver", "View Only"));
+        assert!(!role_names_equivalent("Vista restringida", "Leer"));
     }
 
     #[test]
