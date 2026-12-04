@@ -3,6 +3,7 @@ use super::widgets::{render_scrollable_list, render_scrollable_table};
 use crate::app::{
     App, FolderAccessStatus, FolderAddGroupPicker, Modal, SyncMenuScope, STANDARD_ROLES,
 };
+use crate::clone_log::StepRunStatus;
 use crate::i18n::Lang;
 use crate::models::{
     analyze_permission_change_impact, DirectoryUser, FolderInheritanceSummary,
@@ -12,7 +13,9 @@ use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, List, ListItem, Paragraph, Row, Table, Wrap},
+    widgets::{
+        Block, BorderType, Borders, Clear, Gauge, List, ListItem, Paragraph, Row, Table, Wrap,
+    },
     Frame,
 };
 use std::collections::HashSet;
@@ -144,6 +147,7 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
         Modal::ConfirmRestoreRecycleBin { items } => {
             draw_confirm_restore_recycle_bin_modal(f, lang, items)
         }
+        Modal::CloneExecutionLog => draw_clone_execution_modal(f, app),
     }
 }
 
@@ -1404,6 +1408,17 @@ fn draw_confirm_apply_modal(f: &mut Frame<'_>, app: &App, note: &str) {
         }));
     }
 
+    if app.last_staging_source.starts_with("SITE_CLONE:") {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            lang.tr(
+                "  ℹ Modo Clonado: verás cada paso en vivo, se verificará el destino y podrás exportar un fichero .log al finalizar.",
+                "  ℹ Clone Mode: live step-by-step window with destination verification and .log export upon completion.",
+            ),
+            Style::default().fg(Color::Cyan),
+        )));
+    }
+
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled(
@@ -1909,5 +1924,373 @@ fn draw_confirm_restore_recycle_bin_modal(
             .block(block)
             .wrap(Wrap { trim: false }),
         area,
+    );
+}
+
+fn draw_clone_execution_modal(f: &mut Frame<'_>, app: &App) {
+    let lang = app.lang;
+    let Some(ref exec) = app.clone_exec else {
+        return;
+    };
+
+    let area = centered_rect(92, 88, f.area());
+    f.render_widget(Clear, area);
+
+    let (completed, verified_ok, verify_failed, failed, total) = exec.counts();
+    let border_color = if !exec.finished {
+        Color::Cyan
+    } else if failed > 0 {
+        Color::LightRed
+    } else if verify_failed > 0 {
+        Color::Yellow
+    } else {
+        Color::LightGreen
+    };
+
+    let title = if !exec.finished {
+        lang.tr(
+            " Ejecución y Verificación de Clonado SharePoint (EN VIVO) ",
+            " SharePoint Clone Execution & Verification (LIVE) ",
+        )
+    } else {
+        lang.tr(
+            " Resultado de Clonado SharePoint — Log y Verificación en Destino ",
+            " SharePoint Clone Result — Log & Destination Verification ",
+        )
+    };
+
+    let outer_block = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(border_color));
+    let inner = outer_block.inner(area);
+    f.render_widget(outer_block, area);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(4), // Header summary
+            Constraint::Length(3), // Progress gauge
+            Constraint::Min(5),    // Step list
+            Constraint::Length(6), // Selected step detail + export status
+            Constraint::Length(3), // Controls bar
+        ])
+        .split(inner);
+
+    // 1. Header summary
+    let pending_cnt = total.saturating_sub(completed);
+    let tx_label = exec
+        .transaction_id
+        .map(|id| format!("#{}", id))
+        .unwrap_or_else(|| "-".to_string());
+    let final_badge = exec
+        .final_status
+        .as_deref()
+        .unwrap_or(lang.tr("EN CURSO", "RUNNING"));
+
+    let header_lines = vec![
+        Line::from(vec![
+            Span::styled(
+                lang.tr(" Origen: ", " Source: "),
+                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(&exec.source_url, Style::default().fg(Color::Yellow)),
+            Span::styled("  ->  ", Style::default().fg(Color::Gray)),
+            Span::styled(
+                lang.tr("Destino: ", "Target: "),
+                Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(&exec.target_url, Style::default().fg(Color::White)),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                format!(" Tx SQLite: {}  |  ", tx_label),
+                Style::default().fg(Color::Gray),
+            ),
+            Span::styled(
+                format!("[{}]  ", final_badge),
+                Style::default().fg(border_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                match lang {
+                    Lang::Es => format!(
+                        "✓ {} verificados   ! {} verif. fallida   ✗ {} errores   • {} pendientes",
+                        verified_ok, verify_failed, failed, pending_cnt
+                    ),
+                    Lang::En => format!(
+                        "✓ {} verified   ! {} verify failed   ✗ {} failed   • {} pending",
+                        verified_ok, verify_failed, failed, pending_cnt
+                    ),
+                },
+                Style::default().fg(Color::White),
+            ),
+        ]),
+    ];
+    let header_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::DarkGray));
+    f.render_widget(
+        Paragraph::new(header_lines)
+            .block(header_block)
+            .wrap(Wrap { trim: false }),
+        chunks[0],
+    );
+
+    // 2. Progress gauge
+    let ratio = if total == 0 {
+        if exec.finished {
+            1.0
+        } else {
+            0.0
+        }
+    } else {
+        (completed as f64 / total as f64).clamp(0.0, 1.0)
+    };
+    let pct = (ratio * 100.0).round() as usize;
+    let gauge_label = match lang {
+        Lang::Es => format!("{}/{} pasos completados ({}%)", completed, total, pct),
+        Lang::En => format!("{}/{} steps completed ({}%)", completed, total, pct),
+    };
+    let gauge = Gauge::default()
+        .block(
+            Block::default()
+                .title(lang.tr(" Progreso Global ", " Overall Progress "))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(Color::DarkGray)),
+        )
+        .gauge_style(
+            Style::default()
+                .fg(border_color)
+                .bg(Color::Black)
+                .add_modifier(Modifier::BOLD),
+        )
+        .ratio(ratio)
+        .label(gauge_label);
+    f.render_widget(gauge, chunks[1]);
+
+    // 3. Step-by-step list
+    const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    let spinner = SPINNER_FRAMES[app.tick_count % SPINNER_FRAMES.len()];
+
+    let step_items: Vec<ListItem<'_>> = if exec.steps.is_empty() {
+        vec![ListItem::new(Line::from(Span::styled(
+            lang.tr("  (Sin pasos en el plan)", "  (No steps in plan)"),
+            Style::default().fg(Color::DarkGray),
+        )))]
+    } else {
+        exec.steps
+            .iter()
+            .enumerate()
+            .map(|(idx, step)| {
+                let is_sel = idx == exec.selected_idx;
+                let (badge, status_tag, fg) = match step.status {
+                    StepRunStatus::Pending => (
+                        "[ ]".to_string(),
+                        lang.tr("PENDIENTE", "PENDING"),
+                        Color::DarkGray,
+                    ),
+                    StepRunStatus::Running => (
+                        format!("[{}]", spinner),
+                        lang.tr("EJECUTANDO", "RUNNING"),
+                        Color::Yellow,
+                    ),
+                    StepRunStatus::Verifying => (
+                        "[?]".to_string(),
+                        lang.tr("VERIFICANDO", "VERIFYING"),
+                        Color::Cyan,
+                    ),
+                    StepRunStatus::VerifiedOk => (
+                        "[✓]".to_string(),
+                        lang.tr("VERIFICADO OK", "VERIFIED OK"),
+                        Color::LightGreen,
+                    ),
+                    StepRunStatus::VerifyFailed => (
+                        "[!]".to_string(),
+                        lang.tr("VERIF. FALLIDA", "VERIFY FAILED"),
+                        Color::LightYellow,
+                    ),
+                    StepRunStatus::Failed => (
+                        "[✗]".to_string(),
+                        lang.tr("ERROR", "FAILED"),
+                        Color::LightRed,
+                    ),
+                };
+
+                let dur = match (step.exec_duration_ms, step.verify_duration_ms) {
+                    (Some(e), Some(v)) => format!(" ({}ms + {}ms)", e, v),
+                    (Some(e), None) => format!(" ({}ms)", e),
+                    _ => String::new(),
+                };
+
+                let bg = if is_sel {
+                    Color::Rgb(30, 58, 95)
+                } else {
+                    Color::Reset
+                };
+                let text_fg = if is_sel { Color::White } else { fg };
+                let mod_flag = if is_sel
+                    || matches!(
+                        step.status,
+                        StepRunStatus::Running | StepRunStatus::Verifying
+                    ) {
+                    Modifier::BOLD
+                } else {
+                    Modifier::empty()
+                };
+
+                ListItem::new(Line::from(vec![
+                    Span::styled(
+                        format!("{:>3}. {} ", step.seq_order, badge),
+                        Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        format!("[{}] ", status_tag),
+                        Style::default().fg(fg).bg(bg).add_modifier(mod_flag),
+                    ),
+                    Span::styled(
+                        format!("{}{}", step.label, dur),
+                        Style::default().fg(text_fg).bg(bg).add_modifier(mod_flag),
+                    ),
+                ]))
+            })
+            .collect()
+    };
+
+    let steps_block = Block::default()
+        .title(match lang {
+            Lang::Es => format!(
+                " Pasos del Clonado ({}/{}) — Seguimiento: {} ",
+                completed,
+                total,
+                if exec.auto_scroll { "AUTO" } else { "MANUAL" }
+            ),
+            Lang::En => format!(
+                " Clone Steps ({}/{}) — Follow: {} ",
+                completed,
+                total,
+                if exec.auto_scroll { "AUTO" } else { "MANUAL" }
+            ),
+        })
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Cyan));
+
+    render_scrollable_list(
+        f,
+        List::new(step_items).block(steps_block),
+        chunks[2],
+        &app.scroll.modal_clone_log,
+        exec.steps.len(),
+        exec.selected_idx,
+        true,
+    );
+
+    // 4. Selected step detail + export banner
+    let mut detail_lines = Vec::new();
+    if let Some(step) = exec.steps.get(exec.selected_idx) {
+        let timing = match (step.exec_duration_ms, step.verify_duration_ms) {
+            (Some(e), Some(v)) => format!("exec: {} ms | verify: {} ms", e, v),
+            (Some(e), None) => format!("exec: {} ms", e),
+            _ => "-".to_string(),
+        };
+        detail_lines.push(Line::from(vec![
+            Span::styled(
+                format!(" #{:>03} [{}] ", step.seq_order, step.op_type),
+                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(&step.label, Style::default().fg(Color::White)),
+            Span::styled(format!("  ({})", timing), Style::default().fg(Color::DarkGray)),
+        ]));
+        if let Some(ref ver_detail) = step.verification_detail {
+            let ver_color = if step.status == StepRunStatus::VerifyFailed {
+                Color::Yellow
+            } else {
+                Color::LightGreen
+            };
+            detail_lines.push(Line::from(Span::styled(
+                format!(
+                    " {}: {}",
+                    lang.tr("Verificación en destino", "Destination verification"),
+                    ver_detail
+                ),
+                Style::default().fg(ver_color),
+            )));
+        } else if let Some(ref exec_detail) = step.exec_detail {
+            detail_lines.push(Line::from(Span::styled(
+                format!(" {}: {}", lang.tr("Detalle", "Detail"), exec_detail),
+                Style::default().fg(Color::Gray),
+            )));
+        }
+        if let Some(ref err) = step.error {
+            detail_lines.push(Line::from(Span::styled(
+                format!(" Error: {}", err),
+                Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
+            )));
+        }
+    }
+    if let Some(ref path) = exec.exported_path {
+        detail_lines.push(Line::from(Span::styled(
+            match lang {
+                Lang::Es => format!(" ✓ Log exportado en: {}", path),
+                Lang::En => format!(" ✓ Log exported to: {}", path),
+            },
+            Style::default()
+                .fg(Color::LightGreen)
+                .add_modifier(Modifier::BOLD),
+        )));
+    } else if let Some(ref exp_err) = exec.export_error {
+        detail_lines.push(Line::from(Span::styled(
+            match lang {
+                Lang::Es => format!(" ✗ Error exportando log: {}", exp_err),
+                Lang::En => format!(" ✗ Log export error: {}", exp_err),
+            },
+            Style::default().fg(Color::LightRed),
+        )));
+    }
+
+    let detail_block = Block::default()
+        .title(lang.tr(
+            " Detalle del Paso y Comprobación en Destino ",
+            " Step Detail & Destination Verification ",
+        ))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::DarkGray));
+    f.render_widget(
+        Paragraph::new(detail_lines)
+            .block(detail_block)
+            .wrap(Wrap { trim: false }),
+        chunks[3],
+    );
+
+    // 5. Controls bar
+    let controls_text = if !exec.finished {
+        lang.tr(
+            " [↑/↓/PgUp/PgDn] Revisar pasos | [f] Seguir paso activo | Ejecutando y comprobando cada paso en destino...",
+            " [↑/↓/PgUp/PgDn] Inspect steps | [f] Follow active step | Executing and verifying each step at target...",
+        )
+    } else {
+        lang.tr(
+            " [e] Exportar log (.log) | [↑/↓/PgUp/PgDn] Revisar pasos | [Esc / Enter / q] Cerrar y recargar sitio",
+            " [e] Export log (.log) | [↑/↓/PgUp/PgDn] Inspect steps | [Esc / Enter / q] Close and reload site",
+        )
+    };
+    let controls_style = if exec.finished {
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::Cyan)
+    };
+    let controls_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::DarkGray));
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(controls_text, controls_style))).block(controls_block),
+        chunks[4],
     );
 }

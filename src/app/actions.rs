@@ -584,8 +584,63 @@ impl App {
         let site_url = site.url.clone();
         let site_title = site.title.clone();
         let source = self.last_staging_source.clone();
+        let is_clone = source.starts_with("SITE_CLONE:");
+        let lang = self.lang;
 
-        self.busy_message = Some(match self.lang {
+        let spo = self.spo.clone();
+        let db = self.db.clone();
+        let tx = self.tx_sender.clone();
+
+        if is_clone {
+            let source_url = source.strip_prefix("SITE_CLONE:").unwrap_or("").to_string();
+            let exec_state = CloneExecutionState::new(
+                source_url,
+                site_url.clone(),
+                site_title.clone(),
+                actor.clone(),
+                note.clone(),
+                &queue_clone.ops,
+                lang,
+            );
+            self.clone_exec = Some(exec_state);
+            self.modal = Modal::CloneExecutionLog;
+            self.busy_message = None;
+            self.status_toast = None;
+            self.scroll.modal_clone_log.set(0);
+
+            tokio::spawn(async move {
+                let executor = TransactionExecutor::new(spo, db);
+                let tx_prog = tx.clone();
+                let progress_cb = move |ev: ExecutionProgressEvent| {
+                    let _ = tx_prog.send(AsyncEvent::CloneExecProgress(ev));
+                };
+                match executor
+                    .apply_queue_with_progress(
+                        &queue_clone,
+                        &actor,
+                        &site_url,
+                        &site_title,
+                        &source,
+                        note.as_deref(),
+                        false,
+                        true,
+                        lang,
+                        Some(&progress_cb),
+                    )
+                    .await
+                {
+                    Ok(report) => {
+                        let _ = tx.send(AsyncEvent::CloneExecFinished { report });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(AsyncEvent::CloneExecFailed(e.to_string()));
+                    }
+                }
+            });
+            return;
+        }
+
+        self.busy_message = Some(match lang {
             Lang::Es => format!(
                 "Aplicando {} operación(es) en SharePoint y registrando transacción en SQLite...",
                 queue_clone.len()
@@ -595,10 +650,6 @@ impl App {
                 queue_clone.len()
             ),
         });
-
-        let spo = self.spo.clone();
-        let db = self.db.clone();
-        let tx = self.tx_sender.clone();
 
         tokio::spawn(async move {
             let executor = TransactionExecutor::new(spo, db);

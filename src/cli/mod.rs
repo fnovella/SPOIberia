@@ -1,6 +1,7 @@
 use crate::api::graph::GraphClient;
 use crate::api::spo::SpoClient;
 use crate::auth::AuthManager;
+use crate::clone_log::{CloneExecutionState, ExecutionProgressEvent};
 use crate::cloner::SiteClonerEngine;
 use crate::db::Database;
 use crate::importer::MatrixImporter;
@@ -203,6 +204,10 @@ pub enum Commands {
         /// Previsualizar el plan de clonado sin aplicarlo
         #[arg(long = "dry-run")]
         dry_run: bool,
+
+        /// Exportar el log detallado de ejecución y verificación en destino a un fichero `.log`
+        #[arg(long = "log-file")]
+        log_file: Option<PathBuf>,
     },
 
     /// Consultar, activar o desactivar la sincronización offline (OneDrive Sync / Accesos directos)
@@ -714,6 +719,7 @@ pub enum OneDriveShortcutsCommand {
 
 pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
     let format = cli.effective_format();
+    let lang = crate::i18n::Lang::resolve(cli.lang);
     let auth = AuthManager::new()?;
     let db = Database::open_default()?;
     let graph = GraphClient::new(auth.clone())?;
@@ -1725,6 +1731,7 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
             confirm_destructive,
             note,
             dry_run,
+            log_file,
         } => {
             if *mode == CloneModeArg::Destructive {
                 if !*dry_run && !*confirm_destructive {
@@ -1771,18 +1778,106 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
             let cloner = SiteClonerEngine::new(spo.clone());
             let q = cloner.plan_clone(&cfg).await?;
             let src_tag = format!("SITE_CLONE:{}", source_site);
-            let report = executor
-                .apply_queue(
-                    &q,
-                    &actor_upn,
-                    target_site,
-                    target_site,
-                    &src_tag,
-                    note.as_deref(),
-                    *dry_run,
-                )
-                .await?;
-            print_execution_report(&report, format)?;
+
+            if *dry_run {
+                let report = executor
+                    .apply_queue_with_progress(
+                        &q,
+                        &actor_upn,
+                        target_site,
+                        target_site,
+                        &src_tag,
+                        note.as_deref(),
+                        true,
+                        false,
+                        lang,
+                        None,
+                    )
+                    .await?;
+                print_execution_report(&report, format)?;
+            } else {
+                let exec_state = std::sync::Mutex::new(CloneExecutionState::new(
+                    source_site.clone(),
+                    target_site.clone(),
+                    target_site.clone(),
+                    actor_upn.clone(),
+                    note.clone(),
+                    &q.ops,
+                    lang,
+                ));
+                let live_stderr = format == OutputFormat::Table;
+                let progress_cb = |ev: ExecutionProgressEvent| {
+                    if live_stderr {
+                        match &ev {
+                            ExecutionProgressEvent::StepStarted {
+                                seq_order,
+                                total_ops,
+                                op_type,
+                                label,
+                            } => {
+                                eprintln!(
+                                    "[{}/{}] ▶ [{}] {}",
+                                    seq_order, total_ops, op_type, label
+                                );
+                            }
+                            ExecutionProgressEvent::StepExecuted {
+                                seq_order,
+                                total_ops,
+                                succeeded: false,
+                                error,
+                                ..
+                            } => {
+                                eprintln!(
+                                    "[{}/{}] ✗ Error: {}",
+                                    seq_order,
+                                    total_ops,
+                                    error.as_deref().unwrap_or("-")
+                                );
+                            }
+                            ExecutionProgressEvent::StepVerified {
+                                seq_order,
+                                total_ops,
+                                verified,
+                                detail,
+                                ..
+                            } => {
+                                let icon = if *verified { "✓" } else { "!" };
+                                eprintln!("[{}/{}] {} {}", seq_order, total_ops, icon, detail);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Ok(mut guard) = exec_state.lock() {
+                        guard.apply_progress_event(ev, lang);
+                    }
+                };
+
+                let report = executor
+                    .apply_queue_with_progress(
+                        &q,
+                        &actor_upn,
+                        target_site,
+                        target_site,
+                        &src_tag,
+                        note.as_deref(),
+                        false,
+                        true,
+                        lang,
+                        Some(&progress_cb),
+                    )
+                    .await?;
+
+                if let Ok(mut guard) = exec_state.lock() {
+                    guard.mark_finished(&report, lang);
+                    if let Some(ref path) = log_file {
+                        let saved = guard.export_to_file(path, lang)?;
+                        if format == OutputFormat::Table {
+                            eprintln!("✓ Log de clonado exportado en '{}'", saved);
+                        }
+                    }
+                }
+                print_execution_report(&report, format)?;
+            }
         }
         Commands::Sync { action } => match action {
             SyncCommand::Status {
@@ -2201,9 +2296,31 @@ mod tests {
             Some(Commands::Clone {
                 mode: CloneModeArg::Destructive,
                 confirm_destructive: true,
+                log_file: None,
                 ..
             })
         ));
+
+        let with_log = Cli::try_parse_from([
+            "spoiberia",
+            "clone",
+            "--source-site",
+            "https://contoso.sharepoint.com/sites/Src",
+            "--target-site",
+            "https://contoso.sharepoint.com/sites/Tgt",
+            "--log-file",
+            "/tmp/clone-run.log",
+        ])
+        .unwrap();
+        match with_log.command {
+            Some(Commands::Clone { log_file, .. }) => {
+                assert_eq!(
+                    log_file.as_deref(),
+                    Some(std::path::Path::new("/tmp/clone-run.log"))
+                );
+            }
+            other => panic!("unexpected parsed command: {:?}", other),
+        }
     }
 
     #[test]

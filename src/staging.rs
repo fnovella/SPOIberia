@@ -1,8 +1,14 @@
 use crate::api::spo::SpoClient;
+use crate::clone_log::{ExecutionProgressEvent, VerificationResult, VerificationStatus};
 use crate::db::Database;
-use crate::models::{ReversePayload, StagingOp, TransactionOpRecord, TransactionRecord};
+use crate::i18n::Lang;
+use crate::models::{
+    FolderPermissionEntry, ReversePayload, SpoUser, StagingOp, TransactionOpRecord,
+    TransactionRecord,
+};
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 
 /// Queue of pending changes in memory before the user clicks "Aplicar" (Apply) or executes via CLI.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -28,6 +34,10 @@ pub struct ExecutedOpSummary {
     pub target: String,
     pub status: String,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_detail: Option<String>,
 }
 
 impl StagingQueue {
@@ -729,7 +739,38 @@ impl TransactionExecutor {
         note: Option<&str>,
         dry_run: bool,
     ) -> Result<ExecutionReport> {
-        let summary = queue.build_summary();
+        self.apply_queue_with_progress(
+            queue,
+            actor_upn,
+            site_url,
+            site_title,
+            source,
+            note,
+            dry_run,
+            false,
+            Lang::Es,
+            None,
+        )
+        .await
+    }
+
+    /// Execute (or dry-run) all operations in a `StagingQueue`, optionally verifying each step
+    /// against the target SharePoint site and streaming `ExecutionProgressEvent`s.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn apply_queue_with_progress(
+        &self,
+        queue: &StagingQueue,
+        actor_upn: &str,
+        site_url: &str,
+        site_title: &str,
+        source: &str,
+        note: Option<&str>,
+        dry_run: bool,
+        verify_after_apply: bool,
+        lang: Lang,
+        progress_cb: Option<&(dyn Fn(ExecutionProgressEvent) + Send + Sync)>,
+    ) -> Result<ExecutionReport> {
+        let summary = queue.build_summary_for(lang);
         if dry_run {
             let operations = queue
                 .ops
@@ -739,9 +780,11 @@ impl TransactionExecutor {
                     op_id: None,
                     seq_order: (i + 1) as i32,
                     op_type: op.op_type_code().to_string(),
-                    target: op.label(),
+                    target: op.label_for(lang),
                     status: "DRY_RUN".to_string(),
                     error: None,
+                    verified: None,
+                    verification_detail: None,
                 })
                 .collect();
             return Ok(ExecutionReport {
@@ -755,7 +798,13 @@ impl TransactionExecutor {
         }
 
         if queue.is_empty() {
-            return Err(anyhow!("No hay cambios pendientes en la cola para aplicar"));
+            return Err(anyhow!(
+                "{}",
+                lang.tr(
+                    "No hay cambios pendientes en la cola para aplicar",
+                    "No pending changes in queue to apply"
+                )
+            ));
         }
 
         let tx_id = self.db.create_transaction(
@@ -766,42 +815,148 @@ impl TransactionExecutor {
             note,
             &summary,
         )?;
+        let total_ops = queue.ops.len();
+        if let Some(cb) = progress_cb {
+            cb(ExecutionProgressEvent::TransactionStarted {
+                transaction_id: tx_id,
+                total_ops,
+            });
+        }
 
         let mut op_summaries = Vec::new();
         let mut success_count = 0usize;
         let mut fail_count = 0usize;
+        let mut verify_fail_count = 0usize;
 
         for (idx, op) in queue.ops.iter().enumerate() {
-            let seq = (idx + 1) as i32;
+            let seq_usize = idx + 1;
+            let seq = seq_usize as i32;
             let op_type = op.op_type_code();
-            let label = op.label();
+            let label = op.label_for(lang);
             let forward_json = serde_json::to_string(op).unwrap_or_else(|_| "{}".to_string());
 
-            match self.execute_single_forward(op).await {
+            if let Some(cb) = progress_cb {
+                cb(ExecutionProgressEvent::StepStarted {
+                    seq_order: seq_usize,
+                    total_ops,
+                    op_type: op_type.to_string(),
+                    label: label.clone(),
+                });
+            }
+
+            let exec_t0 = Instant::now();
+            let exec_res = self.execute_single_forward(op).await;
+            let exec_ms = exec_t0.elapsed().as_millis() as u64;
+
+            match exec_res {
                 Ok(rev_payload) => {
                     success_count += 1;
-                    let op_id = self.db.record_operation(
-                        tx_id,
-                        seq,
-                        op_type,
-                        &label,
-                        &forward_json,
-                        &rev_payload,
-                        "APPLIED",
-                        None,
-                    )?;
-                    op_summaries.push(ExecutedOpSummary {
-                        op_id: Some(op_id),
-                        seq_order: seq,
-                        op_type: op_type.to_string(),
-                        target: label,
-                        status: "APPLIED".to_string(),
-                        error: None,
-                    });
+                    let exec_detail = match &rev_payload {
+                        ReversePayload::NoOp { reason } => Some(reason.clone()),
+                        _ => None,
+                    };
+                    if let Some(cb) = progress_cb {
+                        cb(ExecutionProgressEvent::StepExecuted {
+                            seq_order: seq_usize,
+                            total_ops,
+                            succeeded: true,
+                            duration_ms: exec_ms,
+                            detail: exec_detail,
+                            error: None,
+                        });
+                    }
+
+                    if verify_after_apply {
+                        if let Some(cb) = progress_cb {
+                            cb(ExecutionProgressEvent::StepVerifying {
+                                seq_order: seq_usize,
+                                total_ops,
+                            });
+                        }
+                        let ver_t0 = Instant::now();
+                        let ver = self.verify_single_op_with_retry(op, lang).await;
+                        let ver_ms = ver_t0.elapsed().as_millis() as u64;
+                        let verified_ok = ver.status != VerificationStatus::Failed;
+
+                        if let Some(cb) = progress_cb {
+                            cb(ExecutionProgressEvent::StepVerified {
+                                seq_order: seq_usize,
+                                total_ops,
+                                verified: verified_ok,
+                                detail: ver.detail.clone(),
+                                duration_ms: ver_ms,
+                            });
+                        }
+
+                        // Keep DB status as APPLIED even if verification fails so LIFO Rollback
+                        // can still revert the forward mutation; store verification warning in error_message.
+                        let db_err_msg = if verified_ok {
+                            None
+                        } else {
+                            verify_fail_count += 1;
+                            Some(format!("[VERIFY_FAILED] {}", ver.detail))
+                        };
+
+                        let op_id = self.db.record_operation(
+                            tx_id,
+                            seq,
+                            op_type,
+                            &label,
+                            &forward_json,
+                            &rev_payload,
+                            "APPLIED",
+                            db_err_msg.as_deref(),
+                        )?;
+                        op_summaries.push(ExecutedOpSummary {
+                            op_id: Some(op_id),
+                            seq_order: seq,
+                            op_type: op_type.to_string(),
+                            target: label,
+                            status: if verified_ok {
+                                "APPLIED".to_string()
+                            } else {
+                                "VERIFY_FAILED".to_string()
+                            },
+                            error: db_err_msg,
+                            verified: Some(verified_ok),
+                            verification_detail: Some(ver.detail),
+                        });
+                    } else {
+                        let op_id = self.db.record_operation(
+                            tx_id,
+                            seq,
+                            op_type,
+                            &label,
+                            &forward_json,
+                            &rev_payload,
+                            "APPLIED",
+                            None,
+                        )?;
+                        op_summaries.push(ExecutedOpSummary {
+                            op_id: Some(op_id),
+                            seq_order: seq,
+                            op_type: op_type.to_string(),
+                            target: label,
+                            status: "APPLIED".to_string(),
+                            error: None,
+                            verified: None,
+                            verification_detail: None,
+                        });
+                    }
                 }
                 Err(err) => {
                     fail_count += 1;
                     let err_str = err.to_string();
+                    if let Some(cb) = progress_cb {
+                        cb(ExecutionProgressEvent::StepExecuted {
+                            seq_order: seq_usize,
+                            total_ops,
+                            succeeded: false,
+                            duration_ms: exec_ms,
+                            detail: None,
+                            error: Some(err_str.clone()),
+                        });
+                    }
                     let noop = ReversePayload::NoOp {
                         reason: "Operación fallida durante la aplicación".to_string(),
                     };
@@ -822,14 +977,16 @@ impl TransactionExecutor {
                         target: label,
                         status: "FAILED".to_string(),
                         error: Some(err_str),
+                        verified: None,
+                        verification_detail: None,
                     });
                 }
             }
         }
 
-        let final_status = match (success_count, fail_count) {
-            (_, 0) => "APPLIED",
-            (0, _) => "FAILED",
+        let final_status = match (success_count, fail_count, verify_fail_count) {
+            (_, 0, 0) => "APPLIED",
+            (0, _, _) => "FAILED",
             _ => "PARTIAL",
         };
         self.db.update_transaction_status(tx_id, final_status)?;
@@ -1358,6 +1515,8 @@ impl TransactionExecutor {
                     target: op.target_label.clone(),
                     status: format!("SKIPPED ({})", op.status),
                     error: None,
+                    verified: None,
+                    verification_detail: None,
                 });
                 continue;
             }
@@ -1370,6 +1529,8 @@ impl TransactionExecutor {
                     target: format!("REVERT: {}", op.target_label),
                     status: "DRY_RUN_REVERT".to_string(),
                     error: None,
+                    verified: None,
+                    verification_detail: None,
                 });
                 continue;
             }
@@ -1385,6 +1546,8 @@ impl TransactionExecutor {
                         target: op.target_label.clone(),
                         status: "REVERTED".to_string(),
                         error: None,
+                        verified: None,
+                        verification_detail: None,
                     });
                 }
                 Err(e) => {
@@ -1398,6 +1561,8 @@ impl TransactionExecutor {
                         target: op.target_label.clone(),
                         status: "REVERT_FAILED".to_string(),
                         error: Some(msg),
+                        verified: None,
+                        verification_detail: None,
                     });
                 }
             }
@@ -1611,6 +1776,645 @@ impl TransactionExecutor {
             ReversePayload::NoOp { .. } => Ok(()),
         }
     }
+
+    /// Verify a forward operation against the target SharePoint site with brief retries
+    /// (`0 ms`, `500 ms`, `1500 ms`) to absorb SharePoint Online eventual consistency.
+    pub async fn verify_single_op_with_retry(
+        &self,
+        op: &StagingOp,
+        lang: Lang,
+    ) -> VerificationResult {
+        const RETRY_DELAYS_MS: [u64; 3] = [0, 500, 1500];
+        let mut last_res = VerificationResult {
+            status: VerificationStatus::Failed,
+            detail: String::new(),
+        };
+        for (attempt, delay_ms) in RETRY_DELAYS_MS.iter().enumerate() {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
+            }
+            let res = self.verify_single_op(op, lang).await;
+            if res.status != VerificationStatus::Failed {
+                return res;
+            }
+            last_res = res;
+        }
+        last_res
+    }
+
+    async fn resolve_folder_server_relative_url(
+        &self,
+        site_url: &str,
+        library_title: &str,
+        relative_folder_path: &str,
+    ) -> Result<String> {
+        let lib = self.spo.resolve_library(site_url, library_title).await?;
+        let lib_root = lib.server_relative_url.trim_end_matches('/');
+        let clean_rel = relative_folder_path.trim_matches('/');
+        if clean_rel.is_empty() {
+            Ok(lib_root.to_string())
+        } else {
+            Ok(format!("{}/{}", lib_root, clean_rel))
+        }
+    }
+
+    /// Perform a single destination verification check for `op` against SharePoint Online.
+    pub async fn verify_single_op(&self, op: &StagingOp, lang: Lang) -> VerificationResult {
+        let ok = |detail: String| VerificationResult {
+            status: VerificationStatus::Verified,
+            detail,
+        };
+        let fail = |detail: String| VerificationResult {
+            status: VerificationStatus::Failed,
+            detail,
+        };
+
+        match op {
+            StagingOp::AddUserToGroup {
+                site_url,
+                group_id,
+                group_title,
+                user_identifier,
+                ..
+            } => {
+                let target_gid = if *group_id > 0 {
+                    *group_id
+                } else {
+                    match self.spo.resolve_group(site_url, group_title).await {
+                        Ok(g) => g.id,
+                        Err(e) => {
+                            return fail(match lang {
+                                Lang::Es => format!("No se pudo resolver el grupo '{}': {}", group_title, e),
+                                Lang::En => format!("Could not resolve group '{}': {}", group_title, e),
+                            });
+                        }
+                    }
+                };
+                match self.spo.get_group_members(site_url, target_gid).await {
+                    Ok(members) if members.iter().any(|u| user_matches_identifier(u, user_identifier)) => {
+                        ok(match lang {
+                            Lang::Es => format!("Usuario '{}' confirmado en el grupo '{}'", user_identifier, group_title),
+                            Lang::En => format!("User '{}' confirmed in group '{}'", user_identifier, group_title),
+                        })
+                    }
+                    Ok(_) => fail(match lang {
+                        Lang::Es => format!("Usuario '{}' no encontrado en el grupo '{}'", user_identifier, group_title),
+                        Lang::En => format!("User '{}' not found in group '{}'", user_identifier, group_title),
+                    }),
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            StagingOp::RemoveUserFromGroup {
+                site_url,
+                group_id,
+                group_title,
+                user_id,
+                user_identifier,
+                ..
+            } => match self.spo.get_group_members(site_url, *group_id).await {
+                Ok(members) => {
+                    let still_present = members.iter().any(|u| {
+                        (*user_id == Some(u.id)) || user_matches_identifier(u, user_identifier)
+                    });
+                    if still_present {
+                        fail(match lang {
+                            Lang::Es => format!("Usuario '{}' sigue presente en el grupo '{}'", user_identifier, group_title),
+                            Lang::En => format!("User '{}' is still present in group '{}'", user_identifier, group_title),
+                        })
+                    } else {
+                        ok(match lang {
+                            Lang::Es => format!("Baja confirmada: '{}' ya no pertenece a '{}'", user_identifier, group_title),
+                            Lang::En => format!("Removal confirmed: '{}' is no longer in '{}'", user_identifier, group_title),
+                        })
+                    }
+                }
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::CreateGroup {
+                site_url,
+                group_title,
+                ..
+            } => match self.spo.resolve_group(site_url, group_title).await {
+                Ok(g) => ok(match lang {
+                    Lang::Es => format!("Grupo '{}' confirmado en destino (Id {})", g.title, g.id),
+                    Lang::En => format!("Group '{}' confirmed at target (Id {})", g.title, g.id),
+                }),
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::DeleteGroup {
+                site_url,
+                group_id,
+                group_title,
+            } => match self.spo.get_site_groups(site_url).await {
+                Ok(groups) if groups.iter().any(|g| g.id == *group_id) => fail(match lang {
+                    Lang::Es => format!("El grupo '{}' (Id {}) aún existe en destino", group_title, group_id),
+                    Lang::En => format!("Group '{}' (Id {}) still exists at target", group_title, group_id),
+                }),
+                Ok(_) => ok(match lang {
+                    Lang::Es => format!("Eliminación confirmada: grupo '{}' ya no existe", group_title),
+                    Lang::En => format!("Deletion confirmed: group '{}' no longer exists", group_title),
+                }),
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::AssignSiteRole {
+                site_url,
+                group_title,
+                role_name,
+            } => {
+                let grp = match self.spo.resolve_group(site_url, group_title).await {
+                    Ok(g) => g,
+                    Err(e) => return fail(e.to_string()),
+                };
+                let resolved_role = self
+                    .spo
+                    .resolve_role_definition(site_url, role_name)
+                    .await
+                    .ok()
+                    .map(|r| r.name);
+                if grp
+                    .permission_levels
+                    .iter()
+                    .any(|r| role_matches(r, role_name, resolved_role.as_deref()))
+                {
+                    ok(match lang {
+                        Lang::Es => format!("Rol '{}' confirmado en grupo '{}' en el sitio", role_name, group_title),
+                        Lang::En => format!("Role '{}' confirmed on group '{}' at site level", role_name, group_title),
+                    })
+                } else {
+                    fail(match lang {
+                        Lang::Es => format!(
+                            "El grupo '{}' no muestra el rol '{}' en destino (roles actuales: {:?})",
+                            group_title, role_name, grp.permission_levels
+                        ),
+                        Lang::En => format!(
+                            "Group '{}' does not show role '{}' at target (current roles: {:?})",
+                            group_title, role_name, grp.permission_levels
+                        ),
+                    })
+                }
+            }
+            StagingOp::RemoveSiteRole {
+                site_url,
+                group_title,
+                role_name,
+            } => {
+                let grp = match self.spo.resolve_group(site_url, group_title).await {
+                    Ok(g) => g,
+                    Err(e) => return fail(e.to_string()),
+                };
+                let resolved_role = self
+                    .spo
+                    .resolve_role_definition(site_url, role_name)
+                    .await
+                    .ok()
+                    .map(|r| r.name);
+                let still_has_role = grp
+                    .permission_levels
+                    .iter()
+                    .any(|r| role_matches(r, role_name, resolved_role.as_deref()));
+                if still_has_role {
+                    fail(match lang {
+                        Lang::Es => format!(
+                            "El grupo '{}' aún conserva el rol '{}' en destino",
+                            group_title, role_name
+                        ),
+                        Lang::En => format!(
+                            "Group '{}' still has role '{}' at target",
+                            group_title, role_name
+                        ),
+                    })
+                } else {
+                    ok(match lang {
+                        Lang::Es => format!(
+                            "Revocación confirmada: '{}' ya no tiene el rol '{}' en el sitio",
+                            group_title, role_name
+                        ),
+                        Lang::En => format!(
+                            "Revocation confirmed: '{}' no longer has site role '{}'",
+                            group_title, role_name
+                        ),
+                    })
+                }
+            }
+            StagingOp::CreateLibrary {
+                site_url,
+                library_title,
+                ..
+            } => match self.spo.get_document_libraries(site_url).await {
+                Ok(libs) if libs.iter().any(|l| l.title.eq_ignore_ascii_case(library_title)) => {
+                    ok(match lang {
+                        Lang::Es => format!("Biblioteca '{}' confirmada en destino", library_title),
+                        Lang::En => format!("Library '{}' confirmed at target", library_title),
+                    })
+                }
+                Ok(_) => fail(match lang {
+                    Lang::Es => format!("No se encontró la biblioteca '{}' en destino", library_title),
+                    Lang::En => format!("Library '{}' not found at target", library_title),
+                }),
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::DeleteLibrary {
+                site_url,
+                library_id,
+                library_title,
+            } => match self.spo.get_document_libraries(site_url).await {
+                Ok(libs) if libs.iter().any(|l| l.id.eq_ignore_ascii_case(library_id)) => {
+                    fail(match lang {
+                        Lang::Es => format!("La biblioteca '{}' ({}) aún existe en destino", library_title, library_id),
+                        Lang::En => format!("Library '{}' ({}) still exists at target", library_title, library_id),
+                    })
+                }
+                Ok(_) => ok(match lang {
+                    Lang::Es => format!("Eliminación confirmada: biblioteca '{}' no existe en destino", library_title),
+                    Lang::En => format!("Deletion confirmed: library '{}' no longer exists at target", library_title),
+                }),
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::CreateFolder {
+                site_url,
+                library_title,
+                relative_folder_path,
+            } => match self
+                .resolve_folder_server_relative_url(site_url, library_title, relative_folder_path)
+                .await
+            {
+                Ok(srv_url) => match self.spo.folder_exists(site_url, &srv_url).await {
+                    Ok(true) => ok(match lang {
+                        Lang::Es => format!("Carpeta '{}' confirmada en destino", srv_url),
+                        Lang::En => format!("Folder '{}' confirmed at target", srv_url),
+                    }),
+                    Ok(false) => fail(match lang {
+                        Lang::Es => format!("La carpeta '{}' no existe en destino", srv_url),
+                        Lang::En => format!("Folder '{}' does not exist at target", srv_url),
+                    }),
+                    Err(e) => fail(e.to_string()),
+                },
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::DeleteFolder {
+                site_url,
+                folder_server_relative_url,
+            } => match self.spo.folder_exists(site_url, folder_server_relative_url).await {
+                Ok(false) => ok(match lang {
+                    Lang::Es => format!("Eliminación confirmada: carpeta '{}' no existe", folder_server_relative_url),
+                    Lang::En => format!("Deletion confirmed: folder '{}' removed", folder_server_relative_url),
+                }),
+                Ok(true) => fail(match lang {
+                    Lang::Es => format!("La carpeta '{}' sigue existiendo en destino", folder_server_relative_url),
+                    Lang::En => format!("Folder '{}' still exists at target", folder_server_relative_url),
+                }),
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::DeleteFile {
+                site_url,
+                file_server_relative_url,
+            } => match self.spo.file_exists(site_url, file_server_relative_url).await {
+                Ok(false) => ok(match lang {
+                    Lang::Es => format!("Eliminación confirmada: archivo '{}' no existe", file_server_relative_url),
+                    Lang::En => format!("Deletion confirmed: file '{}' removed", file_server_relative_url),
+                }),
+                Ok(true) => fail(match lang {
+                    Lang::Es => format!("El archivo '{}' sigue existiendo en destino", file_server_relative_url),
+                    Lang::En => format!("File '{}' still exists at target", file_server_relative_url),
+                }),
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::ServerSideCopy {
+                target_site_url,
+                source_server_relative_url,
+                target_folder_server_relative_url,
+                is_folder,
+                ..
+            } => {
+                let item_name = source_server_relative_url
+                    .trim_end_matches('/')
+                    .split('/')
+                    .next_back()
+                    .unwrap_or("item");
+                let copied_dest = format!(
+                    "{}/{}",
+                    target_folder_server_relative_url.trim_end_matches('/'),
+                    item_name
+                );
+                let exists_res = if *is_folder {
+                    self.spo.folder_exists(target_site_url, &copied_dest).await
+                } else {
+                    self.spo.file_exists(target_site_url, &copied_dest).await
+                };
+                match exists_res {
+                    Ok(true) => ok(match lang {
+                        Lang::Es => format!("Elemento copiado verificado en '{}'", copied_dest),
+                        Lang::En => format!("Copied item verified at '{}'", copied_dest),
+                    }),
+                    Ok(false) => fail(match lang {
+                        Lang::Es => format!("No se encontró el elemento copiado en '{}'", copied_dest),
+                        Lang::En => format!("Copied item not found at '{}'", copied_dest),
+                    }),
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            StagingOp::BreakFolderInheritance {
+                site_url,
+                library_title,
+                relative_folder_path,
+                ..
+            } => match self
+                .resolve_folder_server_relative_url(site_url, library_title, relative_folder_path)
+                .await
+            {
+                Ok(srv_url) => match self.spo.folder_has_unique_roles(site_url, &srv_url).await {
+                    Ok(true) => ok(match lang {
+                        Lang::Es => format!("Herencia rota confirmada (HasUniqueRoleAssignments=true) en '{}'", srv_url),
+                        Lang::En => format!("Broken inheritance confirmed (HasUniqueRoleAssignments=true) on '{}'", srv_url),
+                    }),
+                    Ok(false) => fail(match lang {
+                        Lang::Es => format!("La carpeta '{}' sigue heredando permisos del padre", srv_url),
+                        Lang::En => format!("Folder '{}' still inherits parent permissions", srv_url),
+                    }),
+                    Err(e) => fail(e.to_string()),
+                },
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::ResetFolderInheritance {
+                site_url,
+                library_title,
+                relative_folder_path,
+            } => match self
+                .resolve_folder_server_relative_url(site_url, library_title, relative_folder_path)
+                .await
+            {
+                Ok(srv_url) => match self.spo.folder_has_unique_roles(site_url, &srv_url).await {
+                    Ok(false) => ok(match lang {
+                        Lang::Es => format!("Herencia restaurada confirmada (HasUniqueRoleAssignments=false) en '{}'", srv_url),
+                        Lang::En => format!("Restored inheritance confirmed (HasUniqueRoleAssignments=false) on '{}'", srv_url),
+                    }),
+                    Ok(true) => fail(match lang {
+                        Lang::Es => format!("La carpeta '{}' mantiene permisos únicos", srv_url),
+                        Lang::En => format!("Folder '{}' still has unique permissions", srv_url),
+                    }),
+                    Err(e) => fail(e.to_string()),
+                },
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::AssignFolderRole {
+                site_url,
+                library_title,
+                relative_folder_path,
+                principal_name,
+                role_name,
+                ..
+            } => {
+                let srv_url = match self
+                    .resolve_folder_server_relative_url(site_url, library_title, relative_folder_path)
+                    .await
+                {
+                    Ok(u) => u,
+                    Err(e) => return fail(e.to_string()),
+                };
+                let resolved_role = self
+                    .spo
+                    .resolve_role_definition(site_url, role_name)
+                    .await
+                    .ok()
+                    .map(|r| r.name);
+                match self.spo.get_folder_role_assignments(site_url, &srv_url).await {
+                    Ok(assignments) => {
+                        let found = assignments.iter().any(|entry| {
+                            principal_matches(entry, principal_name)
+                                && entry
+                                    .roles
+                                    .iter()
+                                    .any(|r| role_matches(r, role_name, resolved_role.as_deref()))
+                        });
+                        if found {
+                            ok(match lang {
+                                Lang::Es => format!(
+                                    "Permiso '{}' para '{}' verificado en '{}'",
+                                    role_name, principal_name, srv_url
+                                ),
+                                Lang::En => format!(
+                                    "Permission '{}' for '{}' verified on '{}'",
+                                    role_name, principal_name, srv_url
+                                ),
+                            })
+                        } else {
+                            fail(match lang {
+                                Lang::Es => format!(
+                                    "No se encontró el permiso '{}' para '{}' en '{}'",
+                                    role_name, principal_name, srv_url
+                                ),
+                                Lang::En => format!(
+                                    "Permission '{}' for '{}' not found on '{}'",
+                                    role_name, principal_name, srv_url
+                                ),
+                            })
+                        }
+                    }
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            StagingOp::RemoveFolderRole {
+                site_url,
+                library_title,
+                relative_folder_path,
+                principal_name,
+                role_name,
+                ..
+            } => {
+                let srv_url = match self
+                    .resolve_folder_server_relative_url(site_url, library_title, relative_folder_path)
+                    .await
+                {
+                    Ok(u) => u,
+                    Err(e) => return fail(e.to_string()),
+                };
+                let resolved_role = self
+                    .spo
+                    .resolve_role_definition(site_url, role_name)
+                    .await
+                    .ok()
+                    .map(|r| r.name);
+                match self.spo.get_folder_role_assignments(site_url, &srv_url).await {
+                    Ok(assignments) => {
+                        let still_present = assignments.iter().any(|entry| {
+                            principal_matches(entry, principal_name)
+                                && entry
+                                    .roles
+                                    .iter()
+                                    .any(|r| role_matches(r, role_name, resolved_role.as_deref()))
+                        });
+                        if still_present {
+                            fail(match lang {
+                                Lang::Es => format!(
+                                    "El permiso '{}' para '{}' sigue asignado en '{}'",
+                                    role_name, principal_name, srv_url
+                                ),
+                                Lang::En => format!(
+                                    "Permission '{}' for '{}' is still assigned on '{}'",
+                                    role_name, principal_name, srv_url
+                                ),
+                            })
+                        } else {
+                            ok(match lang {
+                                Lang::Es => format!(
+                                    "Revocación confirmada: '{}' ya no tiene '{}' en '{}'",
+                                    principal_name, role_name, srv_url
+                                ),
+                                Lang::En => format!(
+                                    "Revocation confirmed: '{}' no longer has '{}' on '{}'",
+                                    principal_name, role_name, srv_url
+                                ),
+                            })
+                        }
+                    }
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            StagingOp::SetSiteOfflineSync {
+                site_url,
+                site_title,
+                exclude_from_offline_client,
+            } => match self.spo.get_web_offline_sync(site_url).await {
+                Ok((_, actual)) if actual == *exclude_from_offline_client => ok(match lang {
+                    Lang::Es => format!("Sitio '{}': ExcludeFromOfflineClient={} verificado", site_title, actual),
+                    Lang::En => format!("Site '{}': ExcludeFromOfflineClient={} verified", site_title, actual),
+                }),
+                Ok((_, actual)) => fail(match lang {
+                    Lang::Es => format!(
+                        "Sitio '{}': se esperaba ExcludeFromOfflineClient={}, pero es {}",
+                        site_title, exclude_from_offline_client, actual
+                    ),
+                    Lang::En => format!(
+                        "Site '{}': expected ExcludeFromOfflineClient={}, got {}",
+                        site_title, exclude_from_offline_client, actual
+                    ),
+                }),
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::SetLibraryOfflineSync {
+                site_url,
+                library_id,
+                library_title,
+                exclude_from_offline_client,
+                ..
+            } => match self.spo.get_library_offline_sync(site_url, library_id).await {
+                Ok(actual) if actual == *exclude_from_offline_client => ok(match lang {
+                    Lang::Es => format!("Biblioteca '{}': ExcludeFromOfflineClient={} verificado", library_title, actual),
+                    Lang::En => format!("Library '{}': ExcludeFromOfflineClient={} verified", library_title, actual),
+                }),
+                Ok(actual) => fail(match lang {
+                    Lang::Es => format!(
+                        "Biblioteca '{}': se esperaba ExcludeFromOfflineClient={}, pero es {}",
+                        library_title, exclude_from_offline_client, actual
+                    ),
+                    Lang::En => format!(
+                        "Library '{}': expected ExcludeFromOfflineClient={}, got {}",
+                        library_title, exclude_from_offline_client, actual
+                    ),
+                }),
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::SetLibraryOneDriveShortcuts {
+                site_url,
+                library_id,
+                library_title,
+                hide_shortcut_button,
+            } => match self.spo.get_library_views(site_url, library_id).await {
+                Ok(views) => {
+                    let all_match = views.iter().all(|v| {
+                        SpoClient::view_formatter_hides_shortcut(v.custom_formatter.as_deref())
+                            == *hide_shortcut_button
+                    });
+                    if all_match {
+                        ok(match lang {
+                            Lang::Es => format!(
+                                "Biblioteca '{}': accesos directos OneDrive (ocultos={}) verificados en {} vista(s)",
+                                library_title, hide_shortcut_button, views.len()
+                            ),
+                            Lang::En => format!(
+                                "Library '{}': OneDrive shortcuts (hidden={}) verified across {} view(s)",
+                                library_title, hide_shortcut_button, views.len()
+                            ),
+                        })
+                    } else {
+                        fail(match lang {
+                            Lang::Es => format!(
+                                "Biblioteca '{}': algunas vistas no reflejan hide_shortcut_button={}",
+                                library_title, hide_shortcut_button
+                            ),
+                            Lang::En => format!(
+                                "Library '{}': some views do not reflect hide_shortcut_button={}",
+                                library_title, hide_shortcut_button
+                            ),
+                        })
+                    }
+                }
+                Err(e) => fail(e.to_string()),
+            },
+        }
+    }
+}
+
+pub(crate) fn user_matches_identifier(user: &SpoUser, ident: &str) -> bool {
+    let clean = ident.trim();
+    if clean.is_empty() {
+        return false;
+    }
+    let clean_suffix = clean.split('|').next_back().unwrap_or(clean);
+    let user_login_suffix = user
+        .login_name
+        .split('|')
+        .next_back()
+        .unwrap_or(&user.login_name);
+    user.clean_identifier().eq_ignore_ascii_case(clean)
+        || user.email.eq_ignore_ascii_case(clean)
+        || user
+            .upn
+            .as_deref()
+            .map(|u| u.eq_ignore_ascii_case(clean))
+            .unwrap_or(false)
+        || user.login_name.eq_ignore_ascii_case(clean)
+        || user_login_suffix.eq_ignore_ascii_case(clean_suffix)
+}
+
+pub(crate) fn role_matches(
+    actual: &str,
+    requested: &str,
+    resolved_def_name: Option<&str>,
+) -> bool {
+    let a = actual.trim();
+    let r = requested.trim();
+    if a.eq_ignore_ascii_case(r) {
+        return true;
+    }
+    if let Some(def_name) = resolved_def_name {
+        if a.eq_ignore_ascii_case(def_name.trim()) {
+            return true;
+        }
+    }
+    match (
+        SpoClient::role_name_to_kind(a),
+        SpoClient::role_name_to_kind(r),
+    ) {
+        (Some(ka), Some(kr)) => ka == kr,
+        _ => false,
+    }
+}
+
+pub(crate) fn principal_matches(entry: &FolderPermissionEntry, principal_name: &str) -> bool {
+    let clean = principal_name.trim();
+    if clean.is_empty() {
+        return false;
+    }
+    let clean_suffix = clean.split('|').next_back().unwrap_or(clean);
+    let entry_login_suffix = entry
+        .principal_login_name
+        .split('|')
+        .next_back()
+        .unwrap_or(&entry.principal_login_name);
+    entry.principal_title.eq_ignore_ascii_case(clean)
+        || entry.principal_login_name.eq_ignore_ascii_case(clean)
+        || entry_login_suffix.eq_ignore_ascii_case(clean_suffix)
 }
 
 #[cfg(test)]
@@ -1843,5 +2647,40 @@ mod tests {
             role_name: "Leer".to_string(),
         });
         assert!(q.is_empty());
+    }
+
+    #[test]
+    fn test_verification_matching_helpers() {
+        let user = SpoUser {
+            id: 11,
+            title: "Ana Perez".to_string(),
+            email: "ana.perez@contoso.com".to_string(),
+            login_name: "i:0#.f|membership|ana.perez@contoso.com".to_string(),
+            upn: Some("ana.perez@contoso.com".to_string()),
+            is_site_admin: false,
+            principal_type: 1,
+        };
+        assert!(user_matches_identifier(&user, "ana.perez@contoso.com"));
+        assert!(user_matches_identifier(
+            &user,
+            "i:0#.f|membership|ANA.PEREZ@contoso.com"
+        ));
+        assert!(!user_matches_identifier(&user, "otro@contoso.com"));
+
+        assert!(role_matches("Lectura", "Read", Some("Lectura")));
+        assert!(role_matches("Editar", "Edit", None));
+        assert!(role_matches("Control total", "Full Control", None));
+        assert!(!role_matches("Lectura", "Edit", None));
+
+        let entry = FolderPermissionEntry {
+            principal_id: 9,
+            principal_title: "Equipo Obra".to_string(),
+            principal_login_name: "c:0o.c|federateddirectoryclaimprovider|abc".to_string(),
+            principal_type: "SharePointGroup".to_string(),
+            roles: vec!["Lectura".to_string()],
+        };
+        assert!(principal_matches(&entry, "equipo obra"));
+        assert!(principal_matches(&entry, "abc"));
+        assert!(!principal_matches(&entry, "Otro Grupo"));
     }
 }

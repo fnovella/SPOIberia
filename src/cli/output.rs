@@ -16,7 +16,15 @@ pub(super) fn print_execution_report(
         println!("Resumen: {}", report.summary);
         println!("{}", "-".repeat(90));
         for op in &report.operations {
-            println!("  {:>2}. [{:<8}] {}", op.seq_order, op.status, op.target);
+            println!("  {:>2}. [{:<13}] {}", op.seq_order, op.status, op.target);
+            if let Some(ref detail) = op.verification_detail {
+                let badge = match op.verified {
+                    Some(true) => "VERIFICADO",
+                    Some(false) => "VERIF_FALLIDA",
+                    None => "VERIFICACION",
+                };
+                println!("      [{}] {}", badge, detail);
+            }
             if let Some(ref err) = op.error {
                 println!("      Error: {}", err);
             }

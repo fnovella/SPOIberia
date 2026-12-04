@@ -2,6 +2,7 @@ pub mod api;
 pub mod app;
 pub mod auth;
 pub mod cli;
+pub mod clone_log;
 pub mod cloner;
 pub mod db;
 pub mod i18n;
@@ -93,6 +94,7 @@ async fn tui_event_loop(
     app: &mut App,
 ) -> Result<()> {
     loop {
+        app.tick_count = app.tick_count.wrapping_add(1);
         terminal.draw(|f| ui::draw_ui(f, app))?;
 
         while let Ok(ev) = app.rx_receiver.try_recv() {

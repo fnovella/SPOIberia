@@ -401,6 +401,7 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("b", "Carpeta Base"),
                 ("Enter", "Planificar"),
                 ("A", "APLICAR"),
+                ("L", "Log Clon"),
                 ("?", "Ayuda"),
                 ("Esc", "Sitios"),
             ],
@@ -409,6 +410,7 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("A", "APLICAR"),
                 ("d", "Quitar"),
                 ("X", "Vaciar"),
+                ("L", "Log Clon"),
                 ("?", "Ayuda"),
                 ("Esc", "Sitios"),
             ],
@@ -416,6 +418,7 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("Tab", "Staging"),
                 ("R", "Revertir Tx"),
                 ("r", "Revertir Op"),
+                ("L", "Log Clon"),
                 ("?", "Ayuda"),
                 ("Esc", "Sitios"),
             ],
@@ -509,6 +512,7 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("b", "Base Folder"),
                 ("Enter", "Plan"),
                 ("A", "APPLY"),
+                ("L", "Clone Log"),
                 ("?", "Help"),
                 ("Esc", "Sites"),
             ],
@@ -517,6 +521,7 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("A", "APPLY"),
                 ("d", "Remove"),
                 ("X", "Clear"),
+                ("L", "Clone Log"),
                 ("?", "Help"),
                 ("Esc", "Sites"),
             ],
@@ -524,6 +529,7 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("Tab", "Staging"),
                 ("R", "Revert Tx"),
                 ("r", "Revert Op"),
+                ("L", "Clone Log"),
                 ("?", "Help"),
                 ("Esc", "Sites"),
             ],
@@ -1663,5 +1669,223 @@ mod tests {
         assert_eq!(app.tab, WorkspaceTab::StagingAndHistory);
         handle_key_event(&mut app, KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE));
         assert_eq!(app.tab, WorkspaceTab::SiteInfo);
+    }
+
+    #[test]
+    fn test_clone_execution_log_modal_rendering() {
+        use crate::clone_log::{CloneExecutionState, ExecutionProgressEvent};
+        use crate::models::StagingOp;
+        use crate::staging::{ExecutedOpSummary, ExecutionReport};
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::CloneSite;
+        app.current_site = Some(SpoSite {
+            title: "Destino".to_string(),
+            url: "https://contoso.sharepoint.com/sites/Destino".to_string(),
+            description: None,
+            role: SiteRole::SiteAdmin,
+            is_site_admin: true,
+        });
+
+        let ops = vec![
+            StagingOp::CreateLibrary {
+                site_url: "https://contoso.sharepoint.com/sites/Destino".to_string(),
+                library_title: "Planos".to_string(),
+                description: "Clonada".to_string(),
+            },
+            StagingOp::CreateFolder {
+                site_url: "https://contoso.sharepoint.com/sites/Destino".to_string(),
+                library_title: "Planos".to_string(),
+                relative_folder_path: "01_Obra".to_string(),
+            },
+            StagingOp::CreateGroup {
+                site_url: "https://contoso.sharepoint.com/sites/Destino".to_string(),
+                group_title: "Lectores".to_string(),
+                description: String::new(),
+            },
+        ];
+
+        let mut exec = CloneExecutionState::new(
+            "https://contoso.sharepoint.com/sites/Origen".to_string(),
+            "https://contoso.sharepoint.com/sites/Destino".to_string(),
+            "Destino".to_string(),
+            "admin@contoso.com".to_string(),
+            None,
+            &ops,
+            Lang::Es,
+        );
+        exec.apply_progress_event(
+            ExecutionProgressEvent::TransactionStarted {
+                transaction_id: 99,
+                total_ops: 3,
+            },
+            Lang::Es,
+        );
+        exec.apply_progress_event(
+            ExecutionProgressEvent::StepStarted {
+                seq_order: 1,
+                total_ops: 3,
+                op_type: "CREATE_LIBRARY".to_string(),
+                label: ops[0].label_for(Lang::Es),
+            },
+            Lang::Es,
+        );
+        exec.apply_progress_event(
+            ExecutionProgressEvent::StepExecuted {
+                seq_order: 1,
+                total_ops: 3,
+                succeeded: true,
+                duration_ms: 95,
+                detail: None,
+                error: None,
+            },
+            Lang::Es,
+        );
+        exec.apply_progress_event(
+            ExecutionProgressEvent::StepVerified {
+                seq_order: 1,
+                total_ops: 3,
+                verified: true,
+                detail: "Biblioteca 'Planos' confirmada en destino".to_string(),
+                duration_ms: 40,
+            },
+            Lang::Es,
+        );
+        exec.apply_progress_event(
+            ExecutionProgressEvent::StepStarted {
+                seq_order: 2,
+                total_ops: 3,
+                op_type: "CREATE_FOLDER".to_string(),
+                label: ops[1].label_for(Lang::Es),
+            },
+            Lang::Es,
+        );
+        exec.apply_progress_event(
+            ExecutionProgressEvent::StepExecuted {
+                seq_order: 2,
+                total_ops: 3,
+                succeeded: true,
+                duration_ms: 60,
+                detail: None,
+                error: None,
+            },
+            Lang::Es,
+        );
+        exec.apply_progress_event(
+            ExecutionProgressEvent::StepVerifying {
+                seq_order: 2,
+                total_ops: 3,
+            },
+            Lang::Es,
+        );
+
+        app.clone_exec = Some(exec);
+        app.modal = Modal::CloneExecutionLog;
+        app.busy_message = None;
+
+        // 1. Live running state (Es)
+        let backend = TestBackend::new(130, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let live_txt = buffer_text(terminal.backend().buffer());
+        assert!(
+            !live_txt.contains("PROCESANDO"),
+            "should not show PROCESANDO footer while clone log modal is active:\n{live_txt}"
+        );
+        assert!(
+            live_txt.contains("EN VIVO"),
+            "expected live clone window title:\n{live_txt}"
+        );
+        assert!(
+            live_txt.contains("1/3 pasos completados"),
+            "expected progress gauge text:\n{live_txt}"
+        );
+        assert!(
+            live_txt.contains("[VERIFICANDO]"),
+            "expected active verifying step:\n{live_txt}"
+        );
+
+        // 2. Finish step 2 (verify failed) & step 3 (failed), plus exported path banner
+        if let Some(ref mut e) = app.clone_exec {
+            e.apply_progress_event(
+                ExecutionProgressEvent::StepVerified {
+                    seq_order: 2,
+                    total_ops: 3,
+                    verified: false,
+                    detail: "No existe carpeta destino".to_string(),
+                    duration_ms: 1500,
+                },
+                Lang::Es,
+            );
+            e.apply_progress_event(
+                ExecutionProgressEvent::StepStarted {
+                    seq_order: 3,
+                    total_ops: 3,
+                    op_type: "CREATE_GROUP".to_string(),
+                    label: ops[2].label_for(Lang::Es),
+                },
+                Lang::Es,
+            );
+            e.apply_progress_event(
+                ExecutionProgressEvent::StepExecuted {
+                    seq_order: 3,
+                    total_ops: 3,
+                    succeeded: false,
+                    duration_ms: 25,
+                    detail: None,
+                    error: Some("403 Forbidden".to_string()),
+                },
+                Lang::Es,
+            );
+            let report = ExecutionReport {
+                status: "PARTIAL".to_string(),
+                dry_run: false,
+                transaction_id: Some(99),
+                site_url: "https://contoso.sharepoint.com/sites/Destino".to_string(),
+                summary: "partial".to_string(),
+                operations: vec![ExecutedOpSummary {
+                    op_id: Some(1),
+                    seq_order: 1,
+                    op_type: "CREATE_LIBRARY".to_string(),
+                    target: ops[0].label_for(Lang::Es),
+                    status: "APPLIED".to_string(),
+                    error: None,
+                    verified: Some(true),
+                    verification_detail: Some("OK".to_string()),
+                }],
+            };
+            e.mark_finished(&report, Lang::Es);
+            e.exported_path = Some("./spoiberia-clone-test.log".to_string());
+        }
+
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let done_txt = buffer_text(terminal.backend().buffer());
+        assert!(
+            done_txt.contains("[e] Exportar log (.log)"),
+            "expected export shortcut when finished:\n{done_txt}"
+        );
+        assert!(
+            done_txt.contains("Log exportado en: ./spoiberia-clone-test.log"),
+            "expected exported path banner:\n{done_txt}"
+        );
+        assert!(
+            done_txt.contains("VERIFICADO OK"),
+            "expected verified OK badge:\n{done_txt}"
+        );
+        assert!(
+            done_txt.contains("VERIF. FALLIDA"),
+            "expected verify failed badge:\n{done_txt}"
+        );
+
+        // 3. Compact 80x24 + English rendering
+        app.lang = Lang::En;
+        terminal.backend_mut().resize(80, 24);
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let en_txt = buffer_text(terminal.backend().buffer());
+        assert!(
+            en_txt.contains("Export log (.log)"),
+            "expected English export prompt:\n{en_txt}"
+        );
     }
 }

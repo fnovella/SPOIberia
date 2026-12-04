@@ -1,6 +1,7 @@
 use crate::api::graph::GraphClient;
 use crate::api::spo::SpoClient;
 use crate::auth::{AuthManager, DeviceCodePrompt};
+use crate::clone_log::{CloneExecutionState, ExecutionProgressEvent};
 use crate::db::Database;
 use crate::i18n::Lang;
 use crate::models::{
@@ -158,6 +159,7 @@ pub enum Modal {
     ConfirmRestoreRecycleBin {
         items: Vec<RecycleBinItem>,
     },
+    CloneExecutionLog,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +201,7 @@ pub enum TextInputKind {
     SetCloneSourceUrl,
     CheckPermFolderPath,
     FilterRecycleBin,
+    ExportCloneLogPath,
 }
 
 pub const STANDARD_ROLES: &[&str] = &["Read", "Contribute", "Edit", "Full Control"];
@@ -255,6 +258,11 @@ pub enum AsyncEvent {
     StagingApplied {
         report: ExecutionReport,
     },
+    CloneExecProgress(ExecutionProgressEvent),
+    CloneExecFinished {
+        report: ExecutionReport,
+    },
+    CloneExecFailed(String),
     TransactionReverted {
         tx: TransactionRecord,
         message: String,
@@ -367,6 +375,10 @@ pub struct App {
     pub info_recycle_bin_sort_by: RecycleBinSortBy,
     pub info_recycle_bin_sort_desc: bool,
 
+    // Live Clone Execution Log state
+    pub clone_exec: Option<CloneExecutionState>,
+    pub tick_count: usize,
+
     // Per-panel vertical scroll offsets updated dynamically during rendering
     pub scroll: ScrollOffsets,
 }
@@ -385,6 +397,7 @@ pub struct ScrollOffsets {
     pub modal_folder_perms: std::cell::Cell<usize>,
     pub modal_folder_add_group: std::cell::Cell<usize>,
     pub modal_group_roles: std::cell::Cell<usize>,
+    pub modal_clone_log: std::cell::Cell<usize>,
     pub info_storage: std::cell::Cell<usize>,
     pub info_perms: std::cell::Cell<usize>,
     pub info_recycle_bin: std::cell::Cell<usize>,
@@ -484,6 +497,8 @@ impl App {
             info_recycle_bin_type_filter: RecycleBinTypeFilter::All,
             info_recycle_bin_sort_by: RecycleBinSortBy::DeletedDate,
             info_recycle_bin_sort_desc: true,
+            clone_exec: None,
+            tick_count: 0,
             scroll: ScrollOffsets::default(),
         };
 
@@ -1406,6 +1421,45 @@ impl App {
                 if let Some(site_url) = self.current_site.as_ref().map(|s| s.url.clone()) {
                     self.trigger_reload_workspace(&site_url);
                 }
+            }
+            AsyncEvent::CloneExecProgress(ev) => {
+                if let Some(ref mut exec) = self.clone_exec {
+                    exec.apply_progress_event(ev, self.lang);
+                }
+            }
+            AsyncEvent::CloneExecFinished { report } => {
+                self.busy_message = None;
+                self.staging.clear();
+                self.last_staging_source = "TUI".to_string();
+                if let Some(ref mut exec) = self.clone_exec {
+                    exec.mark_finished(&report, self.lang);
+                }
+                self.refresh_transactions_from_db();
+                let is_err = report.status == "FAILED";
+                self.status_toast = Some((
+                    match self.lang {
+                        Lang::Es => format!(
+                            "✓ Clonado finalizado — Tx #{} [{}]: {}",
+                            report.transaction_id.unwrap_or(0),
+                            report.status,
+                            report.summary
+                        ),
+                        Lang::En => format!(
+                            "✓ Clone finished — Tx #{} [{}]: {}",
+                            report.transaction_id.unwrap_or(0),
+                            report.status,
+                            report.summary
+                        ),
+                    },
+                    is_err,
+                ));
+            }
+            AsyncEvent::CloneExecFailed(err) => {
+                self.busy_message = None;
+                if let Some(ref mut exec) = self.clone_exec {
+                    exec.mark_fatal_error(&err, self.lang);
+                }
+                self.status_toast = Some((format!("✗ {}", err), true));
             }
             AsyncEvent::TransactionReverted { tx: _, message } => {
                 self.busy_message = None;

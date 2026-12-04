@@ -648,6 +648,9 @@ fn handle_tab_clone_keys(app: &mut App, key: KeyEvent) {
                 app.trigger_plan_clone();
             }
         }
+        KeyCode::Char('L') if app.clone_exec.is_some() => {
+            app.modal = Modal::CloneExecutionLog;
+        }
         _ => {}
     }
 }
@@ -726,12 +729,16 @@ fn handle_tab_staging_history_keys(app: &mut App, key: KeyEvent) {
         KeyCode::Char('X') => {
             app.staging.clear();
             app.selected_staging_idx = 0;
+            app.last_staging_source = "TUI".to_string();
             app.status_toast = Some((
                 app.lang
                     .tr("Cola de Staging vaciada", "Staging queue cleared")
                     .to_string(),
                 false,
             ));
+        }
+        KeyCode::Char('L') if app.clone_exec.is_some() => {
+            app.modal = Modal::CloneExecutionLog;
         }
         KeyCode::Char('R') => {
             if let Some(tx) = app.transactions.get(app.selected_tx_idx) {
@@ -1431,6 +1438,10 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
         handle_manage_folder_permissions_modal_key(app, key);
         return;
     }
+    if matches!(app.modal, Modal::CloneExecutionLog) {
+        handle_clone_execution_log_modal_key(app, key);
+        return;
+    }
 
     match &mut app.modal {
         Modal::None => {}
@@ -1443,7 +1454,13 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             }
         }
         Modal::TextInput { value, kind, .. } => match key.code {
-            KeyCode::Esc => app.modal = Modal::None,
+            KeyCode::Esc => {
+                if *kind == TextInputKind::ExportCloneLogPath && app.clone_exec.is_some() {
+                    app.modal = Modal::CloneExecutionLog;
+                } else {
+                    app.modal = Modal::None;
+                }
+            }
             KeyCode::Backspace => {
                 value.pop();
             }
@@ -2071,6 +2088,78 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             }
             _ => {}
         },
+        Modal::CloneExecutionLog => {}
+    }
+}
+
+fn handle_clone_execution_log_modal_key(app: &mut App, key: KeyEvent) {
+    let mut open_export = false;
+    let mut close_modal = false;
+    if let Some(ref mut exec) = app.clone_exec {
+        let total = exec.steps.len();
+        match key.code {
+            KeyCode::Down
+            | KeyCode::Char('j')
+            | KeyCode::Up
+            | KeyCode::Char('k')
+            | KeyCode::PageDown
+            | KeyCode::PageUp
+            | KeyCode::Home
+            | KeyCode::End => {
+                if total > 0 {
+                    exec.selected_idx = move_list_index(exec.selected_idx, total, key.code);
+                    exec.auto_scroll = matches!(key.code, KeyCode::End);
+                }
+            }
+            KeyCode::Char('f') | KeyCode::Char('F') => {
+                exec.auto_scroll = true;
+                if let Some(idx) = exec.active_step_index() {
+                    exec.selected_idx = idx;
+                } else if total > 0 {
+                    exec.selected_idx = total - 1;
+                }
+            }
+            KeyCode::Char('e') | KeyCode::Char('E') if exec.finished => {
+                open_export = true;
+            }
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') if exec.finished => {
+                close_modal = true;
+            }
+            _ => {}
+        }
+    } else {
+        close_modal = true;
+    }
+
+    if open_export {
+        let default_path = app
+            .clone_exec
+            .as_ref()
+            .map(|e| e.default_log_filename())
+            .unwrap_or_else(|| "./spoiberia-clone.log".to_string());
+        app.modal = Modal::TextInput {
+            title: app
+                .lang
+                .tr(
+                    "Exportar Log de Clonado (.log)",
+                    "Export Clone Execution Log (.log)",
+                )
+                .to_string(),
+            prompt: app
+                .lang
+                .tr(
+                    "Ruta del fichero .log de salida:",
+                    "Output .log file path:",
+                )
+                .to_string(),
+            value: default_path,
+            kind: TextInputKind::ExportCloneLogPath,
+        };
+    } else if close_modal {
+        app.modal = Modal::None;
+        if let Some(site_url) = app.current_site.as_ref().map(|s| s.url.clone()) {
+            app.trigger_reload_workspace(&site_url);
+        }
     }
 }
 
@@ -2241,6 +2330,45 @@ fn submit_text_input_modal(app: &mut App, trimmed: String, kind: TextInputKind) 
             app.info_recycle_bin_filter = trimmed;
             app.info_recycle_bin_selected_idx = 0;
             app.scroll.info_recycle_bin.set(0);
+        }
+        TextInputKind::ExportCloneLogPath => {
+            if !trimmed.is_empty() {
+                if let Some(ref mut exec) = app.clone_exec {
+                    match exec.export_to_file(std::path::Path::new(&trimmed), app.lang) {
+                        Ok(saved_path) => {
+                            exec.exported_path = Some(saved_path.clone());
+                            exec.export_error = None;
+                            app.status_toast = Some((
+                                match app.lang {
+                                    Lang::Es => format!(
+                                        "✓ Log de clonado exportado en '{}'",
+                                        saved_path
+                                    ),
+                                    Lang::En => format!(
+                                        "✓ Clone log exported to '{}'",
+                                        saved_path
+                                    ),
+                                },
+                                false,
+                            ));
+                        }
+                        Err(e) => {
+                            let err_msg = e.to_string();
+                            exec.export_error = Some(err_msg.clone());
+                            app.status_toast = Some((
+                                match app.lang {
+                                    Lang::Es => format!("✗ Error exportando log: {}", err_msg),
+                                    Lang::En => format!("✗ Error exporting log: {}", err_msg),
+                                },
+                                true,
+                            ));
+                        }
+                    }
+                }
+            }
+            if app.clone_exec.is_some() {
+                app.modal = Modal::CloneExecutionLog;
+            }
         }
     }
 }

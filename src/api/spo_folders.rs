@@ -651,13 +651,19 @@ impl SpoClient {
         Ok((current_path, created_leaf))
     }
 
-    pub async fn folder_exists(&self, site_url: &str, server_relative_url: &str) -> Result<bool> {
+    async fn item_exists_by_path(
+        &self,
+        site_url: &str,
+        endpoint_fn: &str,
+        server_relative_url: &str,
+    ) -> Result<bool> {
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
         let escaped = server_relative_url.replace('\'', "''");
         let url = format!(
-            "{}/_api/web/GetFolderByServerRelativePath(decodedurl='{}')?$select=Exists",
+            "{}/_api/web/{}(decodedurl='{}')?$select=Exists",
             base,
+            endpoint_fn,
             urlencoding::encode(&escaped)
         );
 
@@ -674,6 +680,17 @@ impl SpoClient {
         }
         let val: serde_json::Value = resp.json().await?;
         Ok(val.get("Exists").and_then(|v| v.as_bool()).unwrap_or(true))
+    }
+
+    pub async fn folder_exists(&self, site_url: &str, server_relative_url: &str) -> Result<bool> {
+        self.item_exists_by_path(site_url, "GetFolderByServerRelativePath", server_relative_url)
+            .await
+    }
+
+    /// Check whether a file exists at `server_relative_url` in the given SharePoint site.
+    pub async fn file_exists(&self, site_url: &str, server_relative_url: &str) -> Result<bool> {
+        self.item_exists_by_path(site_url, "GetFileByServerRelativePath", server_relative_url)
+            .await
     }
 
     pub async fn delete_folder(&self, site_url: &str, server_relative_url: &str) -> Result<()> {
