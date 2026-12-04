@@ -185,6 +185,12 @@ struct WebAssociatedGroupsResponse {
 }
 
 #[derive(Debug, Deserialize)]
+struct RawSiteGroupId {
+    #[serde(rename = "GroupId")]
+    group_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct IdOnly {
     #[serde(rename = "Id")]
     id: Option<i64>,
@@ -608,6 +614,42 @@ impl SpoClient {
         Ok(all_sites)
     }
 
+    /// Fetch the associated Microsoft 365 Group GUID (`SPSite.GroupId`) if this is a Group-connected site.
+    pub async fn get_site_m365_group_id(&self, site_url: &str) -> Result<Option<String>> {
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!("{}/_api/site?$select=GroupId", base);
+
+        let resp = send_with_retry(|| {
+            self.http
+                .get(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+        })
+        .await?;
+
+        if !resp.status().is_success() {
+            return Ok(None);
+        }
+
+        let raw: RawSiteGroupId = match resp.json().await {
+            Ok(v) => v,
+            Err(_) => return Ok(None),
+        };
+        let clean = raw
+            .group_id
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .trim_matches(|c| c == '{' || c == '}')
+            .to_string();
+        if clean.is_empty() || clean == "00000000-0000-0000-0000-000000000000" {
+            Ok(None)
+        } else {
+            Ok(Some(clean))
+        }
+    }
+
     /// List all SharePoint groups in a site, enriched with their associated role (Owner/Member/Visitor/Custom)
     /// and site-level permission bindings.
     pub async fn get_site_groups(&self, site_url: &str) -> Result<Vec<SpoGroup>> {
@@ -619,11 +661,11 @@ impl SpoClient {
             base
         );
         let groups_url = format!(
-            "{}/_api/web/sitegroups?$select=Id,Title,Description,OwnerTitle",
+            "{}/_api/web/sitegroups?$select=Id,Title,Description,OwnerTitle&$top=5000",
             base
         );
         let roles_url = format!(
-            "{}/_api/web/roleassignments?$select=PrincipalId,RoleDefinitionBindings/Name&$expand=RoleDefinitionBindings",
+            "{}/_api/web/roleassignments?$select=PrincipalId,RoleDefinitionBindings/Name&$expand=RoleDefinitionBindings&$top=5000",
             base
         );
 
@@ -648,13 +690,11 @@ impl SpoClient {
             })
         )?;
 
-        let assoc: WebAssociatedGroupsResponse = assoc_resp.json().await.unwrap_or(
-            WebAssociatedGroupsResponse {
-                associated_owner_group: None,
-                associated_member_group: None,
-                associated_visitor_group: None,
-            },
-        );
+        let assoc: WebAssociatedGroupsResponse = check_json_response(
+            assoc_resp,
+            "Error obteniendo grupos asociados del sitio",
+        )
+        .await?;
         let owner_id = assoc.associated_owner_group.and_then(|g| g.id);
         let member_id = assoc.associated_member_group.and_then(|g| g.id);
         let visitor_id = assoc.associated_visitor_group.and_then(|g| g.id);
@@ -682,7 +722,10 @@ impl SpoClient {
         let mut out: Vec<SpoGroup> = raw_groups
             .value
             .into_iter()
-            .filter(|g| !g.title.starts_with("SharingLinks."))
+            .filter(|g| {
+                !g.title.starts_with("SharingLinks.")
+                    && !g.title.starts_with("Limited Access System Group")
+            })
             .map(|g| {
                 let kind = if Some(g.id) == owner_id {
                     GroupKind::AssociatedOwner
@@ -741,7 +784,7 @@ impl SpoClient {
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
         let url = format!(
-            "{}/_api/web/sitegroups({})/users?$select=Id,Title,Email,LoginName,UserPrincipalName,IsSiteAdmin,PrincipalType",
+            "{}/_api/web/sitegroups({})/users?$select=Id,Title,Email,LoginName,UserPrincipalName,IsSiteAdmin,PrincipalType&$top=5000",
             base, group_id
         );
 

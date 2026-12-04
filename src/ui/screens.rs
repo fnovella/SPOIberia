@@ -1091,6 +1091,8 @@ fn draw_tab_staging_and_history(f: &mut Frame<'_>, app: &App, area: Rect) {
                 let label = op.label_for(app.lang);
                 let fg = if label.starts_with("[+]")
                     || label.starts_with("[+Rol]")
+                    || label.starts_with("[+NivelPerm]")
+                    || label.starts_with("[+PermLvl]")
                     || label.starts_with("[+Sync]")
                     || label.starts_with("[+AtajoOD]")
                 {

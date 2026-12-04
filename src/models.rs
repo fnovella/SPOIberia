@@ -351,6 +351,14 @@ pub struct SpoRoleDefinition {
     pub name: String,
     pub description: String,
     pub role_type_kind: i32, // 2=Reader, 3=Contributor, 4=WebDesigner(Edit), 5=Administrator(Full Control)
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub order: i32,
+    #[serde(default)]
+    pub base_permissions_high: u64,
+    #[serde(default)]
+    pub base_permissions_low: u64,
 }
 
 /// Atomic staged operation waiting to be applied or previewed.
@@ -383,6 +391,14 @@ pub enum StagingOp {
         site_url: String,
         group_title: String,
         description: String,
+    },
+    CreateRoleDefinition {
+        site_url: String,
+        role_name: String,
+        description: String,
+        order: i32,
+        base_permissions_high: u64,
+        base_permissions_low: u64,
     },
     CreateFolder {
         site_url: String,
@@ -495,6 +511,7 @@ impl StagingOp {
             StagingOp::RemoveUserFromGroup { .. } => "REMOVE_USER_FROM_GROUP",
             StagingOp::CreateLibrary { .. } => "CREATE_LIBRARY",
             StagingOp::CreateGroup { .. } => "CREATE_GROUP",
+            StagingOp::CreateRoleDefinition { .. } => "CREATE_ROLE_DEFINITION",
             StagingOp::CreateFolder { .. } => "CREATE_FOLDER",
             StagingOp::BreakFolderInheritance { .. } => "BREAK_INHERITANCE",
             StagingOp::AssignFolderRole { .. } => "ASSIGN_FOLDER_ROLE",
@@ -519,6 +536,7 @@ impl StagingOp {
             | StagingOp::RemoveUserFromGroup { site_url, .. }
             | StagingOp::CreateLibrary { site_url, .. }
             | StagingOp::CreateGroup { site_url, .. }
+            | StagingOp::CreateRoleDefinition { site_url, .. }
             | StagingOp::CreateFolder { site_url, .. }
             | StagingOp::BreakFolderInheritance { site_url, .. }
             | StagingOp::AssignFolderRole { site_url, .. }
@@ -605,6 +623,12 @@ impl StagingOp {
             }
             (StagingOp::CreateGroup { group_title, .. }, Lang::En) => {
                 format!("[+Grp] Create SharePoint group '{}'", group_title)
+            }
+            (StagingOp::CreateRoleDefinition { role_name, .. }, Lang::Es) => {
+                format!("[+NivelPerm] Crear nivel de permiso '{}'", role_name)
+            }
+            (StagingOp::CreateRoleDefinition { role_name, .. }, Lang::En) => {
+                format!("[+PermLvl] Create permission level '{}'", role_name)
             }
             (
                 StagingOp::CreateFolder {
@@ -996,6 +1020,10 @@ pub enum ReversePayload {
     DeleteCreatedGroup {
         site_url: String,
         group_id: i64,
+    },
+    DeleteCreatedRoleDefinition {
+        site_url: String,
+        role_def_id: i64,
     },
     DeleteCreatedLibrary {
         site_url: String,

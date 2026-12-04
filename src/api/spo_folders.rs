@@ -1,4 +1,7 @@
-use crate::api::spo::{SpoClient, SpoValueList, SPO_JSON_ACCEPT, SPO_JSON_CONTENT, SPO_JSON_VERBOSE};
+use crate::api::spo::{
+    BasePermissionsMask, SpoClient, SpoValueList, SPO_JSON_ACCEPT, SPO_JSON_CONTENT,
+    SPO_JSON_VERBOSE,
+};
 pub use crate::api::spo_views::{
     SpoLibraryView, SHORTCUT_COMMAND_BAR_KEYS, SYNC_BUTTON_COMMAND_BAR_KEYS, SYNC_COMMAND_BAR_KEYS,
 };
@@ -99,6 +102,33 @@ struct RawRoleDefinition {
     description: Option<String>,
     #[serde(rename = "RoleTypeKind", default)]
     role_type_kind: i32,
+    #[serde(rename = "Order", default)]
+    order: i32,
+    #[serde(rename = "Hidden", default)]
+    hidden: bool,
+    #[serde(rename = "BasePermissions", default)]
+    base_permissions: Option<BasePermissionsMask>,
+}
+
+pub(crate) fn build_create_role_definition_payload(
+    name: &str,
+    description: &str,
+    order: i32,
+    base_permissions_high: u64,
+    base_permissions_low: u64,
+) -> serde_json::Value {
+    let effective_order = if order <= 0 { i32::MAX } else { order };
+    json!({
+        "__metadata": { "type": "SP.RoleDefinition" },
+        "Name": name,
+        "Description": description,
+        "Order": effective_order,
+        "BasePermissions": {
+            "__metadata": { "type": "SP.BasePermissions" },
+            "High": base_permissions_high.to_string(),
+            "Low": base_permissions_low.to_string()
+        }
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -612,43 +642,59 @@ impl SpoClient {
             return Ok((lib_root.to_string(), false));
         }
 
-        let base = site_url.trim_end_matches('/');
-        let token = self.token(base).await?;
-
         let mut current_path = lib_root.to_string();
         let mut created_leaf = false;
 
         for segment in clean_rel.split('/').filter(|s| !s.is_empty()) {
             current_path = format!("{}/{}", current_path, segment);
-            let exists = self.folder_exists(site_url, &current_path).await.unwrap_or(false);
-            if !exists {
-                let escaped = current_path.replace('\'', "''");
-                let add_url = format!(
-                    "{}/_api/web/folders/addUsingPath(DecodedUrl='{}',overwrite=false)",
-                    base,
-                    urlencoding::encode(&escaped)
-                );
-                let resp = send_with_retry(|| {
-                    self.http
-                        .post(&add_url)
-                        .bearer_auth(&token)
-                        .header("Accept", SPO_JSON_ACCEPT)
-                        .header("Content-Length", "0")
-                })
-                .await?;
-                if !resp.status().is_success() {
-                    let err_txt = resp.text().await.unwrap_or_default();
-                    return Err(anyhow!(
-                        "Error creando carpeta '{}': {}",
-                        current_path,
-                        err_txt
-                    ));
-                }
+            if self.ensure_single_folder(site_url, &current_path).await? {
                 created_leaf = true;
             }
         }
 
         Ok((current_path, created_leaf))
+    }
+
+    /// Ensure a single folder exists at `server_relative_url`, creating it via `addUsingPath` if missing.
+    /// Returns `Ok(true)` if the folder was created or `Ok(false)` if it already existed.
+    pub async fn ensure_single_folder(
+        &self,
+        site_url: &str,
+        server_relative_url: &str,
+    ) -> Result<bool> {
+        if self
+            .folder_exists(site_url, server_relative_url)
+            .await
+            .unwrap_or(false)
+        {
+            return Ok(false);
+        }
+
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let escaped = server_relative_url.replace('\'', "''");
+        let add_url = format!(
+            "{}/_api/web/folders/addUsingPath(DecodedUrl='{}',overwrite=false)",
+            base,
+            urlencoding::encode(&escaped)
+        );
+        let resp = send_with_retry(|| {
+            self.http
+                .post(&add_url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+                .header("Content-Length", "0")
+        })
+        .await?;
+        if !resp.status().is_success() {
+            let err_txt = resp.text().await.unwrap_or_default();
+            return Err(anyhow!(
+                "Error creando carpeta '{}': {}",
+                server_relative_url,
+                err_txt
+            ));
+        }
+        Ok(true)
     }
 
     async fn item_exists_by_path(
@@ -934,7 +980,7 @@ impl SpoClient {
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
         let url = format!(
-            "{}/_api/web/roledefinitions?$select=Id,Name,Description,RoleTypeKind",
+            "{}/_api/web/roledefinitions?$select=Id,Name,Description,RoleTypeKind,Order,Hidden,BasePermissions",
             base
         );
 
@@ -957,8 +1003,101 @@ impl SpoClient {
                 name: r.name,
                 description: r.description.unwrap_or_default(),
                 role_type_kind: r.role_type_kind,
+                hidden: r.hidden,
+                order: r.order,
+                base_permissions_high: r
+                    .base_permissions
+                    .as_ref()
+                    .map(|bp| bp.high_u64())
+                    .unwrap_or(0),
+                base_permissions_low: r
+                    .base_permissions
+                    .as_ref()
+                    .map(|bp| bp.low_u64())
+                    .unwrap_or(0),
             })
             .collect())
+    }
+
+    /// Create a custom SharePoint Role Definition (Permission Level) on a site.
+    pub async fn create_role_definition(
+        &self,
+        site_url: &str,
+        name: &str,
+        description: &str,
+        order: i32,
+        base_permissions_high: u64,
+        base_permissions_low: u64,
+    ) -> Result<SpoRoleDefinition> {
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!("{}/_api/web/roledefinitions", base);
+        let body = build_create_role_definition_payload(
+            name,
+            description,
+            order,
+            base_permissions_high,
+            base_permissions_low,
+        );
+
+        let resp = send_with_retry(|| {
+            self.http
+                .post(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+                .header("Content-Type", SPO_JSON_VERBOSE)
+                .json(&body)
+        })
+        .await?;
+
+        let raw: RawRoleDefinition = check_json_response(
+            resp,
+            &format!("Error creando nivel de permiso '{}'", name),
+        )
+        .await?;
+
+        let (high, low) = match raw.base_permissions {
+            Some(bp) => (bp.high_u64(), bp.low_u64()),
+            None => (base_permissions_high, base_permissions_low),
+        };
+
+        Ok(SpoRoleDefinition {
+            id: raw.id,
+            name: raw.name,
+            description: raw.description.unwrap_or_else(|| description.to_string()),
+            role_type_kind: raw.role_type_kind,
+            hidden: raw.hidden,
+            order: raw.order,
+            base_permissions_high: high,
+            base_permissions_low: low,
+        })
+    }
+
+    /// Delete a SharePoint Role Definition (Permission Level) by ID (used for SQLite LIFO rollback).
+    pub async fn delete_role_definition(&self, site_url: &str, role_def_id: i64) -> Result<()> {
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!("{}/_api/web/roledefinitions({})", base, role_def_id);
+
+        let resp = send_with_retry(|| {
+            self.http
+                .delete(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+                .header("X-HTTP-Method", "DELETE")
+                .header("If-Match", "*")
+        })
+        .await?;
+
+        if !resp.status().is_success() {
+            let err_txt = resp.text().await.unwrap_or_default();
+            return Err(anyhow!(
+                "Error eliminando nivel de permiso {}: {}",
+                role_def_id,
+                err_txt
+            ));
+        }
+        Ok(())
     }
 
     /// Language-independent Role Definition resolver: matches exact name or maps common English/Spanish names to `RoleTypeKind`.
@@ -1202,5 +1341,32 @@ mod tests {
             "Planos de Obra",
             "/sites/Obra1/PlanosDeObra"
         ));
+    }
+
+    #[test]
+    fn test_build_create_role_definition_payload_formats_strings_and_order() {
+        let payload = build_create_role_definition_payload(
+            "Vista restringida",
+            "Ver páginas, elementos de lista y documentos.",
+            0,
+            176,
+            138612801,
+        );
+        assert_eq!(payload["__metadata"]["type"], "SP.RoleDefinition");
+        assert_eq!(payload["Name"], "Vista restringida");
+        assert_eq!(
+            payload["Description"],
+            "Ver páginas, elementos de lista y documentos."
+        );
+        assert_eq!(payload["Order"], i32::MAX);
+        assert_eq!(payload["BasePermissions"]["__metadata"]["type"], "SP.BasePermissions");
+        assert_eq!(payload["BasePermissions"]["High"], serde_json::json!("176"));
+        assert_eq!(
+            payload["BasePermissions"]["Low"],
+            serde_json::json!("138612801")
+        );
+
+        let payload_explicit = build_create_role_definition_payload("Custom", "", 64, 0, 1);
+        assert_eq!(payload_explicit["Order"], 64);
     }
 }

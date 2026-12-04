@@ -639,7 +639,8 @@ impl StagingQueue {
                 | StagingOp::RemoveFolderRole { .. }
                 | StagingOp::ResetFolderInheritance { .. }
                 | StagingOp::AssignSiteRole { .. }
-                | StagingOp::RemoveSiteRole { .. } => perms += 1,
+                | StagingOp::RemoveSiteRole { .. }
+                | StagingOp::CreateRoleDefinition { .. } => perms += 1,
                 StagingOp::ServerSideCopy { .. } => copies += 1,
                 StagingOp::SetSiteOfflineSync { .. } | StagingOp::SetLibraryOfflineSync { .. } => {
                     sync_changes += 1
@@ -1006,16 +1007,22 @@ impl TransactionExecutor {
             StagingOp::AddUserToGroup {
                 site_url,
                 group_id,
+                group_title,
                 user_identifier,
                 ..
             } => {
+                let resolved_gid = if *group_id > 0 {
+                    *group_id
+                } else {
+                    self.spo.resolve_group(site_url, group_title).await?.id
+                };
                 let added = self
                     .spo
-                    .add_user_to_group(site_url, *group_id, user_identifier)
+                    .add_user_to_group(site_url, resolved_gid, user_identifier)
                     .await?;
                 Ok(ReversePayload::RemoveAddedUser {
                     site_url: site_url.clone(),
-                    group_id: *group_id,
+                    group_id: resolved_gid,
                     user_id: Some(added.id),
                     login_name: added.login_name,
                 })
@@ -1075,6 +1082,39 @@ impl TransactionExecutor {
                 Ok(ReversePayload::DeleteCreatedGroup {
                     site_url: site_url.clone(),
                     group_id: created.id,
+                })
+            }
+            StagingOp::CreateRoleDefinition {
+                site_url,
+                role_name,
+                description,
+                order,
+                base_permissions_high,
+                base_permissions_low,
+            } => {
+                let existing = self.spo.get_role_definitions(site_url).await?;
+                if existing
+                    .iter()
+                    .any(|d| d.name.trim().eq_ignore_ascii_case(role_name.trim()))
+                {
+                    return Ok(ReversePayload::NoOp {
+                        reason: format!("El nivel de permiso '{}' ya existía en el destino", role_name),
+                    });
+                }
+                let created = self
+                    .spo
+                    .create_role_definition(
+                        site_url,
+                        role_name,
+                        description,
+                        *order,
+                        *base_permissions_high,
+                        *base_permissions_low,
+                    )
+                    .await?;
+                Ok(ReversePayload::DeleteCreatedRoleDefinition {
+                    site_url: site_url.clone(),
+                    role_def_id: created.id,
                 })
             }
             StagingOp::CreateFolder {
@@ -1614,6 +1654,14 @@ impl TransactionExecutor {
             ReversePayload::DeleteCreatedGroup { site_url, group_id } => {
                 self.spo.delete_group(site_url, *group_id).await
             }
+            ReversePayload::DeleteCreatedRoleDefinition {
+                site_url,
+                role_def_id,
+            } => {
+                self.spo
+                    .delete_role_definition(site_url, *role_def_id)
+                    .await
+            }
             ReversePayload::DeleteCreatedLibrary {
                 site_url,
                 library_id,
@@ -1899,6 +1947,63 @@ impl TransactionExecutor {
                     Lang::Es => format!("Grupo '{}' confirmado en destino (Id {})", g.title, g.id),
                     Lang::En => format!("Group '{}' confirmed at target (Id {})", g.title, g.id),
                 }),
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::CreateRoleDefinition {
+                site_url,
+                role_name,
+                base_permissions_high,
+                base_permissions_low,
+                ..
+            } => match self.spo.get_role_definitions(site_url).await {
+                Ok(defs) => match defs
+                    .iter()
+                    .find(|d| d.name.trim().eq_ignore_ascii_case(role_name.trim()))
+                {
+                    Some(found)
+                        if found.base_permissions_high == *base_permissions_high
+                            && found.base_permissions_low == *base_permissions_low =>
+                    {
+                        ok(match lang {
+                            Lang::Es => format!(
+                                "Nivel de permiso '{}' confirmado en destino (Id {}, High={}, Low={})",
+                                found.name, found.id, found.base_permissions_high, found.base_permissions_low
+                            ),
+                            Lang::En => format!(
+                                "Permission level '{}' confirmed at target (Id {}, High={}, Low={})",
+                                found.name, found.id, found.base_permissions_high, found.base_permissions_low
+                            ),
+                        })
+                    }
+                    Some(found) => fail(match lang {
+                        Lang::Es => format!(
+                            "Nivel de permiso '{}' existe en destino con máscara diferente (esperado High={}, Low={}; actual High={}, Low={})",
+                            found.name,
+                            base_permissions_high,
+                            base_permissions_low,
+                            found.base_permissions_high,
+                            found.base_permissions_low
+                        ),
+                        Lang::En => format!(
+                            "Permission level '{}' exists at target with different mask (expected High={}, Low={}; got High={}, Low={})",
+                            found.name,
+                            base_permissions_high,
+                            base_permissions_low,
+                            found.base_permissions_high,
+                            found.base_permissions_low
+                        ),
+                    }),
+                    None => fail(match lang {
+                        Lang::Es => format!(
+                            "No se encontró el nivel de permiso '{}' en destino",
+                            role_name
+                        ),
+                        Lang::En => format!(
+                            "Permission level '{}' not found at target",
+                            role_name
+                        ),
+                    }),
+                },
                 Err(e) => fail(e.to_string()),
             },
             StagingOp::DeleteGroup {

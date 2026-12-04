@@ -1042,12 +1042,20 @@ mod tests {
                 name: "Leer".to_string(),
                 description: "Ver páginas y descargar documentos".to_string(),
                 role_type_kind: 2,
+                hidden: false,
+                order: 0,
+                base_permissions_high: 0,
+                base_permissions_low: 0,
             },
             SpoRoleDefinition {
                 id: 2,
                 name: "Editar".to_string(),
                 description: "Agregar, editar y eliminar listas".to_string(),
                 role_type_kind: 4,
+                hidden: false,
+                order: 0,
+                base_permissions_high: 0,
+                base_permissions_low: 0,
             },
         ];
 
@@ -1186,12 +1194,20 @@ mod tests {
                 name: "Leer".to_string(),
                 description: String::new(),
                 role_type_kind: 2,
+                hidden: false,
+                order: 0,
+                base_permissions_high: 0,
+                base_permissions_low: 0,
             },
             SpoRoleDefinition {
                 id: 2,
                 name: "Editar".to_string(),
                 description: String::new(),
                 role_type_kind: 4,
+                hidden: false,
+                order: 0,
+                base_permissions_high: 0,
+                base_permissions_low: 0,
             },
         ];
         app.folders = vec![SpoFolder {
