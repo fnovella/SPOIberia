@@ -81,6 +81,7 @@ impl StagingQueue {
             StagingOp::AddUserToGroup {
                 site_url,
                 group_id,
+                group_title,
                 user_identifier,
                 ..
             } => {
@@ -91,10 +92,15 @@ impl StagingQueue {
                         StagingOp::RemoveUserFromGroup {
                             site_url: s,
                             group_id: g,
+                            group_title: existing_title,
                             user_identifier: u,
                             ..
                         } if s.eq_ignore_ascii_case(site_url)
-                            && *g == *group_id
+                            && if *group_id > 0 && *g > 0 {
+                                *g == *group_id
+                            } else {
+                                existing_title.eq_ignore_ascii_case(group_title)
+                            }
                             && u.eq_ignore_ascii_case(user_identifier)
                     )
                 }) {
@@ -105,6 +111,7 @@ impl StagingQueue {
             StagingOp::RemoveUserFromGroup {
                 site_url,
                 group_id,
+                group_title,
                 user_identifier,
                 ..
             } => {
@@ -115,10 +122,15 @@ impl StagingQueue {
                         StagingOp::AddUserToGroup {
                             site_url: s,
                             group_id: g,
+                            group_title: existing_title,
                             user_identifier: u,
                             ..
                         } if s.eq_ignore_ascii_case(site_url)
-                            && *g == *group_id
+                            && if *group_id > 0 && *g > 0 {
+                                *g == *group_id
+                            } else {
+                                existing_title.eq_ignore_ascii_case(group_title)
+                            }
                             && u.eq_ignore_ascii_case(user_identifier)
                     )
                 }) {
@@ -1030,17 +1042,23 @@ impl TransactionExecutor {
             StagingOp::RemoveUserFromGroup {
                 site_url,
                 group_id,
+                group_title,
                 user_id,
                 user_identifier,
                 ..
             } => {
+                let resolved_gid = if *group_id > 0 {
+                    *group_id
+                } else {
+                    self.spo.resolve_group(site_url, group_title).await?.id
+                };
                 let canonical_login = self
                     .spo
-                    .remove_user_from_group(site_url, *group_id, *user_id, user_identifier)
+                    .remove_user_from_group(site_url, resolved_gid, *user_id, user_identifier)
                     .await?;
                 Ok(ReversePayload::RestoreRemovedUser {
                     site_url: site_url.clone(),
-                    group_id: *group_id,
+                    group_id: resolved_gid,
                     login_name: canonical_login,
                 })
             }
@@ -1919,25 +1937,40 @@ impl TransactionExecutor {
                 user_id,
                 user_identifier,
                 ..
-            } => match self.spo.get_group_members(site_url, *group_id).await {
-                Ok(members) => {
-                    let still_present = members.iter().any(|u| {
-                        (*user_id == Some(u.id)) || user_matches_identifier(u, user_identifier)
-                    });
-                    if still_present {
-                        fail(match lang {
-                            Lang::Es => format!("Usuario '{}' sigue presente en el grupo '{}'", user_identifier, group_title),
-                            Lang::En => format!("User '{}' is still present in group '{}'", user_identifier, group_title),
-                        })
-                    } else {
-                        ok(match lang {
-                            Lang::Es => format!("Baja confirmada: '{}' ya no pertenece a '{}'", user_identifier, group_title),
-                            Lang::En => format!("Removal confirmed: '{}' is no longer in '{}'", user_identifier, group_title),
-                        })
+            } => {
+                let target_gid = if *group_id > 0 {
+                    *group_id
+                } else {
+                    match self.spo.resolve_group(site_url, group_title).await {
+                        Ok(g) => g.id,
+                        Err(e) => {
+                            return fail(match lang {
+                                Lang::Es => format!("No se pudo resolver el grupo '{}': {}", group_title, e),
+                                Lang::En => format!("Could not resolve group '{}': {}", group_title, e),
+                            });
+                        }
                     }
+                };
+                match self.spo.get_group_members(site_url, target_gid).await {
+                    Ok(members) => {
+                        let still_present = members.iter().any(|u| {
+                            (*user_id == Some(u.id)) || user_matches_identifier(u, user_identifier)
+                        });
+                        if still_present {
+                            fail(match lang {
+                                Lang::Es => format!("Usuario '{}' sigue presente en el grupo '{}'", user_identifier, group_title),
+                                Lang::En => format!("User '{}' is still present in group '{}'", user_identifier, group_title),
+                            })
+                        } else {
+                            ok(match lang {
+                                Lang::Es => format!("Baja confirmada: '{}' ya no pertenece a '{}'", user_identifier, group_title),
+                                Lang::En => format!("Removal confirmed: '{}' is no longer in '{}'", user_identifier, group_title),
+                            })
+                        }
+                    }
+                    Err(e) => fail(e.to_string()),
                 }
-                Err(e) => fail(e.to_string()),
-            },
+            }
             StagingOp::CreateGroup {
                 site_url,
                 group_title,
@@ -2552,6 +2585,42 @@ mod tests {
         });
         assert!(q.is_empty());
         assert_eq!(q.user_group_staging_state(site, 7, "ana@contoso.com"), None);
+    }
+
+    #[test]
+    fn test_staging_queue_unresolved_group_neutralization_uses_group_title() {
+        let mut q = StagingQueue::new();
+        let site = "https://contoso.sharepoint.com/sites/Test";
+
+        q.push(StagingOp::AddUserToGroup {
+            site_url: site.to_string(),
+            group_id: 0,
+            group_title: "01-RO".to_string(),
+            user_identifier: "ana@contoso.com".to_string(),
+            user_display_name: "Ana".to_string(),
+        });
+
+        // Different unresolved group (group_id: 0, different title) must NOT neutralize
+        q.push(StagingOp::RemoveUserFromGroup {
+            site_url: site.to_string(),
+            group_id: 0,
+            group_title: "01-RW".to_string(),
+            user_id: None,
+            user_identifier: "ana@contoso.com".to_string(),
+            user_display_name: "Ana".to_string(),
+        });
+        assert_eq!(q.len(), 2);
+
+        // Matching unresolved group (case-insensitive group_title) DOES neutralize
+        q.push(StagingOp::RemoveUserFromGroup {
+            site_url: site.to_string(),
+            group_id: 0,
+            group_title: "01-ro".to_string(),
+            user_id: None,
+            user_identifier: "ana@contoso.com".to_string(),
+            user_display_name: "Ana".to_string(),
+        });
+        assert_eq!(q.len(), 1);
     }
 
     #[test]

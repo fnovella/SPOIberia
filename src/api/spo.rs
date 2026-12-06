@@ -941,6 +941,40 @@ impl SpoClient {
         Ok(out)
     }
 
+    /// Fetch the currently authenticated SharePoint user in the given site (`GET /_api/web/currentuser`).
+    pub async fn get_current_user(&self, site_url: &str) -> Result<SpoUser> {
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!(
+            "{}/_api/web/currentuser?$select=Id,Title,Email,LoginName,UserPrincipalName,IsSiteAdmin,PrincipalType",
+            base
+        );
+
+        let resp = send_with_retry(|| {
+            self.http
+                .get(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+        })
+        .await?;
+
+        let raw: RawSpoUser = check_json_response(
+            resp,
+            "Error obteniendo el usuario actual del sitio",
+        )
+        .await?;
+
+        Ok(SpoUser {
+            id: raw.id,
+            title: raw.title.unwrap_or_else(|| raw.login_name.clone()),
+            email: raw.email.unwrap_or_default(),
+            login_name: raw.login_name,
+            upn: raw.upn,
+            is_site_admin: raw.is_site_admin,
+            principal_type: raw.principal_type,
+        })
+    }
+
     /// Ensure a user exists in the SharePoint site's User Information List and return their `SpoUser` (with `Id` and canonical `LoginName`).
     pub async fn ensure_user(&self, site_url: &str, logon_name: &str) -> Result<SpoUser> {
         let base = site_url.trim_end_matches('/');

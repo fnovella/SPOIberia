@@ -1,7 +1,8 @@
 use crate::api::spo::SpoClient;
 use crate::api::spo_folders::role_names_equivalent;
 use crate::models::{
-    CloneConfig, CloneMode, GroupKind, SpoGroup, SpoRoleDefinition, SpoUser, StagingOp,
+    CloneConfig, CloneMode, FolderPermissionEntry, GroupKind, SpoFolder, SpoGroup,
+    SpoRoleDefinition, SpoUser, StagingOp,
 };
 use crate::staging::StagingQueue;
 use anyhow::{anyhow, Result};
@@ -340,6 +341,187 @@ pub(crate) fn stage_destructive_group_cleanup(
     deleted_tgt_group_titles
 }
 
+pub(crate) fn resolve_actor_identifier(
+    actor_user: Option<&SpoUser>,
+    fallback_upn: Option<&str>,
+) -> Option<String> {
+    if let Some(u) = actor_user {
+        let clean = u.clean_identifier();
+        let login_suffix = u
+            .login_name
+            .split('|')
+            .next_back()
+            .unwrap_or(&u.login_name);
+        if !clean.is_empty() && clean.eq_ignore_ascii_case(login_suffix) {
+            return Some(clean);
+        }
+        if !u.login_name.trim().is_empty() {
+            return Some(u.login_name.trim().to_string());
+        }
+        if !clean.is_empty() {
+            return Some(clean);
+        }
+    }
+    fallback_upn
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+pub(crate) fn folder_entry_matches_actor(
+    entry: &FolderPermissionEntry,
+    actor_user: Option<&SpoUser>,
+    actor_upn: Option<&str>,
+) -> bool {
+    if !entry.principal_type.eq_ignore_ascii_case("User") {
+        return false;
+    }
+    if let Some(u) = actor_user {
+        if !u.login_name.trim().is_empty()
+            && crate::staging::principal_matches(entry, &u.login_name)
+        {
+            return true;
+        }
+        if !u.email.trim().is_empty() && crate::staging::principal_matches(entry, &u.email) {
+            return true;
+        }
+        if let Some(upn) = u.upn.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if crate::staging::principal_matches(entry, upn) {
+                return true;
+            }
+        }
+    }
+    if let Some(upn) = actor_upn.map(str::trim).filter(|s| !s.is_empty()) {
+        if crate::staging::principal_matches(entry, upn) {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn source_folder_grants_actor_full_control(
+    role_assignments: &[FolderPermissionEntry],
+    actor_user: Option<&SpoUser>,
+    actor_upn: Option<&str>,
+) -> bool {
+    role_assignments.iter().any(|ra| {
+        folder_entry_matches_actor(ra, actor_user, actor_upn)
+            && ra
+                .roles
+                .iter()
+                .any(|r| SpoClient::role_name_to_kind(r) == Some(5))
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stage_unique_folder_permissions(
+    tgt_url: &str,
+    tgt_lib_title: &str,
+    base_sub: &str,
+    unique_folders: &[SpoFolder],
+    group_name_map: &HashMap<String, String>,
+    src_m365_group_id: Option<&str>,
+    tgt_owner_grp: Option<&SpoGroup>,
+    tgt_member_grp: Option<&SpoGroup>,
+    actor_user: Option<&SpoUser>,
+    actor_upn: Option<&str>,
+    queue: &mut StagingQueue,
+) {
+    let actor_ident = resolve_actor_identifier(actor_user, actor_upn);
+    let mut actor_fc_cleanup_paths: Vec<String> = Vec::new();
+
+    for ufolder in unique_folders {
+        let target_rel_path = if base_sub.is_empty() {
+            ufolder.relative_path.clone()
+        } else {
+            format!("{}/{}", base_sub, ufolder.relative_path.trim_matches('/'))
+        };
+
+        queue.push(StagingOp::BreakFolderInheritance {
+            site_url: tgt_url.to_string(),
+            library_title: tgt_lib_title.to_string(),
+            relative_folder_path: target_rel_path.clone(),
+            copy_parent_roles: false,
+            clear_subscopes: true,
+        });
+
+        for ra in &ufolder.role_assignments {
+            let (mapped_principal, mapped_principal_type) =
+                if ra.principal_type == "SharePointGroup" {
+                    let name = group_name_map
+                        .get(&ra.principal_title.trim().to_lowercase())
+                        .cloned()
+                        .unwrap_or_else(|| ra.principal_title.clone());
+                    (name, ra.principal_type.clone())
+                } else if ra.principal_type == "SecurityGroup" {
+                    match match_src_m365_group_slot(&ra.principal_login_name, src_m365_group_id) {
+                        Some(GroupKind::AssociatedOwner) => {
+                            if let Some(tgt_g) = tgt_owner_grp {
+                                (tgt_g.title.clone(), "SharePointGroup".to_string())
+                            } else {
+                                (ra.principal_login_name.clone(), ra.principal_type.clone())
+                            }
+                        }
+                        Some(GroupKind::AssociatedMember) => {
+                            if let Some(tgt_g) = tgt_member_grp {
+                                (tgt_g.title.clone(), "SharePointGroup".to_string())
+                            } else {
+                                (ra.principal_login_name.clone(), ra.principal_type.clone())
+                            }
+                        }
+                        _ => (ra.principal_login_name.clone(), ra.principal_type.clone()),
+                    }
+                } else {
+                    let user_ident = ra
+                        .principal_login_name
+                        .split('|')
+                        .next_back()
+                        .unwrap_or(&ra.principal_login_name)
+                        .to_string();
+                    (user_ident, ra.principal_type.clone())
+                };
+
+            for role in &ra.roles {
+                queue.push(StagingOp::AssignFolderRole {
+                    site_url: tgt_url.to_string(),
+                    library_title: tgt_lib_title.to_string(),
+                    relative_folder_path: target_rel_path.clone(),
+                    principal_name: mapped_principal.clone(),
+                    principal_type: mapped_principal_type.clone(),
+                    role_name: role.clone(),
+                    create_group_if_missing: true,
+                });
+            }
+        }
+
+        if actor_ident.is_some()
+            && !source_folder_grants_actor_full_control(
+                &ufolder.role_assignments,
+                actor_user,
+                actor_upn,
+            )
+        {
+            actor_fc_cleanup_paths.push(target_rel_path);
+        }
+    }
+
+    // SharePoint's breakroleinheritance(copyRoleAssignments=false) auto-grants the calling user
+    // direct Full Control on every folder. Remove it bottom-up (deepest child first) so a
+    // non-SCA actor does not lose access to child folders before they are cleaned up.
+    if let Some(ref ident) = actor_ident {
+        for rel_path in actor_fc_cleanup_paths.into_iter().rev() {
+            queue.push(StagingOp::RemoveFolderRole {
+                site_url: tgt_url.to_string(),
+                library_title: tgt_lib_title.to_string(),
+                relative_folder_path: rel_path,
+                principal_name: ident.clone(),
+                principal_type: "User".to_string(),
+                role_name: "Full Control".to_string(),
+            });
+        }
+    }
+}
+
 pub(crate) fn find_missing_role_definitions<'a>(
     src_defs: &'a [SpoRoleDefinition],
     tgt_defs: &[SpoRoleDefinition],
@@ -392,10 +574,11 @@ impl SiteClonerEngine {
         let tgt_groups = self.spo.get_site_groups(tgt_url).await?;
         let src_libs = self.spo.get_document_libraries(src_url).await?;
         let tgt_libs = self.spo.get_document_libraries(tgt_url).await?;
-        let (src_m365_res, tgt_m365_res, src_title_res) = tokio::join!(
+        let (src_m365_res, tgt_m365_res, src_title_res, tgt_current_user_res) = tokio::join!(
             self.spo.get_site_m365_group_id(src_url),
             self.spo.get_site_m365_group_id(tgt_url),
-            self.spo.get_web_title(src_url)
+            self.spo.get_web_title(src_url),
+            self.spo.get_current_user(tgt_url)
         );
         let src_m365_group_id = src_m365_res.ok().flatten();
         let tgt_m365_group_id = tgt_m365_res.ok().flatten();
@@ -403,6 +586,7 @@ impl SiteClonerEngine {
             .ok()
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty());
+        let tgt_current_user = tgt_current_user_res.ok();
 
         let mut deleted_tgt_lib_ids: HashSet<String> = HashSet::new();
         let mut deleted_tgt_group_titles: HashSet<String> = HashSet::new();
@@ -751,82 +935,19 @@ impl SiteClonerEngine {
                     .await
                     .unwrap_or_default();
 
-                for ufolder in unique_folders {
-                    let target_rel_path = if base_sub.is_empty() {
-                        ufolder.relative_path.clone()
-                    } else {
-                        format!("{}/{}", base_sub, ufolder.relative_path.trim_matches('/'))
-                    };
-
-                    queue.push(StagingOp::BreakFolderInheritance {
-                        site_url: tgt_url.to_string(),
-                        library_title: tgt_lib_title.clone(),
-                        relative_folder_path: target_rel_path.clone(),
-                        copy_parent_roles: false,
-                        clear_subscopes: true,
-                    });
-
-                    for ra in ufolder.role_assignments {
-                        let (mapped_principal, mapped_principal_type) =
-                            if ra.principal_type == "SharePointGroup" {
-                                let name = group_name_map
-                                    .get(&ra.principal_title.trim().to_lowercase())
-                                    .cloned()
-                                    .unwrap_or_else(|| ra.principal_title.clone());
-                                (name, ra.principal_type.clone())
-                            } else if ra.principal_type == "SecurityGroup" {
-                                match match_src_m365_group_slot(
-                                    &ra.principal_login_name,
-                                    src_m365_group_id.as_deref(),
-                                ) {
-                                    Some(GroupKind::AssociatedOwner) => {
-                                        if let Some(tgt_g) = tgt_owner_grp {
-                                            (tgt_g.title.clone(), "SharePointGroup".to_string())
-                                        } else {
-                                            (
-                                                ra.principal_login_name.clone(),
-                                                ra.principal_type.clone(),
-                                            )
-                                        }
-                                    }
-                                    Some(GroupKind::AssociatedMember) => {
-                                        if let Some(tgt_g) = tgt_member_grp {
-                                            (tgt_g.title.clone(), "SharePointGroup".to_string())
-                                        } else {
-                                            (
-                                                ra.principal_login_name.clone(),
-                                                ra.principal_type.clone(),
-                                            )
-                                        }
-                                    }
-                                    _ => (
-                                        ra.principal_login_name.clone(),
-                                        ra.principal_type.clone(),
-                                    ),
-                                }
-                            } else {
-                                let user_ident = ra
-                                    .principal_login_name
-                                    .split('|')
-                                    .next_back()
-                                    .unwrap_or(&ra.principal_login_name)
-                                    .to_string();
-                                (user_ident, ra.principal_type.clone())
-                            };
-
-                        for role in ra.roles {
-                            queue.push(StagingOp::AssignFolderRole {
-                                site_url: tgt_url.to_string(),
-                                library_title: tgt_lib_title.clone(),
-                                relative_folder_path: target_rel_path.clone(),
-                                principal_name: mapped_principal.clone(),
-                                principal_type: mapped_principal_type.clone(),
-                                role_name: role,
-                                create_group_if_missing: true,
-                            });
-                        }
-                    }
-                }
+                stage_unique_folder_permissions(
+                    tgt_url,
+                    &tgt_lib_title,
+                    base_sub,
+                    &unique_folders,
+                    &group_name_map,
+                    src_m365_group_id.as_deref(),
+                    tgt_owner_grp,
+                    tgt_member_grp,
+                    tgt_current_user.as_ref(),
+                    cfg.current_actor_upn.as_deref(),
+                    &mut queue,
+                );
             }
         }
 
@@ -1321,5 +1442,305 @@ mod tests {
 
         let tgt_en_kind0 = vec![role_def(107, "Restricted View", 0, true)];
         assert!(find_missing_role_definitions(&src, &tgt_en_kind0).is_empty());
+    }
+
+    fn make_spo_folder(rel_path: &str, role_assignments: Vec<FolderPermissionEntry>) -> SpoFolder {
+        let name = rel_path.rsplit('/').next().unwrap_or(rel_path).to_string();
+        SpoFolder {
+            name,
+            server_relative_url: format!("/sites/SRC/Shared Documents/{}", rel_path),
+            relative_path: rel_path.to_string(),
+            item_id: None,
+            item_count: 0,
+            has_unique_role_assignments: true,
+            role_assignments,
+        }
+    }
+
+    fn make_folder_ra(
+        title: &str,
+        login_name: &str,
+        principal_type: &str,
+        roles: &[&str],
+    ) -> FolderPermissionEntry {
+        FolderPermissionEntry {
+            principal_id: 1,
+            principal_title: title.to_string(),
+            principal_login_name: login_name.to_string(),
+            principal_type: principal_type.to_string(),
+            roles: roles.iter().map(|r| r.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn test_stage_unique_folder_permissions_removes_actor_full_control_bottom_up() {
+        let tgt_url = "https://contoso.sharepoint.com/sites/TGT";
+        let actor = make_principal(
+            42,
+            "Admin",
+            "admin@contoso.com",
+            "i:0#.f|membership|admin@contoso.com",
+            1,
+        );
+        let folders = vec![
+            make_spo_folder(
+                "01_Dir",
+                vec![make_folder_ra("01-RO", "01-RO", "SharePointGroup", &["Leer"])],
+            ),
+            make_spo_folder(
+                "01_Dir/Sub",
+                vec![make_folder_ra("01-RW", "01-RW", "SharePointGroup", &["Editar"])],
+            ),
+        ];
+
+        let mut queue = StagingQueue::new();
+        stage_unique_folder_permissions(
+            tgt_url,
+            "Documentos",
+            "Base",
+            &folders,
+            &HashMap::new(),
+            None,
+            None,
+            None,
+            Some(&actor),
+            Some("admin@contoso.com"),
+            &mut queue,
+        );
+
+        // Expect: Break(01_Dir), Assign(01_Dir), Break(01_Dir/Sub), Assign(01_Dir/Sub),
+        // then RemoveFolderRole bottom-up: Base/01_Dir/Sub first, Base/01_Dir second.
+        assert_eq!(queue.ops.len(), 6);
+        assert!(matches!(
+            &queue.ops[4],
+            StagingOp::RemoveFolderRole {
+                relative_folder_path,
+                principal_name,
+                principal_type,
+                role_name,
+                ..
+            } if relative_folder_path == "Base/01_Dir/Sub"
+                && principal_name == "admin@contoso.com"
+                && principal_type == "User"
+                && role_name == "Full Control"
+        ));
+        assert!(matches!(
+            &queue.ops[5],
+            StagingOp::RemoveFolderRole {
+                relative_folder_path,
+                principal_name,
+                role_name,
+                ..
+            } if relative_folder_path == "Base/01_Dir"
+                && principal_name == "admin@contoso.com"
+                && role_name == "Full Control"
+        ));
+    }
+
+    #[test]
+    fn test_stage_unique_folder_permissions_keeps_read_and_removes_auto_full_control() {
+        let tgt_url = "https://contoso.sharepoint.com/sites/TGT";
+        let actor = make_principal(
+            42,
+            "Admin",
+            "admin@contoso.com",
+            "i:0#.f|membership|admin@contoso.com",
+            1,
+        );
+        let folders = vec![make_spo_folder(
+            "01_Dir",
+            vec![make_folder_ra(
+                "Admin",
+                "i:0#.f|membership|admin@contoso.com",
+                "User",
+                &["Read"],
+            )],
+        )];
+
+        let mut queue = StagingQueue::new();
+        stage_unique_folder_permissions(
+            tgt_url,
+            "Documentos",
+            "",
+            &folders,
+            &HashMap::new(),
+            None,
+            None,
+            None,
+            Some(&actor),
+            Some("admin@contoso.com"),
+            &mut queue,
+        );
+
+        assert_eq!(queue.ops.len(), 3);
+        assert!(matches!(
+            &queue.ops[1],
+            StagingOp::AssignFolderRole {
+                principal_name,
+                role_name,
+                ..
+            } if principal_name == "admin@contoso.com" && role_name == "Read"
+        ));
+        assert!(matches!(
+            &queue.ops[2],
+            StagingOp::RemoveFolderRole {
+                principal_name,
+                role_name,
+                ..
+            } if principal_name == "admin@contoso.com" && role_name == "Full Control"
+        ));
+    }
+
+    #[test]
+    fn test_stage_unique_folder_permissions_preserves_explicit_source_full_control() {
+        let tgt_url = "https://contoso.sharepoint.com/sites/TGT";
+        let actor = make_principal(
+            42,
+            "Admin",
+            "admin@contoso.com",
+            "i:0#.f|membership|admin@contoso.com",
+            1,
+        );
+        let folders = vec![
+            make_spo_folder(
+                "01_En",
+                vec![make_folder_ra(
+                    "Admin",
+                    "i:0#.f|membership|admin@contoso.com",
+                    "User",
+                    &["Full Control"],
+                )],
+            ),
+            make_spo_folder(
+                "02_Es",
+                vec![make_folder_ra(
+                    "Admin",
+                    "i:0#.f|membership|ADMIN@CONTOSO.COM",
+                    "User",
+                    &["Control total"],
+                )],
+            ),
+        ];
+
+        let mut queue = StagingQueue::new();
+        stage_unique_folder_permissions(
+            tgt_url,
+            "Documentos",
+            "",
+            &folders,
+            &HashMap::new(),
+            None,
+            None,
+            None,
+            Some(&actor),
+            Some("admin@contoso.com"),
+            &mut queue,
+        );
+
+        assert!(!queue
+            .ops
+            .iter()
+            .any(|op| matches!(op, StagingOp::RemoveFolderRole { .. })));
+    }
+
+    #[test]
+    fn test_stage_unique_folder_permissions_group_full_control_still_cleans_direct_actor() {
+        let tgt_url = "https://contoso.sharepoint.com/sites/TGT";
+        let actor = make_principal(
+            42,
+            "Admin",
+            "admin@contoso.com",
+            "i:0#.f|membership|admin@contoso.com",
+            1,
+        );
+        let tgt_owner = make_group(3, "Propietarios TGT", GroupKind::AssociatedOwner);
+        let mut group_map = HashMap::new();
+        group_map.insert(
+            "propietarios src".to_string(),
+            "Propietarios TGT".to_string(),
+        );
+
+        let folders = vec![make_spo_folder(
+            "01_Dir",
+            vec![make_folder_ra(
+                "Propietarios SRC",
+                "Propietarios SRC",
+                "SharePointGroup",
+                &["Control total"],
+            )],
+        )];
+
+        let mut queue = StagingQueue::new();
+        stage_unique_folder_permissions(
+            tgt_url,
+            "Documentos",
+            "",
+            &folders,
+            &group_map,
+            None,
+            Some(&tgt_owner),
+            None,
+            Some(&actor),
+            Some("admin@contoso.com"),
+            &mut queue,
+        );
+
+        assert!(queue.ops.iter().any(|op| matches!(
+            op,
+            StagingOp::AssignFolderRole {
+                principal_name,
+                role_name,
+                ..
+            } if principal_name == "Propietarios TGT" && role_name == "Control total"
+        )));
+        assert!(queue.ops.iter().any(|op| matches!(
+            op,
+            StagingOp::RemoveFolderRole {
+                principal_name,
+                role_name,
+                ..
+            } if principal_name == "admin@contoso.com" && role_name == "Full Control"
+        )));
+    }
+
+    #[test]
+    fn test_resolve_actor_identifier_and_matching_handles_case_and_guest_ext() {
+        let normal = make_principal(
+            1,
+            "Admin",
+            "Admin@Contoso.com",
+            "i:0#.f|membership|admin@contoso.com",
+            1,
+        );
+        assert_eq!(
+            resolve_actor_identifier(Some(&normal), None).as_deref(),
+            Some("Admin@Contoso.com")
+        );
+
+        let guest = make_principal(
+            2,
+            "Guest",
+            "guest@partner.com",
+            "i:0#.f|membership|guest_partner.com#ext#@contoso.onmicrosoft.com",
+            1,
+        );
+        // For #EXT# guests where email != login_name suffix, login_name is preserved
+        assert_eq!(
+            resolve_actor_identifier(Some(&guest), None).as_deref(),
+            Some("i:0#.f|membership|guest_partner.com#ext#@contoso.onmicrosoft.com")
+        );
+
+        let guest_ra = make_folder_ra(
+            "Guest",
+            "i:0#.f|membership|GUEST_PARTNER.COM#EXT#@contoso.onmicrosoft.com",
+            "User",
+            &["Full Control"],
+        );
+        assert!(folder_entry_matches_actor(&guest_ra, Some(&guest), None));
+        assert!(source_folder_grants_actor_full_control(
+            &[guest_ra],
+            Some(&guest),
+            None
+        ));
     }
 }
