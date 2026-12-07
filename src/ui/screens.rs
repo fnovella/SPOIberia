@@ -395,7 +395,7 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
 
     // Right Pane: Group Members + Pending Staged Additions/Removals
     let right_focused = app.focus == PaneFocus::Right;
-    let current_grp_id = app.selected_group().map(|g| g.id).unwrap_or(-1);
+    let current_grp_id = app.selected_group().map(|g| g.id).unwrap_or(i64::MIN);
     let current_grp_title = app
         .selected_group()
         .map(|g| g.title.as_str())

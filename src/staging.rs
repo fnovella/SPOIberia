@@ -4,8 +4,8 @@ use crate::clone_log::{ExecutionProgressEvent, VerificationResult, VerificationS
 use crate::db::Database;
 use crate::i18n::Lang;
 use crate::models::{
-    FolderPermissionEntry, ReversePayload, SpoGroup, SpoLibrary, SpoRoleDefinition, SpoUser,
-    StagingOp, TransactionOpRecord, TransactionRecord,
+    FolderPermissionEntry, ReversePayload, SpoGroup, SpoLibrary, SpoRoleDefinition, SpoSite,
+    SpoUser, StagingOp, TransactionOpRecord, TransactionRecord, SITE_COLLECTION_ADMINS_GROUP_ID,
 };
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -469,6 +469,18 @@ impl StagingQueue {
                 {
                     return Some(false);
                 }
+                StagingOp::SetSiteAdmin {
+                    site_url: s,
+                    user_identifier: u,
+                    is_site_admin,
+                    ..
+                } if group_id == SITE_COLLECTION_ADMINS_GROUP_ID
+                    && s.trim_end_matches('/')
+                        .eq_ignore_ascii_case(site_url.trim_end_matches('/'))
+                    && u.eq_ignore_ascii_case(user_identifier) =>
+                {
+                    return Some(*is_site_admin);
+                }
                 _ => {}
             }
         }
@@ -481,6 +493,7 @@ impl StagingQueue {
         site_url: &str,
         group_id: i64,
     ) -> Vec<(String, String)> {
+        let target_site = site_url.trim_end_matches('/');
         self.ops
             .iter()
             .filter_map(|op| match op {
@@ -490,7 +503,20 @@ impl StagingQueue {
                     user_identifier,
                     user_display_name,
                     ..
-                } if s.eq_ignore_ascii_case(site_url) && *g == group_id => {
+                } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                    && *g == group_id =>
+                {
+                    Some((user_display_name.clone(), user_identifier.clone()))
+                }
+                StagingOp::SetSiteAdmin {
+                    site_url: s,
+                    user_identifier,
+                    user_display_name,
+                    is_site_admin: true,
+                    ..
+                } if group_id == SITE_COLLECTION_ADMINS_GROUP_ID
+                    && s.trim_end_matches('/').eq_ignore_ascii_case(target_site) =>
+                {
                     Some((user_display_name.clone(), user_identifier.clone()))
                 }
                 _ => None,
@@ -500,6 +526,7 @@ impl StagingQueue {
 
     /// Count pending operations for a specific group.
     pub fn count_for_group(&self, site_url: &str, group_id: i64) -> usize {
+        let target_site = site_url.trim_end_matches('/');
         self.ops
             .iter()
             .filter(|op| match op {
@@ -512,7 +539,13 @@ impl StagingQueue {
                     site_url: s,
                     group_id: g,
                     ..
-                } => s.eq_ignore_ascii_case(site_url) && *g == group_id,
+                } => {
+                    s.trim_end_matches('/').eq_ignore_ascii_case(target_site) && *g == group_id
+                }
+                StagingOp::SetSiteAdmin { site_url: s, .. } => {
+                    group_id == SITE_COLLECTION_ADMINS_GROUP_ID
+                        && s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                }
                 _ => false,
             })
             .count()
@@ -849,6 +882,104 @@ impl TxLookupCache {
     }
 }
 
+pub(crate) struct QueuePermissionRequirements {
+    pub requires_site_admin: bool,
+    pub requires_manage_permissions: bool,
+}
+
+/// Inspect a `StagingQueue` to determine whether pre-flight site-level permissions
+/// (`IsSiteAdmin` and/or `ManagePermissions`) are required before executing any step.
+pub(crate) fn queue_permission_requirements(queue: &StagingQueue) -> QueuePermissionRequirements {
+    let mut requires_site_admin = false;
+    let mut requires_manage_permissions = false;
+    for op in &queue.ops {
+        match op {
+            StagingOp::SetSiteAdmin { .. } => {
+                requires_site_admin = true;
+                requires_manage_permissions = true;
+                break;
+            }
+            StagingOp::DeleteGroup { .. }
+            | StagingOp::DeleteLibrary { .. }
+            | StagingOp::DeleteFolder { .. }
+            | StagingOp::DeleteFile { .. }
+            | StagingOp::CreateGroup { .. }
+            | StagingOp::CreateRoleDefinition { .. }
+            | StagingOp::AssignSiteRole { .. }
+            | StagingOp::RemoveSiteRole { .. }
+            | StagingOp::ResetLibraryInheritance { .. }
+            | StagingOp::BreakLibraryInheritance { .. }
+            | StagingOp::AssignLibraryRole { .. }
+            | StagingOp::RemoveLibraryRole { .. }
+            | StagingOp::BreakFolderInheritance { .. }
+            | StagingOp::ResetFolderInheritance { .. }
+            | StagingOp::AssignFolderRole { .. }
+            | StagingOp::RemoveFolderRole { .. }
+            | StagingOp::CreateLibrary { .. }
+            | StagingOp::SetSiteOfflineSync { .. }
+            | StagingOp::SetLibraryOfflineSync { .. }
+            | StagingOp::SetLibraryOneDriveShortcuts { .. } => {
+                requires_manage_permissions = true;
+            }
+            StagingOp::AddUserToGroup { .. }
+            | StagingOp::RemoveUserFromGroup { .. }
+            | StagingOp::CreateFolder { .. }
+            | StagingOp::ServerSideCopy { .. } => {}
+        }
+    }
+    QueuePermissionRequirements {
+        requires_site_admin,
+        requires_manage_permissions,
+    }
+}
+
+/// Validate that the operator holds the minimum required site-level permissions
+/// before creating a SQLite transaction or mutating SharePoint.
+pub(crate) fn evaluate_preflight_access(
+    reqs: QueuePermissionRequirements,
+    site_access: Option<&SpoSite>,
+    site_url: &str,
+    actor_upn: &str,
+    lang: Lang,
+) -> Result<()> {
+    if !reqs.requires_site_admin && !reqs.requires_manage_permissions {
+        return Ok(());
+    }
+    match site_access {
+        None => Err(anyhow!(
+            "{}",
+            match lang {
+                Lang::Es => format!(
+                    "Pre-flight abortado sin modificar el sitio: '{}' no tiene permisos de Site Collection Administrator (SCA) ni Control Total (ManagePermissions) en '{}'.",
+                    actor_upn, site_url
+                ),
+                Lang::En => format!(
+                    "Pre-flight aborted without modifying the site: '{}' has neither Site Collection Administrator (SCA) nor Full Control (ManagePermissions) access on '{}'.",
+                    actor_upn, site_url
+                ),
+            }
+        )),
+        Some(site) if reqs.requires_site_admin && !site.is_site_admin => Err(anyhow!(
+            "{}",
+            match lang {
+                Lang::Es => format!(
+                    "Pre-flight abortado sin modificar el sitio: el plan incluye cambios de Site Collection Administrator ([SCA]), pero '{}' solo tiene rol {} (IsSiteAdmin=false) en '{}'. Añádelo primero como SCA en ese sitio.",
+                    actor_upn,
+                    site.role.badge(),
+                    site_url
+                ),
+                Lang::En => format!(
+                    "Pre-flight aborted without modifying the site: the plan includes Site Collection Administrator ([SCA]) changes, but '{}' only has role {} (IsSiteAdmin=false) on '{}'. Add them as a Site Collection Administrator on that site first.",
+                    actor_upn,
+                    site.role.badge(),
+                    site_url
+                ),
+            }
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
 pub struct TransactionExecutor {
     spo: SpoClient,
     db: Database,
@@ -938,6 +1069,18 @@ impl TransactionExecutor {
                     "No pending changes in queue to apply"
                 )
             ));
+        }
+
+        let preflight_reqs = queue_permission_requirements(queue);
+        if preflight_reqs.requires_site_admin || preflight_reqs.requires_manage_permissions {
+            let site_access = self.spo.check_user_site_role(site_url).await?;
+            evaluate_preflight_access(
+                preflight_reqs,
+                site_access.as_ref(),
+                site_url,
+                actor_upn,
+                lang,
+            )?;
         }
 
         let tx_id = self.db.create_transaction(
@@ -3769,5 +3912,109 @@ mod tests {
             is_site_admin: false,
         });
         assert!(q.is_empty());
+    }
+
+    #[test]
+    fn test_sca_staging_visual_feedback_helpers() {
+        let site = "https://contoso.sharepoint.com/sites/Tgt";
+        let mut q = StagingQueue::new();
+        q.push(StagingOp::SetSiteAdmin {
+            site_url: format!("{}/", site),
+            user_identifier: "alice@contoso.com".to_string(),
+            user_display_name: "Alice".to_string(),
+            is_site_admin: true,
+        });
+        q.push(StagingOp::SetSiteAdmin {
+            site_url: site.to_string(),
+            user_identifier: "bob@contoso.com".to_string(),
+            user_display_name: "Bob".to_string(),
+            is_site_admin: false,
+        });
+
+        // Additions & states appear for SITE_COLLECTION_ADMINS_GROUP_ID
+        let adds = q.pending_additions_for_group(site, SITE_COLLECTION_ADMINS_GROUP_ID);
+        assert_eq!(adds, vec![("Alice".to_string(), "alice@contoso.com".to_string())]);
+        assert_eq!(
+            q.user_group_staging_state(site, SITE_COLLECTION_ADMINS_GROUP_ID, "ALICE@contoso.com"),
+            Some(true)
+        );
+        assert_eq!(
+            q.user_group_staging_state(site, SITE_COLLECTION_ADMINS_GROUP_ID, "bob@contoso.com"),
+            Some(false)
+        );
+        assert_eq!(q.count_for_group(site, SITE_COLLECTION_ADMINS_GROUP_ID), 2);
+
+        // Must not leak into regular group IDs or i64::MIN
+        assert!(q.pending_additions_for_group(site, 5).is_empty());
+        assert!(q.pending_additions_for_group(site, i64::MIN).is_empty());
+        assert_eq!(q.user_group_staging_state(site, 5, "alice@contoso.com"), None);
+        assert_eq!(q.count_for_group(site, 5), 0);
+        assert_eq!(q.count_for_group(site, i64::MIN), 0);
+    }
+
+    #[test]
+    fn test_preflight_permission_requirements_and_evaluation() {
+        let site_url = "https://contoso.sharepoint.com/sites/Tgt";
+        let actor = "op@contoso.com";
+
+        let owner_only = SpoSite {
+            title: "Tgt".to_string(),
+            url: site_url.to_string(),
+            description: None,
+            role: crate::models::SiteRole::Owner,
+            is_site_admin: false,
+        };
+        let site_admin = SpoSite {
+            title: "Tgt".to_string(),
+            url: site_url.to_string(),
+            description: None,
+            role: crate::models::SiteRole::SiteAdmin,
+            is_site_admin: true,
+        };
+
+        // 1. Member-only queue requires neither
+        let mut q_members = StagingQueue::new();
+        q_members.push(StagingOp::AddUserToGroup {
+            site_url: site_url.to_string(),
+            group_id: 5,
+            group_title: "Members".to_string(),
+            user_identifier: "u@contoso.com".to_string(),
+            user_display_name: "U".to_string(),
+        });
+        let reqs_m = queue_permission_requirements(&q_members);
+        assert!(!reqs_m.requires_site_admin);
+        assert!(!reqs_m.requires_manage_permissions);
+        assert!(evaluate_preflight_access(reqs_m, None, site_url, actor, Lang::Es).is_ok());
+
+        // 2. Destructive / group / library queue requires manage_permissions only
+        let mut q_admin_ops = StagingQueue::new();
+        q_admin_ops.push(StagingOp::DeleteGroup {
+            site_url: site_url.to_string(),
+            group_id: 10,
+            group_title: "Custom".to_string(),
+        });
+        let reqs_a = queue_permission_requirements(&q_admin_ops);
+        assert!(!reqs_a.requires_site_admin);
+        assert!(reqs_a.requires_manage_permissions);
+        assert!(evaluate_preflight_access(reqs_a, None, site_url, actor, Lang::Es).is_err());
+        let reqs_a2 = queue_permission_requirements(&q_admin_ops);
+        assert!(evaluate_preflight_access(reqs_a2, Some(&owner_only), site_url, actor, Lang::Es).is_ok());
+
+        // 3. Queue with SetSiteAdmin requires IsSiteAdmin=true
+        let mut q_sca = StagingQueue::new();
+        q_sca.push(StagingOp::SetSiteAdmin {
+            site_url: site_url.to_string(),
+            user_identifier: "alice@contoso.com".to_string(),
+            user_display_name: "Alice".to_string(),
+            is_site_admin: true,
+        });
+        let reqs_s = queue_permission_requirements(&q_sca);
+        assert!(reqs_s.requires_site_admin);
+        assert!(reqs_s.requires_manage_permissions);
+        assert!(evaluate_preflight_access(reqs_s, None, site_url, actor, Lang::Es).is_err());
+        let reqs_s2 = queue_permission_requirements(&q_sca);
+        assert!(evaluate_preflight_access(reqs_s2, Some(&owner_only), site_url, actor, Lang::En).is_err());
+        let reqs_s3 = queue_permission_requirements(&q_sca);
+        assert!(evaluate_preflight_access(reqs_s3, Some(&site_admin), site_url, actor, Lang::Es).is_ok());
     }
 }
