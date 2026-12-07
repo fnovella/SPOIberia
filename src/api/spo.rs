@@ -64,11 +64,11 @@ pub struct BasePermissionsMask {
 
 impl BasePermissionsMask {
     pub fn high_u64(&self) -> u64 {
-        Self::val_to_u64(&self.high)
+        crate::api::json_val_to_u64(Some(&self.high))
     }
 
     pub fn low_u64(&self) -> u64 {
-        Self::val_to_u64(&self.low)
+        crate::api::json_val_to_u64(Some(&self.low))
     }
 
     pub fn has_any(&self) -> bool {
@@ -164,14 +164,6 @@ impl BasePermissionsMask {
             "None".to_string()
         }
     }
-
-    fn val_to_u64(v: &serde_json::Value) -> u64 {
-        match v {
-            serde_json::Value::Number(n) => n.as_u64().unwrap_or(0),
-            serde_json::Value::String(s) => s.parse::<u64>().unwrap_or(0),
-            _ => 0,
-        }
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -240,6 +232,20 @@ struct RawSpoUser {
     principal_type: i32,
 }
 
+impl From<RawSpoUser> for SpoUser {
+    fn from(u: RawSpoUser) -> Self {
+        Self {
+            id: u.id,
+            title: u.title.unwrap_or_else(|| u.login_name.clone()),
+            email: u.email.unwrap_or_default(),
+            login_name: u.login_name,
+            upn: u.upn,
+            is_site_admin: u.is_site_admin,
+            principal_type: u.principal_type,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct RawWebOfflineSync {
     #[serde(rename = "Title")]
@@ -258,10 +264,7 @@ struct RawSubWeb {
 
 impl SpoClient {
     pub fn new(auth: AuthManager) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("spoiberia/", env!("CARGO_PKG_VERSION")))
-            .timeout(std::time::Duration::from_secs(45))
-            .build()?;
+        let http = crate::api::build_safe_http_client()?;
         Ok(Self { http, auth })
     }
 
@@ -325,7 +328,7 @@ impl SpoClient {
         user_upn: Option<&str>,
     ) -> Result<Vec<(String, String, Option<String>)>> {
         if let Some(kw) = keyword_filter.map(str::trim).filter(|s| !s.is_empty()) {
-            let clean = kw.replace(['\'', '"'], "");
+            let clean = kw.replace(['\'', '"', '(', ')', ':', '*', '\\'], "");
             let kql = format!("contentclass:STS_Site AND ({}* OR Path:*{})", clean, clean);
             return self
                 .search_sites_with_query(root_site_url, &kql, 0, 500, None)
@@ -833,15 +836,7 @@ impl SpoClient {
             .value
             .into_iter()
             .filter(|u| !u.login_name.to_lowercase().contains("sharepoint\\system"))
-            .map(|u| SpoUser {
-                id: u.id,
-                title: u.title.unwrap_or_else(|| u.login_name.clone()),
-                email: u.email.unwrap_or_default(),
-                login_name: u.login_name,
-                upn: u.upn,
-                is_site_admin: u.is_site_admin,
-                principal_type: u.principal_type,
-            })
+            .map(SpoUser::from)
             .collect();
 
         users.sort_by_key(|a| a.title.to_lowercase());
@@ -964,15 +959,7 @@ impl SpoClient {
         )
         .await?;
 
-        Ok(SpoUser {
-            id: raw.id,
-            title: raw.title.unwrap_or_else(|| raw.login_name.clone()),
-            email: raw.email.unwrap_or_default(),
-            login_name: raw.login_name,
-            upn: raw.upn,
-            is_site_admin: raw.is_site_admin,
-            principal_type: raw.principal_type,
-        })
+        Ok(SpoUser::from(raw))
     }
 
     /// Ensure a user exists in the SharePoint site's User Information List and return their `SpoUser` (with `Id` and canonical `LoginName`).
@@ -998,15 +985,7 @@ impl SpoClient {
         )
         .await?;
 
-        Ok(SpoUser {
-            id: raw.id,
-            title: raw.title.unwrap_or_else(|| raw.login_name.clone()),
-            email: raw.email.unwrap_or_default(),
-            login_name: raw.login_name,
-            upn: raw.upn,
-            is_site_admin: raw.is_site_admin,
-            principal_type: raw.principal_type,
-        })
+        Ok(SpoUser::from(raw))
     }
 
     /// Add a user to a SharePoint group by ensuring the user first, then posting their canonical `LoginName`.

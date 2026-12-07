@@ -14,6 +14,15 @@ use ratatui::{
     Frame,
 };
 
+pub(super) const SELECTION_BG: Color = Color::Rgb(30, 58, 95);
+
+pub(super) fn selected_row_style() -> Style {
+    Style::default()
+        .bg(SELECTION_BG)
+        .fg(Color::White)
+        .add_modifier(Modifier::BOLD)
+}
+
 pub fn draw_ui(f: &mut Frame<'_>, app: &App) {
     let area = f.area();
     let inner_width = area.width.saturating_sub(2) as usize;
@@ -42,8 +51,21 @@ pub fn draw_ui(f: &mut Frame<'_>, app: &App) {
     draw_footer(f, footer_lines, chunks[2]);
 
     if !matches!(app.modal, Modal::None) {
+        dim_background(f);
         modals::draw_modal(f, app);
     }
+}
+
+fn dim_background(f: &mut Frame<'_>) {
+    let area = f.area();
+    f.buffer_mut().set_style(
+        area,
+        Style::default()
+            .fg(Color::DarkGray)
+            .bg(Color::Reset)
+            .add_modifier(Modifier::DIM)
+            .remove_modifier(Modifier::BOLD | Modifier::REVERSED),
+    );
 }
 
 fn draw_header(f: &mut Frame<'_>, app: &App, area: Rect) {
@@ -1903,5 +1925,54 @@ mod tests {
             en_txt.contains("Export log (.log)"),
             "expected English export prompt:\n{en_txt}"
         );
+    }
+
+    #[test]
+    fn test_foreground_emphasis_and_modal_backdrop_dimming() {
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::GroupsAndUsers;
+        app.focus = PaneFocus::Left;
+        app.current_site = Some(SpoSite {
+            title: "Obra 1".to_string(),
+            url: "https://contoso.sharepoint.com/sites/Obra1".to_string(),
+            description: None,
+            role: SiteRole::SiteAdmin,
+            is_site_admin: true,
+        });
+
+        let backend = TestBackend::new(120, 26);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let buf = terminal.backend().buffer();
+        // Header (y=0..3) and Site Modules bar (y=3..6); split panes start at y=6.
+        // Left pane (x=0, y=6) is focused -> thick corner in Cyan.
+        assert_eq!(buf[(0, 6)].symbol(), "┏");
+        assert_eq!(buf[(0, 6)].fg, Color::Cyan);
+        assert!(buf[(0, 6)].modifier.contains(Modifier::BOLD));
+
+        // Right pane (38% of 120 = 45, so right pane starts around x=45..46) is inactive -> rounded corner in DarkGray.
+        let right_x = (0..120)
+            .find(|&x| x > 0 && buf[(x, 6)].symbol() == "╭")
+            .expect("expected rounded top-left corner for inactive right pane");
+        assert_eq!(buf[(right_x, 6)].fg, Color::DarkGray);
+
+        // Now open a modal and verify background dimming + thick modal border without DIM.
+        app.modal = Modal::Help;
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let modal_buf = terminal.backend().buffer();
+
+        // Background cell (0, 0) is dimmed.
+        assert_eq!(modal_buf[(0, 0)].fg, Color::DarkGray);
+        assert!(modal_buf[(0, 0)].modifier.contains(Modifier::DIM));
+
+        // Modal centered_rect(78, 88, 120x26): top-left corner of modal should be thick '┏' without DIM.
+        let modal_area = centered_rect(78, 88, modal_buf.area);
+        let corner = &modal_buf[(modal_area.x, modal_area.y)];
+        assert_eq!(corner.symbol(), "┏");
+        assert_eq!(corner.fg, Color::Yellow);
+        assert!(corner.modifier.contains(Modifier::BOLD));
+        assert!(!corner.modifier.contains(Modifier::DIM));
     }
 }

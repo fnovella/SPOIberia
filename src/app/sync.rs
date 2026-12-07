@@ -6,7 +6,213 @@ use crate::models::{
 
 use super::*;
 
+#[derive(Clone, Copy)]
+enum SyncToastKind {
+    LibSync,
+    LibShortcuts,
+    LibBoth,
+    SiteSync,
+    SiteShortcuts,
+    SiteBoth,
+}
+
 impl App {
+    fn require_selected_library(&mut self) -> Option<(String, SpoLibrary)> {
+        let site_url = self.current_site.as_ref().map(|s| s.url.clone())?;
+        let Some(lib) = self.selected_library().cloned() else {
+            self.status_toast = Some((
+                self.lang
+                    .tr("No hay ninguna biblioteca seleccionada", "No library selected")
+                    .to_string(),
+                true,
+            ));
+            return None;
+        };
+        Some((site_url, lib))
+    }
+
+    fn stage_library_sync_changes(
+        &mut self,
+        site_url: &str,
+        lib: &SpoLibrary,
+        sync_target: Option<bool>,
+        shortcut_target: Option<bool>,
+    ) {
+        if let Some(target_exclude) = sync_target {
+            self.staging.push(StagingOp::SetLibraryOfflineSync {
+                site_url: site_url.to_string(),
+                library_id: lib.id.clone(),
+                library_title: lib.title.clone(),
+                exclude_from_offline_client: target_exclude,
+                apply_view_formatting: false,
+            });
+        }
+        if let Some(target_hide) = shortcut_target {
+            self.staging.push(StagingOp::SetLibraryOneDriveShortcuts {
+                site_url: site_url.to_string(),
+                library_id: lib.id.clone(),
+                library_title: lib.title.clone(),
+                hide_shortcut_button: target_hide,
+            });
+        }
+    }
+
+    fn set_sync_toggle_toast(
+        &mut self,
+        any_pending: bool,
+        target_block: bool,
+        kind: SyncToastKind,
+        scope_label: &str,
+    ) {
+        let msg = match (kind, any_pending, target_block, self.lang) {
+            (SyncToastKind::LibSync, false, _, Lang::Es) => format!(
+                "Cancelado cambio pendiente de sync SharePoint en '{}' (neutralizado en Staging).",
+                scope_label
+            ),
+            (SyncToastKind::LibSync, false, _, Lang::En) => format!(
+                "Cancelled pending SharePoint sync change on '{}' (neutralized in Staging).",
+                scope_label
+            ),
+            (SyncToastKind::LibSync, true, true, Lang::Es) => format!(
+                "Encolado bloqueo de sync SharePoint en '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::LibSync, true, true, Lang::En) => format!(
+                "Queued SharePoint sync block on '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::LibSync, true, false, Lang::Es) => format!(
+                "Encolada activación de sync SharePoint en '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::LibSync, true, false, Lang::En) => format!(
+                "Queued SharePoint sync enable on '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::LibShortcuts, false, _, Lang::Es) => format!(
+                "Cancelado cambio pendiente de accesos OneDrive en '{}' (neutralizado en Staging).",
+                scope_label
+            ),
+            (SyncToastKind::LibShortcuts, false, _, Lang::En) => format!(
+                "Cancelled pending OneDrive shortcut change on '{}' (neutralized in Staging).",
+                scope_label
+            ),
+            (SyncToastKind::LibShortcuts, true, true, Lang::Es) => format!(
+                "Encolado ocultar acceso directo OneDrive en '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::LibShortcuts, true, true, Lang::En) => format!(
+                "Queued hiding OneDrive shortcut on '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::LibShortcuts, true, false, Lang::Es) => format!(
+                "Encolado mostrar acceso directo OneDrive en '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::LibShortcuts, true, false, Lang::En) => format!(
+                "Queued showing OneDrive shortcut on '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::LibBoth, false, _, Lang::Es) => format!(
+                "Cancelados cambios pendientes de sync/OneDrive en '{}' (neutralizado en Staging).",
+                scope_label
+            ),
+            (SyncToastKind::LibBoth, false, _, Lang::En) => format!(
+                "Cancelled pending sync/OneDrive changes on '{}' (neutralized in Staging).",
+                scope_label
+            ),
+            (SyncToastKind::LibBoth, true, true, Lang::Es) => format!(
+                "Encolado bloqueo de sync SharePoint y acceso directo OneDrive en '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::LibBoth, true, true, Lang::En) => format!(
+                "Queued blocking SharePoint sync and OneDrive shortcut on '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::LibBoth, true, false, Lang::Es) => format!(
+                "Encolada activación de sync SharePoint y acceso directo OneDrive en '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::LibBoth, true, false, Lang::En) => format!(
+                "Queued enabling SharePoint sync and OneDrive shortcut on '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::SiteSync, false, _, Lang::Es) => format!(
+                "Cancelados los cambios pendientes de sync SharePoint en '{}' (Staging neutralizado).",
+                scope_label
+            ),
+            (SyncToastKind::SiteSync, false, _, Lang::En) => format!(
+                "Cancelled pending SharePoint sync changes on '{}' (Staging neutralized).",
+                scope_label
+            ),
+            (SyncToastKind::SiteSync, true, true, Lang::Es) => format!(
+                "Encolado bloqueo de sync SharePoint en sitio '{}' y sus bibliotecas. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::SiteSync, true, true, Lang::En) => format!(
+                "Queued blocking SharePoint sync on site '{}' and its libraries. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::SiteSync, true, false, Lang::Es) => format!(
+                "Encolada activación de sync SharePoint en sitio '{}' y sus bibliotecas. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::SiteSync, true, false, Lang::En) => format!(
+                "Queued enabling SharePoint sync on site '{}' and its libraries. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::SiteShortcuts, false, _, Lang::Es) => format!(
+                "Cancelados cambios pendientes de accesos OneDrive en '{}' (Staging neutralizado).",
+                scope_label
+            ),
+            (SyncToastKind::SiteShortcuts, false, _, Lang::En) => format!(
+                "Cancelled pending OneDrive shortcut changes on '{}' (Staging neutralized).",
+                scope_label
+            ),
+            (SyncToastKind::SiteShortcuts, true, true, Lang::Es) => format!(
+                "Encolado ocultar accesos directos OneDrive en bibliotecas de '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::SiteShortcuts, true, true, Lang::En) => format!(
+                "Queued hiding OneDrive shortcuts on libraries of '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::SiteShortcuts, true, false, Lang::Es) => format!(
+                "Encolado mostrar accesos directos OneDrive en bibliotecas de '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::SiteShortcuts, true, false, Lang::En) => format!(
+                "Queued showing OneDrive shortcuts on libraries of '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::SiteBoth, false, _, Lang::Es) => format!(
+                "Cancelados cambios pendientes de sync/OneDrive en '{}' (Staging neutralizado).",
+                scope_label
+            ),
+            (SyncToastKind::SiteBoth, false, _, Lang::En) => format!(
+                "Cancelled pending sync/OneDrive changes on '{}' (Staging neutralized).",
+                scope_label
+            ),
+            (SyncToastKind::SiteBoth, true, true, Lang::Es) => format!(
+                "Encolado bloqueo de sync SharePoint y accesos OneDrive en '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::SiteBoth, true, true, Lang::En) => format!(
+                "Queued blocking SharePoint sync and OneDrive shortcuts on '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::SiteBoth, true, false, Lang::Es) => format!(
+                "Encolada activación de sync SharePoint y accesos OneDrive en '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::SiteBoth, true, false, Lang::En) => format!(
+                "Queued enabling SharePoint sync and OneDrive shortcuts on '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+        };
+        self.status_toast = Some((msg, false));
+    }
+
     pub fn open_sync_menu(&mut self, scope: SyncMenuScope) {
         if scope == SyncMenuScope::SelectedLibrary && self.selected_library().is_none() {
             self.status_toast = Some((
@@ -72,150 +278,53 @@ impl App {
 
     /// Toggle SharePoint offline synchronization (`ExcludeFromOfflineClient`) for the currently selected document library in Staging.
     pub fn toggle_selected_library_offline_sync(&mut self) {
-        let Some(site_url) = self.current_site.as_ref().map(|s| s.url.clone()) else {
+        let Some((site_url, lib)) = self.require_selected_library() else {
             return;
         };
-        let Some(lib) = self.selected_library().cloned() else {
-            self.status_toast = Some((
-                self.lang
-                    .tr("No hay ninguna biblioteca seleccionada", "No library selected")
-                    .to_string(),
-                true,
-            ));
-            return;
-        };
-        let effective_excluded = self.effective_library_sync_excluded(&lib);
-        let target_exclude = !effective_excluded;
-
-        self.staging.push(StagingOp::SetLibraryOfflineSync {
-            site_url: site_url.clone(),
-            library_id: lib.id.clone(),
-            library_title: lib.title.clone(),
-            exclude_from_offline_client: target_exclude,
-            apply_view_formatting: false,
-        });
-
-        self.status_toast = Some((
-            match (self.staging.library_sync_staging_state(&site_url, &lib.id), self.lang) {
-                (Some(true), Lang::Es) => format!(
-                    "Encolado bloqueo de sync SharePoint en '{}'. Pulsa 'A' para Aplicar.",
-                    lib.title
-                ),
-                (Some(true), Lang::En) => format!(
-                    "Queued SharePoint sync block on '{}'. Press 'A' to Apply.",
-                    lib.title
-                ),
-                (Some(false), Lang::Es) => format!(
-                    "Encolada activación de sync SharePoint en '{}'. Pulsa 'A' para Aplicar.",
-                    lib.title
-                ),
-                (Some(false), Lang::En) => format!(
-                    "Queued SharePoint sync enable on '{}'. Press 'A' to Apply.",
-                    lib.title
-                ),
-                (None, Lang::Es) => format!(
-                    "Cancelado cambio pendiente de sync SharePoint en '{}' (neutralizado en Staging).",
-                    lib.title
-                ),
-                (None, Lang::En) => format!(
-                    "Cancelled pending SharePoint sync change on '{}' (neutralized in Staging).",
-                    lib.title
-                ),
-            },
-            false,
-        ));
+        let target_exclude = !self.effective_library_sync_excluded(&lib);
+        self.stage_library_sync_changes(&site_url, &lib, Some(target_exclude), None);
+        let pending = self.staging.library_sync_staging_state(&site_url, &lib.id);
+        self.set_sync_toggle_toast(
+            pending.is_some(),
+            pending.unwrap_or(false),
+            SyncToastKind::LibSync,
+            &lib.title,
+        );
     }
 
     /// Toggle OneDrive shortcut button visibility (`CustomFormatter`) for the currently selected document library in Staging.
     pub fn toggle_selected_library_onedrive_shortcuts(&mut self) {
-        let Some(site_url) = self.current_site.as_ref().map(|s| s.url.clone()) else {
+        let Some((site_url, lib)) = self.require_selected_library() else {
             return;
         };
-        let Some(lib) = self.selected_library().cloned() else {
-            self.status_toast = Some((
-                self.lang
-                    .tr("No hay ninguna biblioteca seleccionada", "No library selected")
-                    .to_string(),
-                true,
-            ));
-            return;
-        };
-        let effective_hidden = self.effective_library_shortcuts_hidden(&lib);
-        let target_hide = !effective_hidden;
-
-        self.staging.push(StagingOp::SetLibraryOneDriveShortcuts {
-            site_url: site_url.clone(),
-            library_id: lib.id.clone(),
-            library_title: lib.title.clone(),
-            hide_shortcut_button: target_hide,
-        });
-
-        self.status_toast = Some((
-            match (self.staging.library_shortcut_staging_state(&site_url, &lib.id), self.lang) {
-                (Some(true), Lang::Es) => format!(
-                    "Encolado ocultar acceso directo OneDrive en '{}'. Pulsa 'A' para Aplicar.",
-                    lib.title
-                ),
-                (Some(true), Lang::En) => format!(
-                    "Queued hiding OneDrive shortcut on '{}'. Press 'A' to Apply.",
-                    lib.title
-                ),
-                (Some(false), Lang::Es) => format!(
-                    "Encolado mostrar acceso directo OneDrive en '{}'. Pulsa 'A' para Aplicar.",
-                    lib.title
-                ),
-                (Some(false), Lang::En) => format!(
-                    "Queued showing OneDrive shortcut on '{}'. Press 'A' to Apply.",
-                    lib.title
-                ),
-                (None, Lang::Es) => format!(
-                    "Cancelado cambio pendiente de accesos OneDrive en '{}' (neutralizado en Staging).",
-                    lib.title
-                ),
-                (None, Lang::En) => format!(
-                    "Cancelled pending OneDrive shortcut change on '{}' (neutralized in Staging).",
-                    lib.title
-                ),
-            },
-            false,
-        ));
+        let target_hide = !self.effective_library_shortcuts_hidden(&lib);
+        self.stage_library_sync_changes(&site_url, &lib, None, Some(target_hide));
+        let pending = self
+            .staging
+            .library_shortcut_staging_state(&site_url, &lib.id);
+        self.set_sync_toggle_toast(
+            pending.is_some(),
+            pending.unwrap_or(false),
+            SyncToastKind::LibShortcuts,
+            &lib.title,
+        );
     }
 
     /// Toggle both SharePoint offline sync and OneDrive shortcut buttons for the selected library.
     pub fn toggle_selected_library_sync_and_shortcuts(&mut self) {
-        let Some(site_url) = self.current_site.as_ref().map(|s| s.url.clone()) else {
-            return;
-        };
-        let Some(lib) = self.selected_library().cloned() else {
-            self.status_toast = Some((
-                self.lang
-                    .tr("No hay ninguna biblioteca seleccionada", "No library selected")
-                    .to_string(),
-                true,
-            ));
+        let Some((site_url, lib)) = self.require_selected_library() else {
             return;
         };
         let sync_eff = self.effective_library_sync_excluded(&lib);
         let od_eff = self.effective_library_shortcuts_hidden(&lib);
         let target_block = !(sync_eff && od_eff);
 
-        if sync_eff != target_block {
-            self.staging.push(StagingOp::SetLibraryOfflineSync {
-                site_url: site_url.clone(),
-                library_id: lib.id.clone(),
-                library_title: lib.title.clone(),
-                exclude_from_offline_client: target_block,
-                apply_view_formatting: false,
-            });
-        }
-        if od_eff != target_block {
-            self.staging.push(StagingOp::SetLibraryOneDriveShortcuts {
-                site_url: site_url.clone(),
-                library_id: lib.id.clone(),
-                library_title: lib.title.clone(),
-                hide_shortcut_button: target_block,
-            });
-        }
+        self.stage_library_sync_changes(
+            &site_url,
+            &lib,
+            (sync_eff != target_block).then_some(target_block),
+            (od_eff != target_block).then_some(target_block),
+        );
 
         let any_pending = self
             .staging
@@ -225,34 +334,7 @@ impl App {
                 .staging
                 .library_shortcut_staging_state(&site_url, &lib.id)
                 .is_some();
-
-        let msg = match (any_pending, target_block, self.lang) {
-            (false, _, Lang::Es) => format!(
-                "Cancelados cambios pendientes de sync/OneDrive en '{}' (neutralizado en Staging).",
-                lib.title
-            ),
-            (false, _, Lang::En) => format!(
-                "Cancelled pending sync/OneDrive changes on '{}' (neutralized in Staging).",
-                lib.title
-            ),
-            (true, true, Lang::Es) => format!(
-                "Encolado bloqueo de sync SharePoint y acceso directo OneDrive en '{}'. Pulsa 'A' para Aplicar.",
-                lib.title
-            ),
-            (true, true, Lang::En) => format!(
-                "Queued blocking SharePoint sync and OneDrive shortcut on '{}'. Press 'A' to Apply.",
-                lib.title
-            ),
-            (true, false, Lang::Es) => format!(
-                "Encolada activación de sync SharePoint y acceso directo OneDrive en '{}'. Pulsa 'A' para Aplicar.",
-                lib.title
-            ),
-            (true, false, Lang::En) => format!(
-                "Queued enabling SharePoint sync and OneDrive shortcut on '{}'. Press 'A' to Apply.",
-                lib.title
-            ),
-        };
-        self.status_toast = Some((msg, false));
+        self.set_sync_toggle_toast(any_pending, target_block, SyncToastKind::LibBoth, &lib.title);
     }
 
     /// Toggle SharePoint offline synchronization (`ExcludeFromOfflineClient`) for the whole site (`SP.Web`) and all its loaded libraries in Staging.
@@ -281,15 +363,8 @@ impl App {
         }
 
         for lib in self.libraries.clone() {
-            let lib_eff = self.effective_library_sync_excluded(&lib);
-            if lib_eff != target_exclude {
-                self.staging.push(StagingOp::SetLibraryOfflineSync {
-                    site_url: site_url.clone(),
-                    library_id: lib.id,
-                    library_title: lib.title,
-                    exclude_from_offline_client: target_exclude,
-                    apply_view_formatting: false,
-                });
+            if self.effective_library_sync_excluded(&lib) != target_exclude {
+                self.stage_library_sync_changes(&site_url, &lib, Some(target_exclude), None);
             }
         }
 
@@ -298,34 +373,12 @@ impl App {
                 .libraries
                 .iter()
                 .any(|l| self.staging.library_sync_staging_state(&site_url, &l.id).is_some());
-
-        let msg = match (any_sync_pending, target_exclude, self.lang) {
-            (false, _, Lang::Es) => format!(
-                "Cancelados los cambios pendientes de sync SharePoint en '{}' (Staging neutralizado).",
-                site_title
-            ),
-            (false, _, Lang::En) => format!(
-                "Cancelled pending SharePoint sync changes on '{}' (Staging neutralized).",
-                site_title
-            ),
-            (true, true, Lang::Es) => format!(
-                "Encolado bloqueo de sync SharePoint en sitio '{}' y sus bibliotecas. Pulsa 'A' para Aplicar.",
-                site_title
-            ),
-            (true, true, Lang::En) => format!(
-                "Queued blocking SharePoint sync on site '{}' and its libraries. Press 'A' to Apply.",
-                site_title
-            ),
-            (true, false, Lang::Es) => format!(
-                "Encolada activación de sync SharePoint en sitio '{}' y sus bibliotecas. Pulsa 'A' para Aplicar.",
-                site_title
-            ),
-            (true, false, Lang::En) => format!(
-                "Queued enabling SharePoint sync on site '{}' and its libraries. Press 'A' to Apply.",
-                site_title
-            ),
-        };
-        self.status_toast = Some((msg, false));
+        self.set_sync_toggle_toast(
+            any_sync_pending,
+            target_exclude,
+            SyncToastKind::SiteSync,
+            &site_title,
+        );
     }
 
     /// Toggle OneDrive shortcut buttons (`CustomFormatter`) for all loaded libraries of the current site in Staging.
@@ -351,18 +404,10 @@ impl App {
             return;
         }
 
-        let all_hidden = self.effective_all_libraries_shortcuts_hidden();
-        let target_hide = !all_hidden;
-
+        let target_hide = !self.effective_all_libraries_shortcuts_hidden();
         for lib in self.libraries.clone() {
-            let lib_eff = self.effective_library_shortcuts_hidden(&lib);
-            if lib_eff != target_hide {
-                self.staging.push(StagingOp::SetLibraryOneDriveShortcuts {
-                    site_url: site_url.clone(),
-                    library_id: lib.id,
-                    library_title: lib.title,
-                    hide_shortcut_button: target_hide,
-                });
+            if self.effective_library_shortcuts_hidden(&lib) != target_hide {
+                self.stage_library_sync_changes(&site_url, &lib, None, Some(target_hide));
             }
         }
 
@@ -370,34 +415,12 @@ impl App {
             .libraries
             .iter()
             .any(|l| self.staging.library_shortcut_staging_state(&site_url, &l.id).is_some());
-
-        let msg = match (any_pending, target_hide, self.lang) {
-            (false, _, Lang::Es) => format!(
-                "Cancelados cambios pendientes de accesos OneDrive en '{}' (Staging neutralizado).",
-                site_title
-            ),
-            (false, _, Lang::En) => format!(
-                "Cancelled pending OneDrive shortcut changes on '{}' (Staging neutralized).",
-                site_title
-            ),
-            (true, true, Lang::Es) => format!(
-                "Encolado ocultar accesos directos OneDrive en bibliotecas de '{}'. Pulsa 'A' para Aplicar.",
-                site_title
-            ),
-            (true, true, Lang::En) => format!(
-                "Queued hiding OneDrive shortcuts on libraries of '{}'. Press 'A' to Apply.",
-                site_title
-            ),
-            (true, false, Lang::Es) => format!(
-                "Encolado mostrar accesos directos OneDrive en bibliotecas de '{}'. Pulsa 'A' para Aplicar.",
-                site_title
-            ),
-            (true, false, Lang::En) => format!(
-                "Queued showing OneDrive shortcuts on libraries of '{}'. Press 'A' to Apply.",
-                site_title
-            ),
-        };
-        self.status_toast = Some((msg, false));
+        self.set_sync_toggle_toast(
+            any_pending,
+            target_hide,
+            SyncToastKind::SiteShortcuts,
+            &site_title,
+        );
     }
 
     /// Toggle both SharePoint offline sync and OneDrive shortcut buttons for the whole site and all its libraries.
@@ -418,8 +441,7 @@ impl App {
         };
         let target_block = !(sync_all && od_all);
 
-        let site_eff = self.effective_site_sync_excluded();
-        if site_eff != target_block {
+        if self.effective_site_sync_excluded() != target_block {
             self.staging.push(StagingOp::SetSiteOfflineSync {
                 site_url: site_url.clone(),
                 site_title: site_title.clone(),
@@ -428,23 +450,14 @@ impl App {
         }
 
         for lib in self.libraries.clone() {
-            if self.effective_library_sync_excluded(&lib) != target_block {
-                self.staging.push(StagingOp::SetLibraryOfflineSync {
-                    site_url: site_url.clone(),
-                    library_id: lib.id.clone(),
-                    library_title: lib.title.clone(),
-                    exclude_from_offline_client: target_block,
-                    apply_view_formatting: false,
-                });
-            }
-            if self.effective_library_shortcuts_hidden(&lib) != target_block {
-                self.staging.push(StagingOp::SetLibraryOneDriveShortcuts {
-                    site_url: site_url.clone(),
-                    library_id: lib.id,
-                    library_title: lib.title,
-                    hide_shortcut_button: target_block,
-                });
-            }
+            let sync_diff = self.effective_library_sync_excluded(&lib) != target_block;
+            let od_diff = self.effective_library_shortcuts_hidden(&lib) != target_block;
+            self.stage_library_sync_changes(
+                &site_url,
+                &lib,
+                sync_diff.then_some(target_block),
+                od_diff.then_some(target_block),
+            );
         }
 
         let any_pending = self.staging.site_sync_staging_state(&site_url).is_some()
@@ -457,34 +470,12 @@ impl App {
                         .library_shortcut_staging_state(&site_url, &l.id)
                         .is_some()
             });
-
-        let msg = match (any_pending, target_block, self.lang) {
-            (false, _, Lang::Es) => format!(
-                "Cancelados cambios pendientes de sync/OneDrive en '{}' (Staging neutralizado).",
-                site_title
-            ),
-            (false, _, Lang::En) => format!(
-                "Cancelled pending sync/OneDrive changes on '{}' (Staging neutralized).",
-                site_title
-            ),
-            (true, true, Lang::Es) => format!(
-                "Encolado bloqueo de sync SharePoint y accesos OneDrive en '{}'. Pulsa 'A' para Aplicar.",
-                site_title
-            ),
-            (true, true, Lang::En) => format!(
-                "Queued blocking SharePoint sync and OneDrive shortcuts on '{}'. Press 'A' to Apply.",
-                site_title
-            ),
-            (true, false, Lang::Es) => format!(
-                "Encolada activación de sync SharePoint y accesos OneDrive en '{}'. Pulsa 'A' para Aplicar.",
-                site_title
-            ),
-            (true, false, Lang::En) => format!(
-                "Queued enabling SharePoint sync and OneDrive shortcuts on '{}'. Press 'A' to Apply.",
-                site_title
-            ),
-        };
-        self.status_toast = Some((msg, false));
+        self.set_sync_toggle_toast(
+            any_pending,
+            target_block,
+            SyncToastKind::SiteBoth,
+            &site_title,
+        );
     }
 
 }

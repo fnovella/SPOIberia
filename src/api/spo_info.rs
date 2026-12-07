@@ -17,40 +17,6 @@ struct RawGroupIdTitle {
     title: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct RawRoleAssignment {
-    #[serde(rename = "Member")]
-    member: Option<RawPrincipal>,
-    #[serde(rename = "RoleDefinitionBindings", default)]
-    role_definition_bindings: Vec<RawRoleDefBinding>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RawPrincipal {
-    #[serde(rename = "Id")]
-    id: i64,
-    #[serde(rename = "Title")]
-    title: String,
-    #[serde(rename = "LoginName")]
-    login_name: Option<String>,
-    #[serde(rename = "PrincipalType", default)]
-    principal_type: i32,
-}
-
-#[derive(Debug, Deserialize)]
-struct RawRoleDefBinding {
-    #[serde(rename = "Name")]
-    name: String,
-}
-
-fn json_val_to_u64(v: &serde_json::Value) -> Option<u64> {
-    match v {
-        serde_json::Value::Number(n) => n.as_u64().or_else(|| n.as_f64().map(|f| f.max(0.0) as u64)),
-        serde_json::Value::String(s) => s.trim().parse::<u64>().ok(),
-        _ => None,
-    }
-}
-
 fn json_val_to_f64(v: &serde_json::Value) -> Option<f64> {
     match v {
         serde_json::Value::Number(n) => n.as_f64(),
@@ -68,7 +34,7 @@ struct ParsedSiteUsage {
 
 fn parse_site_usage_json(val: &serde_json::Value) -> ParsedSiteUsage {
     let usage = val.get("Usage").unwrap_or(val);
-    let used_bytes = usage.get("Storage").and_then(json_val_to_u64);
+    let used_bytes = usage.get("Storage").and_then(crate::api::json_val_to_u64_opt);
     let raw_pct = usage
         .get("StoragePercentageUsed")
         .and_then(json_val_to_f64)
@@ -98,15 +64,18 @@ struct ParsedStorageMetrics {
 
 fn parse_storage_metrics_json(val: &serde_json::Value) -> ParsedStorageMetrics {
     let sm = val.get("StorageMetrics").unwrap_or(val);
-    let total_size_bytes = sm.get("TotalSize").and_then(json_val_to_u64).unwrap_or(0);
+    let total_size_bytes = sm
+        .get("TotalSize")
+        .and_then(crate::api::json_val_to_u64_opt)
+        .unwrap_or(0);
     let file_stream_size_bytes = sm
         .get("TotalFileStreamSize")
-        .and_then(json_val_to_u64)
+        .and_then(crate::api::json_val_to_u64_opt)
         .unwrap_or(0);
     let version_overhead_bytes = total_size_bytes.saturating_sub(file_stream_size_bytes);
     let total_file_count = sm
         .get("TotalFileCount")
-        .and_then(json_val_to_u64)
+        .and_then(crate::api::json_val_to_u64_opt)
         .unwrap_or(0);
     let last_modified = sm
         .get("LastModified")
@@ -137,41 +106,6 @@ fn parse_effective_permissions_mask(val: &serde_json::Value) -> Result<BasePermi
     Ok(BasePermissionsMask { high, low })
 }
 
-fn parse_role_assignments_json(raw_list: Vec<RawRoleAssignment>) -> Vec<FolderPermissionEntry> {
-    let mut out = Vec::new();
-    for ra in raw_list {
-        let Some(member) = ra.member else {
-            continue;
-        };
-        if member.title.starts_with("SharingLinks") {
-            continue;
-        }
-        let roles: Vec<String> = ra
-            .role_definition_bindings
-            .into_iter()
-            .map(|r| r.name)
-            .filter(|n| n != "Limited Access" && n != "Acceso limitado")
-            .collect();
-        if roles.is_empty() {
-            continue;
-        }
-        let p_type = match member.principal_type {
-            8 => "SharePointGroup",
-            4 => "SecurityGroup",
-            _ => "User",
-        }
-        .to_string();
-        out.push(FolderPermissionEntry {
-            principal_id: member.id,
-            principal_title: member.title.clone(),
-            principal_login_name: member.login_name.unwrap_or(member.title),
-            principal_type: p_type,
-            roles,
-        });
-    }
-    out
-}
-
 fn compute_other_user_groups(
     user_groups: &[(i64, String)],
     matched_group_ids: &HashSet<i64>,
@@ -187,7 +121,7 @@ fn compute_other_user_groups(
         })
         .map(|(_, title)| title.trim().to_string())
         .collect();
-    others.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    others.sort_by_key(|a| a.to_lowercase());
     others.dedup();
     others
 }
@@ -240,7 +174,10 @@ fn parse_recycle_bin_item_json(val: &serde_json::Value) -> Option<RecycleBinItem
         _ => ("Other", false),
     };
     let item_state = val.get("ItemState").and_then(json_val_to_i32).unwrap_or(1);
-    let size_bytes = val.get("Size").and_then(json_val_to_u64).unwrap_or(0);
+    let size_bytes = val
+        .get("Size")
+        .and_then(crate::api::json_val_to_u64_opt)
+        .unwrap_or(0);
     let deleted_date = val
         .get("DeletedDate")
         .and_then(|v| v.as_str())
@@ -347,8 +284,7 @@ impl SpoClient {
             } else {
                 format!("{}/{}", lib.server_relative_url.trim_end_matches('/'), rel)
             };
-            let escaped = target_srv_url.replace('\'', "''");
-            let encoded = urlencoding::encode(&escaped);
+            let encoded = crate::api::encode_odata_str(&target_srv_url);
 
             // Parent folder's own StorageMetrics
             let parent_url = format!(
@@ -660,7 +596,7 @@ impl SpoClient {
                 let bytes: u64 = list
                     .value
                     .iter()
-                    .filter_map(|item| item.get("Size").and_then(json_val_to_u64))
+                    .filter_map(|item| item.get("Size").and_then(crate::api::json_val_to_u64_opt))
                     .sum();
                 return (Some(bytes), Some(count));
             }
@@ -711,8 +647,7 @@ impl SpoClient {
             }
         }
 
-        let escaped_login = user.login_name.replace('\'', "''");
-        let encoded_login = urlencoding::encode(&escaped_login);
+        let encoded_login = crate::api::encode_odata_str(&user.login_name);
 
         let rel = relative_path
             .unwrap_or("")
@@ -727,24 +662,9 @@ impl SpoClient {
                         "{}/_api/web/getusereffectivepermissions(@user)?@user='{}'",
                         base, encoded_login
                     );
-                    let eff_resp = send_with_retry(|| {
-                        self.http
-                            .get(&eff_url)
-                            .bearer_auth(&token)
-                            .header("Accept", SPO_JSON_ACCEPT)
-                    })
-                    .await?;
-                    if !eff_resp.status().is_success() {
-                        let status = eff_resp.status();
-                        let body = eff_resp.text().await.unwrap_or_default();
-                        return Err(anyhow!(
-                            "Error consultando permisos efectivos en el sitio (HTTP {}): {}",
-                            status,
-                            body
-                        ));
-                    }
-                    let val: serde_json::Value = eff_resp.json().await?;
-                    let mask = parse_effective_permissions_mask(&val)?;
+                    let mask = self
+                        .fetch_effective_permissions_mask(&eff_url, &token, "en el sitio")
+                        .await?;
 
                     let ra_url = format!(
                         "{}/_api/web/roleassignments?$expand=Member,RoleDefinitionBindings",
@@ -767,25 +687,13 @@ impl SpoClient {
                         "{}/_api/web/lists(guid'{}')/getusereffectivepermissions(@user)?@user='{}'",
                         base, valid_id, encoded_login
                     );
-                    let eff_resp = send_with_retry(|| {
-                        self.http
-                            .get(&eff_url)
-                            .bearer_auth(&token)
-                            .header("Accept", SPO_JSON_ACCEPT)
-                    })
-                    .await?;
-                    if !eff_resp.status().is_success() {
-                        let status = eff_resp.status();
-                        let body = eff_resp.text().await.unwrap_or_default();
-                        return Err(anyhow!(
-                            "Error consultando permisos efectivos en biblioteca '{}' (HTTP {}): {}",
-                            lib.title,
-                            status,
-                            body
-                        ));
-                    }
-                    let val: serde_json::Value = eff_resp.json().await?;
-                    let mask = parse_effective_permissions_mask(&val)?;
+                    let mask = self
+                        .fetch_effective_permissions_mask(
+                            &eff_url,
+                            &token,
+                            &format!("en biblioteca '{}'", lib.title),
+                        )
+                        .await?;
 
                     let uniq_url = format!(
                         "{}/_api/web/lists(guid'{}')?$select=HasUniqueRoleAssignments",
@@ -825,32 +733,19 @@ impl SpoClient {
                     let lib = self.resolve_library(base, lib_name).await?;
                     let target_srv_url =
                         format!("{}/{}", lib.server_relative_url.trim_end_matches('/'), rel);
-                    let escaped_srv = target_srv_url.replace('\'', "''");
-                    let encoded_srv = urlencoding::encode(&escaped_srv);
+                    let encoded_srv = crate::api::encode_odata_str(&target_srv_url);
 
                     let eff_url = format!(
                         "{}/_api/web/GetFolderByServerRelativePath(decodedurl='{}')/ListItemAllFields/getusereffectivepermissions(@user)?@user='{}'",
                         base, encoded_srv, encoded_login
                     );
-                    let eff_resp = send_with_retry(|| {
-                        self.http
-                            .get(&eff_url)
-                            .bearer_auth(&token)
-                            .header("Accept", SPO_JSON_ACCEPT)
-                    })
-                    .await?;
-                    if !eff_resp.status().is_success() {
-                        let status = eff_resp.status();
-                        let body = eff_resp.text().await.unwrap_or_default();
-                        return Err(anyhow!(
-                            "Error consultando permisos efectivos en carpeta '{}' (HTTP {}): {}",
-                            target_srv_url,
-                            status,
-                            body
-                        ));
-                    }
-                    let val: serde_json::Value = eff_resp.json().await?;
-                    let mask = parse_effective_permissions_mask(&val)?;
+                    let mask = self
+                        .fetch_effective_permissions_mask(
+                            &eff_url,
+                            &token,
+                            &format!("en carpeta '{}'", target_srv_url),
+                        )
+                        .await?;
 
                     let has_unique = self
                         .folder_has_unique_roles(base, &target_srv_url)
@@ -943,6 +838,33 @@ impl SpoClient {
         })
     }
 
+    async fn fetch_effective_permissions_mask(
+        &self,
+        url: &str,
+        token: &str,
+        scope_desc: &str,
+    ) -> Result<BasePermissionsMask> {
+        let resp = send_with_retry(|| {
+            self.http
+                .get(url)
+                .bearer_auth(token)
+                .header("Accept", SPO_JSON_ACCEPT)
+        })
+        .await?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(anyhow!(
+                "Error consultando permisos efectivos {} (HTTP {}): {}",
+                scope_desc,
+                status,
+                crate::api::truncate_error_body(&body)
+            ));
+        }
+        let val: serde_json::Value = resp.json().await?;
+        parse_effective_permissions_mask(&val)
+    }
+
     async fn fetch_role_assignments_at(
         &self,
         url: &str,
@@ -961,8 +883,8 @@ impl SpoClient {
         if !resp.status().is_success() {
             return Vec::new();
         }
-        match resp.json::<SpoValueList<RawRoleAssignment>>().await {
-            Ok(list) => parse_role_assignments_json(list.value),
+        match resp.json::<SpoValueList<crate::api::spo_folders::RawItemRoleAssignment>>().await {
+            Ok(list) => Self::parse_item_role_assignments(list.value),
             Err(_) => Vec::new(),
         }
     }

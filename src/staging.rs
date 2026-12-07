@@ -1,4 +1,5 @@
 use crate::api::spo::SpoClient;
+use crate::api::spo_copy::compute_copy_dest_path;
 use crate::clone_log::{ExecutionProgressEvent, VerificationResult, VerificationStatus};
 use crate::db::Database;
 use crate::i18n::Lang;
@@ -1014,6 +1015,19 @@ impl TransactionExecutor {
         })
     }
 
+    async fn resolve_target_group_id(
+        &self,
+        site_url: &str,
+        group_id: i64,
+        group_title: &str,
+    ) -> Result<i64> {
+        if group_id > 0 {
+            Ok(group_id)
+        } else {
+            Ok(self.spo.resolve_group(site_url, group_title).await?.id)
+        }
+    }
+
     async fn execute_single_forward(&self, op: &StagingOp) -> Result<ReversePayload> {
         match op {
             StagingOp::AddUserToGroup {
@@ -1023,11 +1037,9 @@ impl TransactionExecutor {
                 user_identifier,
                 ..
             } => {
-                let resolved_gid = if *group_id > 0 {
-                    *group_id
-                } else {
-                    self.spo.resolve_group(site_url, group_title).await?.id
-                };
+                let resolved_gid = self
+                    .resolve_target_group_id(site_url, *group_id, group_title)
+                    .await?;
                 let added = self
                     .spo
                     .add_user_to_group(site_url, resolved_gid, user_identifier)
@@ -1047,11 +1059,9 @@ impl TransactionExecutor {
                 user_identifier,
                 ..
             } => {
-                let resolved_gid = if *group_id > 0 {
-                    *group_id
-                } else {
-                    self.spo.resolve_group(site_url, group_title).await?.id
-                };
+                let resolved_gid = self
+                    .resolve_target_group_id(site_url, *group_id, group_title)
+                    .await?;
                 let canonical_login = self
                     .spo
                     .remove_user_from_group(site_url, resolved_gid, *user_id, user_identifier)
@@ -1349,15 +1359,9 @@ impl TransactionExecutor {
                         *overwrite,
                     )
                     .await?;
-                let item_name = source_server_relative_url
-                    .trim_end_matches('/')
-                    .split('/')
-                    .next_back()
-                    .unwrap_or("item");
-                let copied_dest = format!(
-                    "{}/{}",
-                    target_folder_server_relative_url.trim_end_matches('/'),
-                    item_name
+                let copied_dest = compute_copy_dest_path(
+                    source_server_relative_url,
+                    target_folder_server_relative_url,
                 );
                 if *is_folder {
                     Ok(ReversePayload::DeleteCreatedFolder {
@@ -1903,17 +1907,16 @@ impl TransactionExecutor {
                 user_identifier,
                 ..
             } => {
-                let target_gid = if *group_id > 0 {
-                    *group_id
-                } else {
-                    match self.spo.resolve_group(site_url, group_title).await {
-                        Ok(g) => g.id,
-                        Err(e) => {
-                            return fail(match lang {
-                                Lang::Es => format!("No se pudo resolver el grupo '{}': {}", group_title, e),
-                                Lang::En => format!("Could not resolve group '{}': {}", group_title, e),
-                            });
-                        }
+                let target_gid = match self
+                    .resolve_target_group_id(site_url, *group_id, group_title)
+                    .await
+                {
+                    Ok(gid) => gid,
+                    Err(e) => {
+                        return fail(match lang {
+                            Lang::Es => format!("No se pudo resolver el grupo '{}': {}", group_title, e),
+                            Lang::En => format!("Could not resolve group '{}': {}", group_title, e),
+                        });
                     }
                 };
                 match self.spo.get_group_members(site_url, target_gid).await {
@@ -1938,17 +1941,16 @@ impl TransactionExecutor {
                 user_identifier,
                 ..
             } => {
-                let target_gid = if *group_id > 0 {
-                    *group_id
-                } else {
-                    match self.spo.resolve_group(site_url, group_title).await {
-                        Ok(g) => g.id,
-                        Err(e) => {
-                            return fail(match lang {
-                                Lang::Es => format!("No se pudo resolver el grupo '{}': {}", group_title, e),
-                                Lang::En => format!("Could not resolve group '{}': {}", group_title, e),
-                            });
-                        }
+                let target_gid = match self
+                    .resolve_target_group_id(site_url, *group_id, group_title)
+                    .await
+                {
+                    Ok(gid) => gid,
+                    Err(e) => {
+                        return fail(match lang {
+                            Lang::Es => format!("No se pudo resolver el grupo '{}': {}", group_title, e),
+                            Lang::En => format!("Could not resolve group '{}': {}", group_title, e),
+                        });
                     }
                 };
                 match self.spo.get_group_members(site_url, target_gid).await {
@@ -2224,15 +2226,9 @@ impl TransactionExecutor {
                 is_folder,
                 ..
             } => {
-                let item_name = source_server_relative_url
-                    .trim_end_matches('/')
-                    .split('/')
-                    .next_back()
-                    .unwrap_or("item");
-                let copied_dest = format!(
-                    "{}/{}",
-                    target_folder_server_relative_url.trim_end_matches('/'),
-                    item_name
+                let copied_dest = compute_copy_dest_path(
+                    source_server_relative_url,
+                    target_folder_server_relative_url,
                 );
                 let exists_res = if *is_folder {
                     self.spo.folder_exists(target_site_url, &copied_dest).await

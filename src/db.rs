@@ -23,6 +23,15 @@ impl Database {
                 let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
             }
         }
+        #[cfg(unix)]
+        if !path.exists() {
+            use std::os::unix::fs::OpenOptionsExt;
+            let _ = fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&path);
+        }
         let conn = Connection::open(&path)?;
         #[cfg(unix)]
         {

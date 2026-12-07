@@ -308,14 +308,14 @@ impl MatrixImporter {
             for spec in &specs {
                 for p in &spec.permissions {
                     wtr.serialize(CsvPermissionRow {
-                        Library: spec.library.clone(),
-                        RelativeFolderPath: spec.relative_folder_path.clone(),
+                        Library: sanitize_csv_cell(&spec.library),
+                        RelativeFolderPath: sanitize_csv_cell(&spec.relative_folder_path),
                         CopyParentRoles: spec.copy_parent_roles.to_string(),
                         ClearSubscopes: spec.clear_subscopes.to_string(),
-                        Principal: p.principal.clone(),
-                        PrincipalDisplayName: p.principal_name.clone(),
-                        PrincipalType: p.principal_type.clone(),
-                        Role: p.role.clone(),
+                        Principal: sanitize_csv_cell(&p.principal),
+                        PrincipalDisplayName: p.principal_name.as_deref().map(sanitize_csv_cell),
+                        PrincipalType: sanitize_csv_cell(&p.principal_type),
+                        Role: sanitize_csv_cell(&p.role),
                         CreateGroupIfMissing: p.create_group_if_missing.to_string(),
                     })?;
                 }
@@ -325,8 +325,23 @@ impl MatrixImporter {
             let json = serde_json::to_string_pretty(&specs)?;
             fs::write(output_path, json)?;
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(output_path, fs::Permissions::from_mode(0o600));
+        }
 
         Ok(specs.len())
+    }
+}
+
+/// Prefix cells that begin with formula-triggering characters (`=`, `+`, `-`, `@`, `\t`, `\r`)
+/// with `'` to prevent CSV formula injection in spreadsheet applications.
+fn sanitize_csv_cell(val: &str) -> String {
+    if val.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{}", val)
+    } else {
+        val.to_string()
     }
 }
 
@@ -383,5 +398,15 @@ Documentos,01_Management/SubA,false,false,SPO_SubA,Contribute,true
         assert_eq!(specs[0].relative_folder_path, "02_Child");
         assert_eq!(specs[0].library, "Documentos");
         assert_eq!(specs[1].relative_folder_path, "02_Child/Sub");
+    }
+
+    #[test]
+    fn test_sanitize_csv_cell_prevents_formula_injection() {
+        assert_eq!(sanitize_csv_cell("=CMD()"), "'=CMD()");
+        assert_eq!(sanitize_csv_cell("+1+1"), "'+1+1");
+        assert_eq!(sanitize_csv_cell("-2+3"), "'-2+3");
+        assert_eq!(sanitize_csv_cell("@SUM(A1)"), "'@SUM(A1)");
+        assert_eq!(sanitize_csv_cell("\tfoo"), "'\tfoo");
+        assert_eq!(sanitize_csv_cell("Documentos"), "Documentos");
     }
 }

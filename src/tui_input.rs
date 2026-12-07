@@ -1955,24 +1955,16 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             library_title,
             relative_folder_path,
             ..
-        } => match key.code {
-            KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
+        } => {
+            if is_cancel_key(key.code) {
                 app.modal = Modal::None;
-            }
-            KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
+            } else if is_confirm_key(key.code, app.lang) {
                 let library_title = library_title.clone();
                 let relative_folder_path = relative_folder_path.clone();
                 app.modal = Modal::None;
                 queue_reset_folder_inheritance(app, library_title, relative_folder_path);
             }
-            KeyCode::Char('s') | KeyCode::Char('S') if app.lang == Lang::Es => {
-                let library_title = library_title.clone();
-                let relative_folder_path = relative_folder_path.clone();
-                app.modal = Modal::None;
-                queue_reset_folder_inheritance(app, library_title, relative_folder_path);
-            }
-            _ => {}
-        },
+        }
         Modal::ConfirmApplyStaging { note } => match key.code {
             KeyCode::Esc => app.modal = Modal::None,
             KeyCode::Backspace => {
@@ -1996,22 +1988,15 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             tx_id,
             only_op_id,
             ..
-        } => match key.code {
-            KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
+        } => {
+            if is_cancel_key(key.code) {
                 app.modal = Modal::None;
-            }
-            KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
+            } else if is_confirm_key(key.code, app.lang) {
                 let (tx_id, only_op_id) = (*tx_id, *only_op_id);
                 app.modal = Modal::None;
                 app.trigger_revert_transaction(tx_id, only_op_id);
             }
-            KeyCode::Char('s') | KeyCode::Char('S') if app.lang == Lang::Es => {
-                let (tx_id, only_op_id) = (*tx_id, *only_op_id);
-                app.modal = Modal::None;
-                app.trigger_revert_transaction(tx_id, only_op_id);
-            }
-            _ => {}
-        },
+        }
         Modal::SyncControlMenu {
             scope,
             selected_idx,
@@ -2023,20 +2008,10 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             KeyCode::Down | KeyCode::Char('j') => {
                 *selected_idx = (*selected_idx + 1) % 3;
             }
-            KeyCode::Char('1') => {
+            KeyCode::Char(c @ '1'..='3') => {
                 let scope = *scope;
                 app.modal = Modal::None;
-                apply_sync_menu_choice(app, scope, 0);
-            }
-            KeyCode::Char('2') => {
-                let scope = *scope;
-                app.modal = Modal::None;
-                apply_sync_menu_choice(app, scope, 1);
-            }
-            KeyCode::Char('3') => {
-                let scope = *scope;
-                app.modal = Modal::None;
-                apply_sync_menu_choice(app, scope, 2);
+                apply_sync_menu_choice(app, scope, (c as usize) - ('1' as usize));
             }
             KeyCode::Enter => {
                 let (scope, choice) = (*scope, *selected_idx);
@@ -2077,19 +2052,26 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             }
             _ => {}
         },
-        Modal::ConfirmRestoreRecycleBin { items } => match key.code {
-            KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
+        Modal::ConfirmRestoreRecycleBin { items } => {
+            if is_cancel_key(key.code) {
+                app.modal = Modal::None;
+            } else if is_confirm_key(key.code, app.lang) {
                 let to_restore = items.clone();
                 app.modal = Modal::None;
                 app.trigger_restore_recycle_bin_items(to_restore);
             }
-            KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
-                app.modal = Modal::None;
-            }
-            _ => {}
-        },
+        }
         Modal::CloneExecutionLog => {}
     }
+}
+
+fn is_confirm_key(code: KeyCode, lang: Lang) -> bool {
+    matches!(code, KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y'))
+        || (lang == Lang::Es && matches!(code, KeyCode::Char('s') | KeyCode::Char('S')))
+}
+
+fn is_cancel_key(code: KeyCode) -> bool {
+    matches!(code, KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N'))
 }
 
 fn handle_clone_execution_log_modal_key(app: &mut App, key: KeyEvent) {

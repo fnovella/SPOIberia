@@ -1,11 +1,26 @@
 use crate::api::spo::{SpoClient, SpoValueList, SPO_JSON_ACCEPT, SPO_JSON_CONTENT};
-use crate::api::{check_json_response, send_with_retry};
+use crate::api::{check_json_response, send_with_retry, validate_sharepoint_site_url};
 use crate::models::{FolderPermissionEntry, SpoFolder};
 use anyhow::{anyhow, Result};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::VecDeque;
-use url::Url;
+
+pub(crate) fn compute_copy_dest_path(
+    source_server_relative_url: &str,
+    target_parent_folder_server_relative_url: &str,
+) -> String {
+    let item_name = source_server_relative_url
+        .trim_end_matches('/')
+        .split('/')
+        .next_back()
+        .unwrap_or("item");
+    format!(
+        "/{}/{}",
+        target_parent_folder_server_relative_url.trim_matches('/'),
+        item_name
+    )
+}
 
 pub(crate) fn build_move_copy_payload(
     src_abs: &str,
@@ -85,19 +100,15 @@ impl SpoClient {
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
         let expected_origin = Self::extract_origin(base)?;
-        let escaped = folder_server_relative_url
-            .trim_end_matches('/')
-            .replace('\'', "''");
+        let encoded = crate::api::encode_odata_str(folder_server_relative_url.trim_end_matches('/'));
 
         let folders_url = format!(
             "{}/_api/web/GetFolderByServerRelativePath(decodedurl='{}')/Folders?$select=Name,ServerRelativeUrl&$top=5000",
-            base,
-            urlencoding::encode(&escaped)
+            base, encoded
         );
         let files_url = format!(
             "{}/_api/web/GetFolderByServerRelativePath(decodedurl='{}')/Files?$select=Name,ServerRelativeUrl&$top=5000",
-            base,
-            urlencoding::encode(&escaped)
+            base, encoded
         );
 
         let (folders_raw, files_raw) = tokio::try_join!(
@@ -230,16 +241,9 @@ impl SpoClient {
         let src_origin = Self::extract_origin(source_site_url)?;
         let tgt_origin = Self::extract_origin(target_site_url)?;
 
-        let item_name = source_server_relative_url
-            .trim_end_matches('/')
-            .split('/')
-            .next_back()
-            .unwrap_or("item");
-
-        let dst_server_relative_url = format!(
-            "/{}/{}",
-            target_parent_folder_server_relative_url.trim_matches('/'),
-            item_name
+        let dst_server_relative_url = compute_copy_dest_path(
+            source_server_relative_url,
+            target_parent_folder_server_relative_url,
         );
         let src_abs = format!(
             "{}/{}",
@@ -381,13 +385,12 @@ impl SpoClient {
     ) -> Result<Vec<SpoFolder>> {
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
-        let escaped_title = library_title.replace('\'', "''");
+        let encoded_title = crate::api::encode_odata_str(library_title);
         let lib_root = library_server_relative_url.trim_end_matches('/');
 
         let mut next_url = Some(format!(
             "{}/_api/web/lists/getbytitle('{}')/items?$select=Id,FileSystemObjectType,HasUniqueRoleAssignments,FileRef,FileLeafRef&$top=500",
-            base,
-            urlencoding::encode(&escaped_title)
+            base, encoded_title
         ));
 
         let mut unique_folders = Vec::new();
@@ -465,7 +468,7 @@ impl SpoClient {
     }
 
     pub fn extract_origin(site_url: &str) -> Result<String> {
-        let parsed = Url::parse(site_url)?;
+        let parsed = validate_sharepoint_site_url(site_url)?;
         let host = parsed
             .host_str()
             .ok_or_else(|| anyhow!("URL sin host: {}", site_url))?;

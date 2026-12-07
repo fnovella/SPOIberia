@@ -66,7 +66,7 @@ impl fmt::Debug for AuthSession {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct DeviceCodePrompt {
     pub user_code: String,
     pub verification_uri: String,
@@ -76,11 +76,36 @@ pub struct DeviceCodePrompt {
     pub expires_in: u64,
 }
 
-#[derive(Debug, Deserialize)]
+impl std::fmt::Debug for DeviceCodePrompt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceCodePrompt")
+            .field("user_code", &self.user_code)
+            .field("verification_uri", &self.verification_uri)
+            .field("device_code", &"[REDACTED]")
+            .field("interval", &self.interval)
+            .field("expires_in", &self.expires_in)
+            .finish()
+    }
+}
+
+#[derive(Deserialize)]
 struct TokenEndpointResponse {
     access_token: String,
     refresh_token: Option<String>,
     expires_in: i64,
+}
+
+impl std::fmt::Debug for TokenEndpointResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenEndpointResponse")
+            .field("access_token", &"[REDACTED]")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("expires_in", &self.expires_in)
+            .finish()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -106,11 +131,7 @@ impl AuthManager {
             let _ = fs::set_permissions(&config_dir, fs::Permissions::from_mode(0o700));
         }
         let session_path = config_dir.join("session.json");
-        let http = reqwest::Client
-            ::builder()
-            .user_agent(concat!("spoiberia/", env!("CARGO_PKG_VERSION")))
-            .timeout(std::time::Duration::from_secs(30))
-            .build()?;
+        let http = crate::api::build_safe_http_client()?;
         Ok(Self {
             http,
             session_path,
@@ -213,7 +234,7 @@ impl AuthManager {
                         | "v2.0"
                         | "{tenantid}"
                         | "%7btenantid%7d"
-                ) {
+                ) && Self::is_valid_tenant_segment(seg) {
                     return Some(seg.to_string());
                 }
             }
@@ -374,18 +395,20 @@ impl AuthManager {
             }
         }
         let json = serde_json::to_string_pretty(session)?;
+        let rand_suffix: u64 = rand::thread_rng().gen();
         let tmp_name = format!(
-            "{}.tmp.{}",
+            "{}.tmp.{}.{:016x}",
             self.session_path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("session.json"),
-            std::process::id()
+            std::process::id(),
+            rand_suffix
         );
         let tmp_path = self.session_path.with_file_name(tmp_name);
 
         let mut opts = fs::OpenOptions::new();
-        opts.create(true).write(true).truncate(true);
+        opts.create_new(true).write(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -616,6 +639,9 @@ impl AuthManager {
         tenant: &str,
         client_id: &str
     ) -> Result<AuthSession> {
+        if !Self::is_valid_tenant_segment(tenant) {
+            return Err(anyhow!("Identificador de tenant inválido: '{}'", tenant));
+        }
         let token_url = format!("https://login.microsoftonline.com/{}/oauth2/v2.0/token", tenant);
         let interval = std::time::Duration::from_secs(prompt.interval.max(3));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(prompt.expires_in);
@@ -693,6 +719,12 @@ impl AuthManager {
             }
         }
 
+        if !Self::is_valid_tenant_segment(&session.tenant_id) {
+            return Err(anyhow!(
+                "Identificador de tenant inválido en sesión: '{}'",
+                session.tenant_id
+            ));
+        }
         let scope = format!("{}/.default offline_access", normalized);
         let token_url = format!(
             "https://login.microsoftonline.com/{}/oauth2/v2.0/token",
@@ -749,18 +781,7 @@ impl AuthManager {
 
     /// Extract origin (`https://host`) from any SharePoint site URL and fetch its access token.
     pub async fn get_spo_token_for_url(&self, site_url: &str) -> Result<String> {
-        let parsed = Url::parse(site_url).with_context(||
-            format!("URL de sitio inválida: {}", site_url)
-        )?;
-        if parsed.scheme() != "https" {
-            return Err(anyhow!("La URL del sitio SharePoint debe usar HTTPS: {}", site_url));
-        }
-        if !parsed.username().is_empty() || parsed.password().is_some() {
-            return Err(anyhow!(
-                "La URL del sitio SharePoint no puede contener credenciales embebidas: {}",
-                site_url
-            ));
-        }
+        let parsed = crate::api::validate_sharepoint_site_url(site_url)?;
         let host = parsed
             .host_str()
             .ok_or_else(|| anyhow!("URL de sitio sin host: {}", site_url))?;
@@ -942,6 +963,14 @@ mod tests {
         assert!(auth.get_spo_token_for_url("http://contoso.sharepoint.com").await.is_err());
         assert!(auth
             .get_spo_token_for_url("https://user:pass@contoso.sharepoint.com")
+            .await
+            .is_err());
+        assert!(auth
+            .get_spo_token_for_url("https://contoso.sharepoint.com:8443/sites/Obra1")
+            .await
+            .is_err());
+        assert!(auth
+            .get_spo_token_for_url("https://evil.example.com/sites/Obra1")
             .await
             .is_err());
     }

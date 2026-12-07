@@ -6,9 +6,138 @@ pub mod spo_info;
 pub mod spo_views;
 
 use anyhow::{anyhow, Result};
-use reqwest::{RequestBuilder, Response, StatusCode};
+use reqwest::{redirect::Policy, RequestBuilder, Response, StatusCode};
 use std::time::Duration;
 use url::Url;
+
+const SHAREPOINT_HOST_SUFFIXES: &[&str] = &[
+    ".sharepoint.com",
+    ".sharepoint.us",
+    ".sharepoint.cn",
+    ".sharepoint.de",
+    ".sharepoint-mil.us",
+];
+
+/// Build an HTTP client with strict HTTPS same-host redirect policy and timeout.
+pub fn build_safe_http_client() -> Result<reqwest::Client> {
+    let policy = Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.stop();
+        }
+        let next = attempt.url();
+        if next.scheme() != "https" || next.port().is_some() {
+            return attempt.stop();
+        }
+        let prev_host = attempt.previous().last().and_then(|u| u.host_str());
+        let next_host = next.host_str();
+        match (prev_host, next_host) {
+            (Some(p), Some(n)) if p.eq_ignore_ascii_case(n) => attempt.follow(),
+            _ => attempt.stop(),
+        }
+    });
+    Ok(reqwest::Client::builder()
+        .user_agent(concat!("spoiberia/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(45))
+        .redirect(policy)
+        .build()?)
+}
+
+/// Validate a SharePoint Online site URL (HTTPS, no port/userinfo/query/fragment, allowlisted SPO host).
+pub fn validate_sharepoint_site_url(site_url: &str) -> Result<Url> {
+    let parsed = Url::parse(site_url.trim())
+        .map_err(|e| anyhow!("URL de sitio SharePoint inválida '{}': {}", site_url, e))?;
+    if parsed.scheme() != "https" {
+        return Err(anyhow!("La URL del sitio debe usar HTTPS: '{}'", site_url));
+    }
+    if parsed.port().is_some() {
+        return Err(anyhow!(
+            "La URL del sitio no puede especificar puerto personalizado: '{}'",
+            site_url
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(anyhow!(
+            "La URL del sitio no puede incluir credenciales: '{}'",
+            site_url
+        ));
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(anyhow!(
+            "La URL del sitio no puede incluir query string ni fragmento: '{}'",
+            site_url
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| anyhow!("URL sin host: '{}'", site_url))?
+        .to_ascii_lowercase();
+    let is_spo_host = SHAREPOINT_HOST_SUFFIXES.iter().any(|suffix| {
+        host.len() > suffix.len() && host.ends_with(suffix) && !host.ends_with(&format!(".{}", suffix))
+    });
+    if !is_spo_host {
+        return Err(anyhow!(
+            "Host no permitido para SharePoint Online: '{}'",
+            host
+        ));
+    }
+    Ok(parsed)
+}
+
+/// Validate a SharePoint server-relative URL (must start with `/`, no NUL bytes or `..` traversal).
+pub fn validate_server_relative_url(path: &str) -> Result<()> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || !trimmed.starts_with('/') {
+        return Err(anyhow!(
+            "Ruta relativa al servidor inválida (debe empezar por '/'): '{}'",
+            path
+        ));
+    }
+    if trimmed.contains('\0') {
+        return Err(anyhow!("Ruta relativa al servidor inválida (contiene byte NUL)"));
+    }
+    for seg in trimmed.split(['/', '\\']) {
+        if seg == ".." {
+            return Err(anyhow!(
+                "Ruta relativa al servidor inválida (no se permite '..'): '{}'",
+                path
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Escape single quotes for OData string literals and percent-encode for URL query/path segments.
+pub(crate) fn encode_odata_str(s: &str) -> String {
+    let escaped = s.replace('\'', "''");
+    urlencoding::encode(&escaped).into_owned()
+}
+
+/// Parse a JSON value that may be an integer or a stringified integer into `Option<u64>`.
+pub(crate) fn json_val_to_u64_opt(v: &serde_json::Value) -> Option<u64> {
+    match v {
+        serde_json::Value::Number(n) => n.as_u64().or_else(|| n.as_f64().map(|f| f.max(0.0) as u64)),
+        serde_json::Value::String(s) => s.trim().parse::<u64>().ok(),
+        _ => None,
+    }
+}
+
+/// Parse a JSON value that may be an integer or a stringified integer into `u64`.
+pub(crate) fn json_val_to_u64(v: Option<&serde_json::Value>) -> u64 {
+    v.and_then(json_val_to_u64_opt).unwrap_or(0)
+}
+
+/// Truncate raw HTTP error bodies to avoid leaking full payloads in logs/errors.
+pub(crate) fn truncate_error_body(body: &str) -> String {
+    const MAX_LEN: usize = 512;
+    let trimmed = body.trim();
+    let mut chars = trimmed.chars();
+    let head: String = chars.by_ref().take(MAX_LEN).collect();
+    if chars.next().is_some() {
+        format!("{}...", head)
+    } else {
+        head
+    }
+}
 
 /// Validate that an OData `@odata.nextLink` URL uses HTTPS and points to the same host and port as `expected_origin`.
 pub fn validate_next_link(expected_origin: &str, next_link: &str) -> Result<()> {
@@ -18,6 +147,9 @@ pub fn validate_next_link(expected_origin: &str, next_link: &str) -> Result<()> 
         .map_err(|e| anyhow!("URL de paginación nextLink inválida '{}': {}", next_link, e))?;
     if next.scheme() != "https" {
         return Err(anyhow!("nextLink debe usar HTTPS: '{}'", next_link));
+    }
+    if !next.username().is_empty() || next.password().is_some() {
+        return Err(anyhow!("nextLink no puede incluir credenciales: '{}'", next_link));
     }
     let exp_host = expected
         .host_str()
@@ -101,11 +233,18 @@ pub async fn check_json_response<T: serde::de::DeserializeOwned>(
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
-        return Err(anyhow!("{} (HTTP {}): {}", context_msg, status, body));
+        return Err(anyhow!(
+            "{} (HTTP {}): {}",
+            context_msg,
+            status,
+            truncate_error_body(&body)
+        ));
     }
     let text = resp.text().await?;
-    serde_json::from_str::<T>(&text)
-        .map_err(|e| anyhow!("{}: error parseando JSON ({}): {}", context_msg, e, text))
+    serde_json::from_str::<T>(&text).map_err(|e| {
+        let snippet: String = text.trim().chars().take(200).collect();
+        anyhow!("{}: error parseando JSON ({}): {}", context_msg, e, snippet)
+    })
 }
 
 #[cfg(test)]
@@ -145,5 +284,39 @@ mod tests {
         assert!(validate_relative_folder_path("Area1/../secret").is_err());
         assert!(validate_relative_folder_path(r"Area1\..\secret").is_err());
         assert!(validate_relative_folder_path("Area1/sub\0").is_err());
+    }
+
+    #[test]
+    fn test_validate_sharepoint_site_url() {
+        assert!(validate_sharepoint_site_url("https://contoso.sharepoint.com/sites/Obra1").is_ok());
+        assert!(validate_sharepoint_site_url("https://contoso-admin.sharepoint.com").is_ok());
+        assert!(validate_sharepoint_site_url("http://contoso.sharepoint.com/sites/Obra1").is_err());
+        assert!(validate_sharepoint_site_url("https://contoso.sharepoint.com:8443/sites/Obra1").is_err());
+        assert!(validate_sharepoint_site_url("https://user:pass@contoso.sharepoint.com/sites/Obra1").is_err());
+        assert!(validate_sharepoint_site_url("https://contoso.sharepoint.com/sites/Obra1?a=1").is_err());
+        assert!(validate_sharepoint_site_url("https://evil.example.com/sites/Obra1").is_err());
+        assert!(validate_sharepoint_site_url("https://sharepoint.com/sites/Obra1").is_err());
+    }
+
+    #[test]
+    fn test_validate_server_relative_url() {
+        assert!(validate_server_relative_url("/sites/Obra1/Shared Documents/Sub").is_ok());
+        assert!(validate_server_relative_url("sites/Obra1").is_err());
+        assert!(validate_server_relative_url("/sites/Obra1/../Other").is_err());
+        assert!(validate_server_relative_url("/sites/Obra1/a\0b").is_err());
+    }
+
+    #[test]
+    fn test_encode_odata_str_and_truncate_error() {
+        assert_eq!(encode_odata_str("a'b/c"), "a%27%27b%2Fc");
+        let long = "x".repeat(600);
+        let trunc = truncate_error_body(&long);
+        assert_eq!(trunc.len(), 515);
+        assert!(trunc.ends_with("..."));
+        assert!(validate_next_link(
+            "https://graph.microsoft.com/v1.0/groups",
+            "https://user:pass@graph.microsoft.com/v1.0/groups"
+        )
+        .is_err());
     }
 }

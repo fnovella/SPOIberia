@@ -20,6 +20,14 @@ use ratatui::{
 };
 use std::collections::HashSet;
 
+fn modal_block<'a>(title: impl Into<Line<'a>>, color: Color) -> Block<'a> {
+    Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Thick)
+        .border_style(Style::default().fg(color).add_modifier(Modifier::BOLD))
+}
+
 pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
     let lang = app.lang;
     match &app.modal {
@@ -39,16 +47,46 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             marked_identifiers,
             searching,
             ..
-        } => draw_add_user_modal(
-            f,
-            app,
-            group_title,
-            query,
-            results,
-            *selected_idx,
-            marked_identifiers,
-            *searching,
-        ),
+        } => {
+            let status = if *searching {
+                lang.tr(" (Buscando...)", " (Searching...)")
+            } else {
+                ""
+            };
+            let search_title = match lang {
+                Lang::Es => format!(" Asignar Usuario(s) al Grupo '{}'{} ", group_title, status),
+                Lang::En => format!(" Add User(s) to Group '{}'{} ", group_title, status),
+            };
+            let list_title = match lang {
+                Lang::Es => format!(
+                    " Resultados del Directorio ({}) — Seleccionados: {} ",
+                    results.len(),
+                    marked_identifiers.len()
+                ),
+                Lang::En => format!(
+                    " Directory Results ({}) — Selected: {} ",
+                    results.len(),
+                    marked_identifiers.len()
+                ),
+            };
+            draw_directory_user_picker_modal(
+                f,
+                app,
+                DirectoryPickerView {
+                    search_title,
+                    border_color: Color::LightGreen,
+                    query,
+                    results,
+                    selected_idx: *selected_idx,
+                    marked_identifiers: Some(marked_identifiers),
+                    list_title,
+                    help_text: lang.tr(
+                        " [↑/↓] Mover | [Tab] Marcar varios | [Ctrl+S] Buscar ahora | [Enter] Encolar en Staging | [Esc] Cancelar",
+                        " [↑/↓] Move | [Tab] Multi-select | [Ctrl+S] Search now | [Enter] Queue in Staging | [Esc] Cancel",
+                    ),
+                },
+            );
+        }
         Modal::ManageGroupSiteRoles {
             group_title,
             roles,
@@ -143,7 +181,38 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             results,
             selected_idx,
             searching,
-        } => draw_check_user_perms_picker_modal(f, app, query, results, *selected_idx, *searching),
+        } => {
+            let status = if *searching {
+                lang.tr(" (Buscando...)", " (Searching...)")
+            } else {
+                ""
+            };
+            let search_title = match lang {
+                Lang::Es => format!(" Comprobar Permisos de Usuario{} ", status),
+                Lang::En => format!(" Check User Permissions{} ", status),
+            };
+            let list_title = match lang {
+                Lang::Es => format!(" Resultados del Directorio ({}) ", results.len()),
+                Lang::En => format!(" Directory Results ({}) ", results.len()),
+            };
+            draw_directory_user_picker_modal(
+                f,
+                app,
+                DirectoryPickerView {
+                    search_title,
+                    border_color: Color::Cyan,
+                    query,
+                    results,
+                    selected_idx: *selected_idx,
+                    marked_identifiers: None,
+                    list_title,
+                    help_text: lang.tr(
+                        " [↑/↓] Mover | [Ctrl+S / Tab] Buscar ahora | [Enter] Comprobar usuario | [Esc] Cancelar",
+                        " [↑/↓] Move | [Ctrl+S / Tab] Search now | [Enter] Check user | [Esc] Cancel",
+                    ),
+                },
+            );
+        }
         Modal::ConfirmRestoreRecycleBin { items } => {
             draw_confirm_restore_recycle_bin_modal(f, lang, items)
         }
@@ -250,11 +319,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             )),
         ],
     };
-    let block = Block::default()
-        .title(lang.tr(" Ayuda de SPOIberia ", " SPOIberia Help "))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Yellow));
+    let block = modal_block(lang.tr(" Ayuda de SPOIberia ", " SPOIberia Help "), Color::Yellow);
     f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
 }
 
@@ -280,11 +345,7 @@ fn draw_text_input_modal(f: &mut Frame<'_>, lang: Lang, title: &str, prompt: &st
             Style::default().fg(Color::Gray),
         )),
     ];
-    let block = Block::default()
-        .title(format!(" {} ", title))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Yellow));
+    let block = modal_block(format!(" {} ", title), Color::Yellow);
     f.render_widget(Paragraph::new(lines).block(block), area);
 }
 
@@ -300,14 +361,13 @@ fn draw_manage_group_site_roles_modal(
     let area = centered_rect(76, 65, f.area());
     f.render_widget(Clear, area);
 
-    let outer = Block::default()
-        .title(match lang {
+    let outer = modal_block(
+        match lang {
             Lang::Es => format!(" Niveles de Permiso del Grupo '{}' ", group_title),
             Lang::En => format!(" Permission Levels for Group '{}' ", group_title),
-        })
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Cyan));
+        },
+        Color::Cyan,
+    );
 
     let inner = outer.inner(area);
     f.render_widget(outer, area);
@@ -356,7 +416,7 @@ fn draw_manage_group_site_roles_modal(
                 .site_role_staging_state(site_url, group_title, role_name);
             let is_sel = idx == selected_idx;
             let bg = if is_sel {
-                Color::Rgb(30, 58, 95)
+                super::SELECTION_BG
             } else {
                 Color::Reset
             };
@@ -431,135 +491,21 @@ fn draw_manage_group_site_roles_modal(
     );
 }
 
-fn draw_add_user_modal(
-    f: &mut Frame<'_>,
-    app: &App,
-    group_title: &str,
-    query: &str,
-    results: &[DirectoryUser],
+struct DirectoryPickerView<'a> {
+    search_title: String,
+    border_color: Color,
+    query: &'a str,
+    results: &'a [DirectoryUser],
     selected_idx: usize,
-    marked_identifiers: &HashSet<String>,
-    searching: bool,
-) {
-    let lang = app.lang;
-    let area = centered_rect(76, 70, f.area());
-    f.render_widget(Clear, area);
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(4),
-            Constraint::Min(8),
-            Constraint::Length(3),
-        ])
-        .split(area);
-
-    let status = if searching {
-        lang.tr(" (Buscando...)", " (Searching...)")
-    } else {
-        ""
-    };
-    let search_block = Block::default()
-        .title(match lang {
-            Lang::Es => format!(" Asignar Usuario(s) al Grupo '{}'{} ", group_title, status),
-            Lang::En => format!(" Add User(s) to Group '{}'{} ", group_title, status),
-        })
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::LightGreen));
-    let search_line = Line::from(vec![
-        Span::styled(
-            lang.tr(
-                " Buscar en directorio (o escribe email/UPN): ",
-                " Search directory (or type email/UPN): ",
-            ),
-            Style::default().fg(Color::Cyan),
-        ),
-        Span::styled(
-            format!("{}█", query),
-            Style::default()
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-        ),
-    ]);
-    f.render_widget(Paragraph::new(search_line).block(search_block), chunks[0]);
-
-    let items: Vec<ListItem<'_>> = results
-        .iter()
-        .enumerate()
-        .map(|(idx, u)| {
-            let ident = u.identifier().to_string();
-            let is_marked = marked_identifiers.contains(&ident);
-            let is_sel = idx == selected_idx;
-            let check = if is_marked { "[✓]" } else { "[ ]" };
-            let style = if is_sel {
-                Style::default()
-                    .bg(Color::Rgb(30, 58, 95))
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD)
-            } else if is_marked {
-                Style::default().fg(Color::LightGreen)
-            } else {
-                Style::default().fg(Color::White)
-            };
-            ListItem::new(Line::from(Span::styled(
-                format!(
-                    " {} {:<30} <{}> ({})",
-                    check,
-                    u.display_name,
-                    ident,
-                    u.department.as_deref().unwrap_or("-")
-                ),
-                style,
-            )))
-        })
-        .collect();
-
-    let list_block = Block::default()
-        .title(match lang {
-            Lang::Es => format!(
-                " Resultados del Directorio ({}) — Seleccionados: {} ",
-                results.len(),
-                marked_identifiers.len()
-            ),
-            Lang::En => format!(
-                " Directory Results ({}) — Selected: {} ",
-                results.len(),
-                marked_identifiers.len()
-            ),
-        })
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Cyan));
-    render_scrollable_list(
-        f,
-        List::new(items).block(list_block),
-        chunks[1],
-        &app.scroll.modal_users,
-        results.len(),
-        selected_idx,
-        true,
-    );
-
-    let help_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded);
-    f.render_widget(
-        Paragraph::new(lang.tr(
-            " [↑/↓] Mover | [Tab] Marcar varios | [Ctrl+S] Buscar ahora | [Enter] Encolar en Staging | [Esc] Cancelar",
-            " [↑/↓] Move | [Tab] Multi-select | [Ctrl+S] Search now | [Enter] Queue in Staging | [Esc] Cancel",
-        ))
-        .block(help_block),
-        chunks[2],
-    );
+    marked_identifiers: Option<&'a HashSet<String>>,
+    list_title: String,
+    help_text: &'a str,
 }
 
-fn draw_check_user_perms_picker_modal(
+fn draw_directory_user_picker_modal(
     f: &mut Frame<'_>,
     app: &App,
-    query: &str,
-    results: &[DirectoryUser],
-    selected_idx: usize,
-    searching: bool,
+    view: DirectoryPickerView<'_>,
 ) {
     let lang = app.lang;
     let area = centered_rect(76, 70, f.area());
@@ -573,19 +519,7 @@ fn draw_check_user_perms_picker_modal(
         ])
         .split(area);
 
-    let status = if searching {
-        lang.tr(" (Buscando...)", " (Searching...)")
-    } else {
-        ""
-    };
-    let search_block = Block::default()
-        .title(match lang {
-            Lang::Es => format!(" Comprobar Permisos de Usuario{} ", status),
-            Lang::En => format!(" Check User Permissions{} ", status),
-        })
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Cyan));
+    let search_block = modal_block(view.search_title, view.border_color);
     let search_line = Line::from(vec![
         Span::styled(
             lang.tr(
@@ -595,7 +529,7 @@ fn draw_check_user_perms_picker_modal(
             Style::default().fg(Color::Cyan),
         ),
         Span::styled(
-            format!("{}█", query),
+            format!("{}█", view.query),
             Style::default()
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD),
@@ -603,18 +537,31 @@ fn draw_check_user_perms_picker_modal(
     ]);
     f.render_widget(Paragraph::new(search_line).block(search_block), chunks[0]);
 
-    let items: Vec<ListItem<'_>> = results
+    let items: Vec<ListItem<'_>> = view
+        .results
         .iter()
         .enumerate()
         .map(|(idx, u)| {
             let ident = u.identifier();
-            let is_sel = idx == selected_idx;
-            let prefix = if is_sel { "▸ " } else { "  " };
+            let is_marked = view
+                .marked_identifiers
+                .is_some_and(|set| set.contains(ident));
+            let is_sel = idx == view.selected_idx;
+            let prefix = if view.marked_identifiers.is_some() {
+                if is_marked {
+                    " [✓] "
+                } else {
+                    " [ ] "
+                }
+            } else if is_sel {
+                "▸ "
+            } else {
+                "  "
+            };
             let style = if is_sel {
-                Style::default()
-                    .bg(Color::Rgb(30, 58, 95))
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD)
+                super::selected_row_style()
+            } else if is_marked {
+                Style::default().fg(Color::LightGreen)
             } else {
                 Style::default().fg(Color::White)
             };
@@ -631,35 +578,22 @@ fn draw_check_user_perms_picker_modal(
         })
         .collect();
 
-    let list_block = Block::default()
-        .title(match lang {
-            Lang::Es => format!(" Resultados del Directorio ({}) ", results.len()),
-            Lang::En => format!(" Directory Results ({}) ", results.len()),
-        })
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Cyan));
+    let list_block = modal_block(view.list_title, Color::Cyan);
     render_scrollable_list(
         f,
         List::new(items).block(list_block),
         chunks[1],
         &app.scroll.modal_users,
-        results.len(),
-        selected_idx,
+        view.results.len(),
+        view.selected_idx,
         true,
     );
 
     let help_block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded);
-    f.render_widget(
-        Paragraph::new(lang.tr(
-            " [↑/↓] Mover | [Ctrl+S / Tab] Buscar ahora | [Enter] Comprobar usuario | [Esc] Cancelar",
-            " [↑/↓] Move | [Ctrl+S / Tab] Search now | [Enter] Check user | [Esc] Cancel",
-        ))
-        .block(help_block),
-        chunks[2],
-    );
+        .border_type(BorderType::Thick)
+        .border_style(Style::default().fg(Color::Gray));
+    f.render_widget(Paragraph::new(view.help_text).block(help_block), chunks[2]);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -924,14 +858,13 @@ fn draw_grant_permission_modal(
         Style::default().fg(Color::Gray),
     )));
 
-    let block = Block::default()
-        .title(lang.tr(
+    let block = modal_block(
+        lang.tr(
             " Asignar Permiso Único a Carpeta ",
             " Grant Unique Folder Permission ",
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Yellow));
+        ),
+        Color::Yellow,
+    );
     f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
 }
 
@@ -991,13 +924,10 @@ fn draw_manage_folder_permissions_modal(
         )),
         note_line,
     ])
-    .block(
-        Block::default()
-            .title(lang.tr(" Gestionar Permisos de Carpeta ", " Manage Folder Permissions "))
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::Yellow)),
-    );
+    .block(modal_block(
+        lang.tr(" Gestionar Permisos de Carpeta ", " Manage Folder Permissions "),
+        Color::Yellow,
+    ));
     f.render_widget(header, chunks[0]);
 
     if let Some(picker) = add_picker {
@@ -1039,13 +969,10 @@ fn draw_manage_folder_permissions_modal(
                 ),
             ]),
         ])
-        .block(
-            Block::default()
-                .title(lang.tr(" Añadir Grupo a Carpeta ", " Add Group to Folder "))
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(Color::Cyan)),
-        );
+        .block(modal_block(
+            lang.tr(" Añadir Grupo a Carpeta ", " Add Group to Folder "),
+            Color::Cyan,
+        ));
         f.render_widget(controls, picker_chunks[0]);
 
         let q = picker.filter.trim().to_lowercase();
@@ -1062,7 +989,7 @@ fn draw_manage_folder_permissions_modal(
                 let is_sel = idx == picker.selected_group_idx;
                 let style = if is_sel {
                     Style::default()
-                        .bg(Color::Rgb(30, 58, 95))
+                        .bg(super::SELECTION_BG)
                         .fg(Color::White)
                         .add_modifier(Modifier::BOLD)
                 } else {
@@ -1103,7 +1030,7 @@ fn draw_manage_folder_permissions_modal(
                 Block::default()
                     .title(lang.tr(" Grupos Disponibles del Sitio ", " Available Site Groups "))
                     .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
+                    .border_type(BorderType::Thick)
                     .border_style(Style::default().fg(Color::DarkGray)),
             ),
             picker_chunks[1],
@@ -1120,7 +1047,7 @@ fn draw_manage_folder_permissions_modal(
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
+                .border_type(BorderType::Thick)
                 .border_style(Style::default().fg(Color::Gray)),
         );
         f.render_widget(footer, chunks[2]);
@@ -1165,7 +1092,7 @@ fn draw_manage_folder_permissions_modal(
             .map(|(idx, r)| {
                 let is_sel = idx == selected_idx;
                 let bg = if is_sel {
-                    Color::Rgb(30, 58, 95)
+                    super::SELECTION_BG
                 } else {
                     Color::Reset
                 };
@@ -1240,16 +1167,13 @@ fn draw_manage_folder_permissions_modal(
         ],
     )
     .header(table_header)
-    .block(
-        Block::default()
-            .title(match lang {
-                Lang::Es => format!(" Grupos con Acceso ({}) ", rows.len()),
-                Lang::En => format!(" Groups with Access ({}) ", rows.len()),
-            })
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::Cyan)),
-    );
+    .block(modal_block(
+        match lang {
+            Lang::Es => format!(" Grupos con Acceso ({}) ", rows.len()),
+            Lang::En => format!(" Groups with Access ({}) ", rows.len()),
+        },
+        Color::Cyan,
+    ));
 
     render_scrollable_table(
         f,
@@ -1268,7 +1192,7 @@ fn draw_manage_folder_permissions_modal(
     .block(
         Block::default()
             .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
+            .border_type(BorderType::Thick)
             .border_style(Style::default().fg(Color::Gray)),
     );
     f.render_widget(footer, chunks[2]);
@@ -1338,14 +1262,13 @@ fn draw_confirm_reset_inheritance_modal(
             Style::default().fg(Color::LightGreen).add_modifier(Modifier::BOLD),
         )),
     ];
-    let block = Block::default()
-        .title(lang.tr(
+    let block = modal_block(
+        lang.tr(
             " Restaurar Herencia de Carpeta ",
             " Reset Folder Inheritance ",
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Yellow));
+        ),
+        Color::Yellow,
+    );
     f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
 }
 
@@ -1448,8 +1371,8 @@ fn draw_confirm_apply_modal(f: &mut Frame<'_>, app: &App, note: &str) {
         Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
     )));
 
-    let block = Block::default()
-        .title(if is_destructive {
+    let block = modal_block(
+        if is_destructive {
             lang.tr(
                 " ⚠ CONFIRMAR APLICACIÓN DESTRUCTIVA (BORRARÁ DATOS EN DESTINO) ",
                 " ⚠ CONFIRM DESTRUCTIVE APPLY (WILL DELETE TARGET DATA) ",
@@ -1459,14 +1382,13 @@ fn draw_confirm_apply_modal(f: &mut Frame<'_>, app: &App, note: &str) {
                 " Confirmar Aplicación de Cambios (Transacción SQLite) ",
                 " Confirm Apply Changes (SQLite Transaction) ",
             )
-        })
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if is_destructive {
+        },
+        if is_destructive {
             Color::LightRed
         } else {
             Color::LightGreen
-        }));
+        },
+    );
     f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
 }
 
@@ -1508,15 +1430,67 @@ fn draw_confirm_revert_modal(
             Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
         )),
     ];
-    let block = Block::default()
-        .title(lang.tr(
+    let block = modal_block(
+        lang.tr(
             " Confirmar Reversión (Rollback) ",
             " Confirm Revert (Rollback) ",
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::LightRed));
+        ),
+        Color::LightRed,
+    );
     f.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn format_sync_toggle_labels(
+    lang: Lang,
+    sync_eff: bool,
+    sync_staged: bool,
+    od_eff: bool,
+    od_staged: bool,
+    plural_od: bool,
+    both_blocked: bool,
+) -> (String, String, String) {
+    let sync_star = if sync_staged { "*" } else { "" };
+    let od_star = if od_staged { "*" } else { "" };
+    let sync_txt = format!(
+        "{}{} -> {}",
+        if sync_eff {
+            lang.tr("Bloqueada", "Blocked")
+        } else {
+            lang.tr("Activa", "Active")
+        },
+        sync_star,
+        if sync_eff {
+            lang.tr("Permitir", "Allow")
+        } else {
+            lang.tr("Bloquear", "Block")
+        }
+    );
+    let od_hidden = if plural_od {
+        lang.tr("Ocultos", "Hidden")
+    } else {
+        lang.tr("Oculto", "Hidden")
+    };
+    let od_visible = if plural_od {
+        lang.tr("Visibles", "Visible")
+    } else {
+        lang.tr("Visible", "Visible")
+    };
+    let od_txt = format!(
+        "{}{} -> {}",
+        if od_eff { od_hidden } else { od_visible },
+        od_star,
+        if od_eff {
+            lang.tr("Mostrar", "Show")
+        } else {
+            lang.tr("Ocultar", "Hide")
+        }
+    );
+    let comb_txt = if both_blocked {
+        lang.tr("Permitir ambos", "Allow both").to_string()
+    } else {
+        lang.tr("Bloquear ambos", "Block both").to_string()
+    };
+    (sync_txt, od_txt, comb_txt)
 }
 
 fn draw_sync_control_modal(
@@ -1551,43 +1525,15 @@ fn draw_sync_control_modal(
             let od_staged = lib
                 .and_then(|l| app.staging.library_shortcut_staging_state(site_url, &l.id))
                 .is_some();
-            let sync_star = if sync_staged { "*" } else { "" };
-            let od_star = if od_staged { "*" } else { "" };
-
-            let sync_txt = format!(
-                "{}{} -> {}",
-                if sync_eff {
-                    lang.tr("Bloqueada", "Blocked")
-                } else {
-                    lang.tr("Activa", "Active")
-                },
-                sync_star,
-                if sync_eff {
-                    lang.tr("Permitir", "Allow")
-                } else {
-                    lang.tr("Bloquear", "Block")
-                }
+            let (sync_txt, od_txt, comb_txt) = format_sync_toggle_labels(
+                lang,
+                sync_eff,
+                sync_staged,
+                od_eff,
+                od_staged,
+                false,
+                sync_eff && od_eff,
             );
-            let od_txt = format!(
-                "{}{} -> {}",
-                if od_eff {
-                    lang.tr("Oculto", "Hidden")
-                } else {
-                    lang.tr("Visible", "Visible")
-                },
-                od_star,
-                if od_eff {
-                    lang.tr("Mostrar", "Show")
-                } else {
-                    lang.tr("Ocultar", "Hide")
-                }
-            );
-            let both_blocked = sync_eff && od_eff;
-            let comb_txt = if both_blocked {
-                lang.tr("Permitir ambos", "Allow both").to_string()
-            } else {
-                lang.tr("Bloquear ambos", "Block both").to_string()
-            };
             (
                 match lang {
                     Lang::Es => format!(
@@ -1626,43 +1572,15 @@ fn draw_sync_control_modal(
                     .library_shortcut_staging_state(site_url, &l.id)
                     .is_some()
             });
-            let sync_star = if sync_staged { "*" } else { "" };
-            let od_star = if od_staged { "*" } else { "" };
-
-            let sync_txt = format!(
-                "{}{} -> {}",
-                if sync_eff {
-                    lang.tr("Bloqueada", "Blocked")
-                } else {
-                    lang.tr("Activa", "Active")
-                },
-                sync_star,
-                if sync_eff {
-                    lang.tr("Permitir", "Allow")
-                } else {
-                    lang.tr("Bloquear", "Block")
-                }
+            let (sync_txt, od_txt, comb_txt) = format_sync_toggle_labels(
+                lang,
+                sync_eff,
+                sync_staged,
+                od_eff,
+                od_staged,
+                true,
+                sync_eff && (app.libraries.is_empty() || od_eff),
             );
-            let od_txt = format!(
-                "{}{} -> {}",
-                if od_eff {
-                    lang.tr("Ocultos", "Hidden")
-                } else {
-                    lang.tr("Visibles", "Visible")
-                },
-                od_star,
-                if od_eff {
-                    lang.tr("Mostrar", "Show")
-                } else {
-                    lang.tr("Ocultar", "Hide")
-                }
-            );
-            let both_blocked = sync_eff && (app.libraries.is_empty() || od_eff);
-            let comb_txt = if both_blocked {
-                lang.tr("Permitir ambos", "Allow both").to_string()
-            } else {
-                lang.tr("Bloquear ambos", "Block both").to_string()
-            };
             (
                 match lang {
                     Lang::Es => format!(" Control Sync / Accesos OneDrive — Sitio '{}' ", site_name),
@@ -1752,11 +1670,7 @@ fn draw_sync_control_modal(
         Style::default().fg(Color::Gray),
     )));
 
-    let block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Cyan));
+    let block = modal_block(title, Color::Cyan);
     f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
 }
 
@@ -1842,14 +1756,13 @@ fn draw_confirm_destructive_clone_modal(
             Style::default().fg(Color::Gray),
         )),
     ];
-    let block = Block::default()
-        .title(lang.tr(
+    let block = modal_block(
+        lang.tr(
             " ⚠ CONFIRMAR CLONADO DESTRUCTIVO ⚠ ",
             " ⚠ CONFIRM DESTRUCTIVE CLONE ⚠ ",
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::LightRed));
+        ),
+        Color::LightRed,
+    );
     f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
 }
 
@@ -1923,14 +1836,13 @@ fn draw_confirm_restore_recycle_bin_modal(
             .add_modifier(Modifier::BOLD),
     )));
 
-    let block = Block::default()
-        .title(lang.tr(
+    let block = modal_block(
+        lang.tr(
             " Restaurar de la Papelera de Reciclaje ",
             " Restore from Recycle Bin ",
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Cyan));
+        ),
+        Color::Cyan,
+    );
     f.render_widget(
         Paragraph::new(lines)
             .block(block)
@@ -1971,11 +1883,7 @@ fn draw_clone_execution_modal(f: &mut Frame<'_>, app: &App) {
         )
     };
 
-    let outer_block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(border_color));
+    let outer_block = modal_block(title, border_color);
     let inner = outer_block.inner(area);
     f.render_widget(outer_block, area);
 
@@ -2138,7 +2046,7 @@ fn draw_clone_execution_modal(f: &mut Frame<'_>, app: &App) {
                 };
 
                 let bg = if is_sel {
-                    Color::Rgb(30, 58, 95)
+                    super::SELECTION_BG
                 } else {
                     Color::Reset
                 };

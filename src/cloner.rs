@@ -552,6 +552,20 @@ pub struct SiteClonerEngine {
     spo: SpoClient,
 }
 
+fn canonical_site_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if let Ok(parsed) = url::Url::parse(trimmed) {
+        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+        let decoded_path = urlencoding::decode(parsed.path())
+            .map(|c| c.into_owned())
+            .unwrap_or_else(|_| parsed.path().to_string());
+        let norm_path = decoded_path.trim_end_matches('/').to_ascii_lowercase();
+        format!("{}://{}{}", parsed.scheme().to_ascii_lowercase(), host, norm_path)
+    } else {
+        trimmed.to_ascii_lowercase()
+    }
+}
+
 impl SiteClonerEngine {
     pub fn new(spo: SpoClient) -> Self {
         Self { spo }
@@ -563,11 +577,14 @@ impl SiteClonerEngine {
         let src_url = cfg.source_site_url.trim_end_matches('/');
         let tgt_url = cfg.target_site_url.trim_end_matches('/');
 
-        if src_url.eq_ignore_ascii_case(tgt_url) {
+        if canonical_site_url(src_url) == canonical_site_url(tgt_url) {
             return Err(anyhow!(
                 "El sitio origen y el sitio destino no pueden ser el mismo ('{}')",
                 src_url
             ));
+        }
+        if !cfg.target_base_folder.trim().is_empty() {
+            crate::api::validate_relative_folder_path(&cfg.target_base_folder)?;
         }
 
         let src_groups = self.spo.get_site_groups(src_url).await?;
@@ -604,12 +621,16 @@ impl SiteClonerEngine {
                         .unwrap_or_default();
                     tgt_members_by_group.insert(tgt_g.id, members);
                 }
+                let actor_ident = resolve_actor_identifier(
+                    tgt_current_user.as_ref(),
+                    cfg.current_actor_upn.as_deref(),
+                );
                 deleted_tgt_group_titles = stage_destructive_group_cleanup(
                     tgt_url,
                     &tgt_groups,
                     &tgt_members_by_group,
                     tgt_m365_group_id.as_deref(),
-                    cfg.current_actor_upn.as_deref(),
+                    actor_ident.as_deref(),
                     &mut queue,
                 );
             }
@@ -703,142 +724,98 @@ impl SiteClonerEngine {
 
         // Step 1: Clone Groups, Members, and Site-Level Role Assignments
         if cfg.include_groups {
-            let mut has_owner_src = false;
-            let mut has_member_src = false;
-            let mut has_visitor_src = false;
-            let mut owner_src_roles: Vec<String> = Vec::new();
-            let mut member_src_roles: Vec<String> = Vec::new();
-            let mut visitor_src_roles: Vec<String> = Vec::new();
+            struct StandardSlot<'a> {
+                kind: GroupKind,
+                tgt_grp: Option<&'a SpoGroup>,
+                has_src: bool,
+                src_roles: Vec<String>,
+            }
+            let mut slots = [
+                StandardSlot {
+                    kind: GroupKind::AssociatedOwner,
+                    tgt_grp: tgt_owner_grp,
+                    has_src: false,
+                    src_roles: Vec::new(),
+                },
+                StandardSlot {
+                    kind: GroupKind::AssociatedMember,
+                    tgt_grp: tgt_member_grp,
+                    has_src: false,
+                    src_roles: Vec::new(),
+                },
+                StandardSlot {
+                    kind: GroupKind::AssociatedVisitor,
+                    tgt_grp: tgt_visitor_grp,
+                    has_src: false,
+                    src_roles: Vec::new(),
+                },
+            ];
 
             for src_grp in &src_groups {
-                match effective_standard_group_kind(src_grp, &src_stems) {
-                    Some(GroupKind::AssociatedOwner) => {
-                        has_owner_src = true;
-                        for role in &src_grp.permission_levels {
-                            if !owner_src_roles.iter().any(|r| role_names_equivalent(r, role)) {
-                                owner_src_roles.push(role.clone());
-                            }
-                        }
-                        if let Some(tgt_g) = tgt_owner_grp {
-                            self.stage_group_members_sync(
-                                src_url,
-                                tgt_url,
-                                src_grp.id,
-                                &GroupKind::AssociatedOwner,
-                                tgt_g.id,
-                                &tgt_g.title,
-                                src_m365_group_id.as_deref(),
-                                &mut queue,
-                            )
-                            .await?;
+                let kind = effective_standard_group_kind(src_grp, &src_stems);
+                if let Some(slot) = kind.as_ref().and_then(|k| slots.iter_mut().find(|s| s.kind == *k)) {
+                    slot.has_src = true;
+                    for role in &src_grp.permission_levels {
+                        if !slot.src_roles.iter().any(|r| role_names_equivalent(r, role)) {
+                            slot.src_roles.push(role.clone());
                         }
                     }
-                    Some(GroupKind::AssociatedMember) => {
-                        has_member_src = true;
-                        for role in &src_grp.permission_levels {
-                            if !member_src_roles.iter().any(|r| role_names_equivalent(r, role)) {
-                                member_src_roles.push(role.clone());
-                            }
-                        }
-                        if let Some(tgt_g) = tgt_member_grp {
-                            self.stage_group_members_sync(
-                                src_url,
-                                tgt_url,
-                                src_grp.id,
-                                &GroupKind::AssociatedMember,
-                                tgt_g.id,
-                                &tgt_g.title,
-                                src_m365_group_id.as_deref(),
-                                &mut queue,
-                            )
-                            .await?;
-                        }
-                    }
-                    Some(GroupKind::AssociatedVisitor) => {
-                        has_visitor_src = true;
-                        for role in &src_grp.permission_levels {
-                            if !visitor_src_roles.iter().any(|r| role_names_equivalent(r, role)) {
-                                visitor_src_roles.push(role.clone());
-                            }
-                        }
-                        if let Some(tgt_g) = tgt_visitor_grp {
-                            self.stage_group_members_sync(
-                                src_url,
-                                tgt_url,
-                                src_grp.id,
-                                &GroupKind::AssociatedVisitor,
-                                tgt_g.id,
-                                &tgt_g.title,
-                                src_m365_group_id.as_deref(),
-                                &mut queue,
-                            )
-                            .await?;
-                        }
-                    }
-                    Some(GroupKind::Custom) | None => {
-                        let existing_tgt = tgt_group_by_title
-                            .get(&src_grp.title.to_lowercase())
-                            .filter(|_| !deleted_tgt_group_titles.contains(&src_grp.title.to_lowercase()));
-                        if existing_tgt.is_none() {
-                            queue.push(StagingOp::CreateGroup {
-                                site_url: tgt_url.to_string(),
-                                group_title: src_grp.title.clone(),
-                                description: src_grp.description.clone(),
-                            });
-                        }
-                        for role in &src_grp.permission_levels {
-                            queue.push(StagingOp::AssignSiteRole {
-                                site_url: tgt_url.to_string(),
-                                group_title: src_grp.title.clone(),
-                                role_name: role.clone(),
-                            });
-                        }
+                    if let Some(tgt_g) = slot.tgt_grp {
                         self.stage_group_members_sync(
                             src_url,
                             tgt_url,
                             src_grp.id,
-                            &src_grp.kind,
-                            existing_tgt.map(|g| g.id).unwrap_or(0),
-                            &src_grp.title,
+                            &slot.kind,
+                            tgt_g.id,
+                            &tgt_g.title,
                             src_m365_group_id.as_deref(),
                             &mut queue,
                         )
                         .await?;
                     }
+                } else {
+                    let existing_tgt = tgt_group_by_title
+                        .get(&src_grp.title.to_lowercase())
+                        .filter(|_| !deleted_tgt_group_titles.contains(&src_grp.title.to_lowercase()));
+                    if existing_tgt.is_none() {
+                        queue.push(StagingOp::CreateGroup {
+                            site_url: tgt_url.to_string(),
+                            group_title: src_grp.title.clone(),
+                            description: src_grp.description.clone(),
+                        });
+                    }
+                    for role in &src_grp.permission_levels {
+                        queue.push(StagingOp::AssignSiteRole {
+                            site_url: tgt_url.to_string(),
+                            group_title: src_grp.title.clone(),
+                            role_name: role.clone(),
+                        });
+                    }
+                    self.stage_group_members_sync(
+                        src_url,
+                        tgt_url,
+                        src_grp.id,
+                        &src_grp.kind,
+                        existing_tgt.map(|g| g.id).unwrap_or(0),
+                        &src_grp.title,
+                        src_m365_group_id.as_deref(),
+                        &mut queue,
+                    )
+                    .await?;
                 }
             }
 
-            if has_owner_src {
-                if let Some(tgt_g) = tgt_owner_grp {
-                    stage_standard_group_site_roles(
-                        tgt_url,
-                        &owner_src_roles,
-                        tgt_g,
-                        &cfg.mode,
-                        &mut queue,
-                    );
-                }
-            }
-            if has_member_src {
-                if let Some(tgt_g) = tgt_member_grp {
-                    stage_standard_group_site_roles(
-                        tgt_url,
-                        &member_src_roles,
-                        tgt_g,
-                        &cfg.mode,
-                        &mut queue,
-                    );
-                }
-            }
-            if has_visitor_src {
-                if let Some(tgt_g) = tgt_visitor_grp {
-                    stage_standard_group_site_roles(
-                        tgt_url,
-                        &visitor_src_roles,
-                        tgt_g,
-                        &cfg.mode,
-                        &mut queue,
-                    );
+            for slot in &slots {
+                if slot.has_src {
+                    if let Some(tgt_g) = slot.tgt_grp {
+                        stage_standard_group_site_roles(
+                            tgt_url,
+                            &slot.src_roles,
+                            tgt_g,
+                            &cfg.mode,
+                            &mut queue,
+                        );
+                    }
                 }
             }
         }
@@ -1742,5 +1719,17 @@ mod tests {
             Some(&guest),
             None
         ));
+    }
+
+    #[test]
+    fn test_canonical_site_url_prevents_self_clone_bypass() {
+        assert_eq!(
+            canonical_site_url("https://Contoso.SharePoint.com/sites/Obra%201/"),
+            canonical_site_url("https://contoso.sharepoint.com/sites/Obra 1")
+        );
+        assert_ne!(
+            canonical_site_url("https://contoso.sharepoint.com/sites/Obra1"),
+            canonical_site_url("https://contoso.sharepoint.com/sites/Obra2")
+        );
     }
 }

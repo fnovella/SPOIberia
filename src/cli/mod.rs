@@ -717,6 +717,23 @@ pub enum OneDriveShortcutsCommand {
     },
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn apply_and_print_queue(
+    executor: &TransactionExecutor,
+    q: &StagingQueue,
+    actor_upn: &str,
+    site: &str,
+    source_tag: &str,
+    note: Option<&str>,
+    dry_run: bool,
+    format: OutputFormat,
+) -> Result<()> {
+    let report = executor
+        .apply_queue(q, actor_upn, site, site, source_tag, note, dry_run)
+        .await?;
+    print_execution_report(&report, format)
+}
+
 pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
     let format = cli.effective_format();
     let lang = crate::i18n::Lang::resolve(cli.lang);
@@ -1150,10 +1167,17 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                     group_title: title.clone(),
                     description: description.clone(),
                 });
-                let report = executor
-                    .apply_queue(&q, &actor_upn, site, site, "CLI", note.as_deref(), *dry_run)
-                    .await?;
-                print_execution_report(&report, format)?;
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
             }
         },
         Commands::Users { action } => match action {
@@ -1197,10 +1221,17 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                         user_display_name: u.to_string(),
                     });
                 }
-                let report = executor
-                    .apply_queue(&q, &actor_upn, site, site, "CLI", note.as_deref(), *dry_run)
-                    .await?;
-                print_execution_report(&report, format)?;
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
             }
             MembersCommand::Remove {
                 site,
@@ -1221,10 +1252,17 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                         user_display_name: u.to_string(),
                     });
                 }
-                let report = executor
-                    .apply_queue(&q, &actor_upn, site, site, "CLI", note.as_deref(), *dry_run)
-                    .await?;
-                print_execution_report(&report, format)?;
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
             }
         },
         Commands::Tx { action } => match action {
@@ -1329,10 +1367,17 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                     library_title: title.clone(),
                     description: description.clone(),
                 });
-                let report = executor
-                    .apply_queue(&q, &actor_upn, site, site, "CLI", note.as_deref(), *dry_run)
-                    .await?;
-                print_execution_report(&report, format)?;
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
             }
         },
         Commands::Folders { action } => match action {
@@ -1403,10 +1448,17 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                     library_title: library.clone(),
                     relative_folder_path: path.clone(),
                 });
-                let report = executor
-                    .apply_queue(&q, &actor_upn, site, site, "CLI", note.as_deref(), *dry_run)
-                    .await?;
-                print_execution_report(&report, format)?;
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
             }
             FoldersCommand::Grant {
                 site,
@@ -1522,10 +1574,17 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                     });
                 }
 
-                let report = executor
-                    .apply_queue(&q, &actor_upn, site, site, "CLI", note.as_deref(), *dry_run)
-                    .await?;
-                print_execution_report(&report, format)?;
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
             }
             FoldersCommand::Permissions {
                 site,
@@ -1642,10 +1701,17 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                         role_name: role.clone(),
                     });
                 }
-                let report = executor
-                    .apply_queue(&q, &actor_upn, site, site, "CLI", note.as_deref(), *dry_run)
-                    .await?;
-                print_execution_report(&report, format)?;
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
             }
             FoldersCommand::Roles { site } => {
                 let defs: Vec<_> = spo
@@ -1673,10 +1739,17 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                     library_title: library.clone(),
                     relative_folder_path: path.clone(),
                 });
-                let report = executor
-                    .apply_queue(&q, &actor_upn, site, site, "CLI", note.as_deref(), *dry_run)
-                    .await?;
-                print_execution_report(&report, format)?;
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
             }
         },
         Commands::Matrix { action } => match action {
@@ -1693,10 +1766,17 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                     "MATRIX_IMPORT:{}",
                     file.file_name().and_then(|n| n.to_str()).unwrap_or("file")
                 );
-                let report = executor
-                    .apply_queue(&q, &actor_upn, site, site, &src_tag, note.as_deref(), *dry_run)
-                    .await?;
-                print_execution_report(&report, format)?;
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    &src_tag,
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
             }
             MatrixCommand::Export { site, library, out } => {
                 let count =

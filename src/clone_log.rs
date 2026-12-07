@@ -618,6 +618,11 @@ impl CloneExecutionState {
         }
         let content = self.format_log_text(lang);
         fs::write(path, content)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        }
         Ok(path.display().to_string())
     }
 }

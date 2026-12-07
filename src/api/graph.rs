@@ -61,10 +61,7 @@ struct GraphUserItem {
 
 impl GraphClient {
     pub fn new(auth: AuthManager) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("spoiberia/", env!("CARGO_PKG_VERSION")))
-            .timeout(std::time::Duration::from_secs(30))
-            .build()?;
+        let http = crate::api::build_safe_http_client()?;
         Ok(Self { http, auth })
     }
 
@@ -104,17 +101,18 @@ impl GraphClient {
         Ok((me, root))
     }
 
-    async fn fetch_paged_groups(
+    async fn fetch_paged<T: serde::de::DeserializeOwned>(
         &self,
         token: &str,
         initial_url: &str,
-    ) -> Result<Vec<OwnedGroupItem>> {
+        max_pages: usize,
+    ) -> Result<Vec<T>> {
         let mut next_url = Some(initial_url.to_string());
         let mut items = Vec::new();
         let mut pages = 0usize;
 
         while let Some(url) = next_url.take() {
-            if pages >= 10 {
+            if pages >= max_pages {
                 break;
             }
             pages += 1;
@@ -122,7 +120,7 @@ impl GraphClient {
             if !resp.status().is_success() {
                 break;
             }
-            let page: GraphListResponse<OwnedGroupItem> = match resp.json().await {
+            let page: GraphListResponse<T> = match resp.json().await {
                 Ok(p) => p,
                 Err(_) => break,
             };
@@ -134,6 +132,14 @@ impl GraphClient {
         }
 
         Ok(items)
+    }
+
+    async fn fetch_paged_groups(
+        &self,
+        token: &str,
+        initial_url: &str,
+    ) -> Result<Vec<OwnedGroupItem>> {
+        self.fetch_paged(token, initial_url, 10).await
     }
 
     async fn resolve_group_sites(
@@ -221,48 +227,25 @@ impl GraphClient {
     /// Retrieve SharePoint sites followed by the current user via Microsoft Graph (`/me/followedSites`).
     pub async fn get_followed_sites(&self) -> Result<Vec<SpoSite>> {
         let token = self.graph_token().await?;
-        let mut next_url = Some(
-            "https://graph.microsoft.com/v1.0/me/followedSites?$select=id,displayName,webUrl,description&$top=200"
-                .to_string(),
-        );
-        let mut sites = Vec::new();
-        let mut pages = 0usize;
+        let raw: Vec<GraphSiteRoot> = self
+            .fetch_paged(
+                &token,
+                "https://graph.microsoft.com/v1.0/me/followedSites?$select=id,displayName,webUrl,description&$top=200",
+                10,
+            )
+            .await?;
 
-        while let Some(url) = next_url.take() {
-            if pages >= 10 {
-                break;
-            }
-            pages += 1;
-            let resp = send_with_retry(|| self.http.get(&url).bearer_auth(&token)).await?;
-            if !resp.status().is_success() {
-                break;
-            }
-            let page: GraphListResponse<GraphSiteRoot> = match resp.json().await {
-                Ok(p) => p,
-                Err(_) => break,
-            };
-            for s in page.value {
-                if s.web_url.is_empty() {
-                    continue;
-                }
-                sites.push(SpoSite {
-                    title: s.display_name.unwrap_or_else(|| s.web_url.clone()),
-                    url: s.web_url.trim_end_matches('/').to_string(),
-                    description: s.description,
-                    role: SiteRole::Owner,
-                    is_site_admin: false,
-                });
-            }
-            next_url = match page.next_link {
-                Some(nl) => {
-                    validate_next_link("https://graph.microsoft.com", &nl)?;
-                    Some(nl)
-                }
-                None => None,
-            };
-        }
-
-        Ok(sites)
+        Ok(raw
+            .into_iter()
+            .filter(|s| !s.web_url.is_empty())
+            .map(|s| SpoSite {
+                title: s.display_name.unwrap_or_else(|| s.web_url.clone()),
+                url: s.web_url.trim_end_matches('/').to_string(),
+                description: s.description,
+                role: SiteRole::Owner,
+                is_site_admin: false,
+            })
+            .collect())
     }
 
     /// Check whether every whitespace-separated token in `query` appears in the user's

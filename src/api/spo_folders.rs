@@ -132,7 +132,7 @@ pub(crate) fn build_create_role_definition_payload(
 }
 
 #[derive(Debug, Deserialize)]
-struct RawItemRoleAssignment {
+pub(crate) struct RawItemRoleAssignment {
     #[serde(rename = "Member")]
     member: Option<RawPrincipalMember>,
     #[serde(rename = "RoleDefinitionBindings", default)]
@@ -140,7 +140,7 @@ struct RawItemRoleAssignment {
 }
 
 #[derive(Debug, Deserialize)]
-struct RawPrincipalMember {
+pub(crate) struct RawPrincipalMember {
     #[serde(rename = "Id")]
     id: i64,
     #[serde(rename = "Title")]
@@ -152,7 +152,7 @@ struct RawPrincipalMember {
 }
 
 #[derive(Debug, Deserialize)]
-struct RawRoleDefName {
+pub(crate) struct RawRoleDefName {
     #[serde(rename = "Name")]
     name: String,
 }
@@ -421,11 +421,10 @@ impl SpoClient {
 
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
-        let escaped_path = target_folder_url.replace('\'', "''");
         let url = format!(
             "{}/_api/web/GetFolderByServerRelativePath(decodedurl='{}')/Folders?$select=Name,ServerRelativeUrl,ItemCount,ListItemAllFields/Id,ListItemAllFields/HasUniqueRoleAssignments&$expand=ListItemAllFields",
             base,
-            urlencoding::encode(&escaped_path)
+            crate::api::encode_odata_str(&target_folder_url)
         );
 
         let resp = send_with_retry(|| {
@@ -672,11 +671,10 @@ impl SpoClient {
 
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
-        let escaped = server_relative_url.replace('\'', "''");
         let add_url = format!(
             "{}/_api/web/folders/addUsingPath(DecodedUrl='{}',overwrite=false)",
             base,
-            urlencoding::encode(&escaped)
+            crate::api::encode_odata_str(server_relative_url)
         );
         let resp = send_with_retry(|| {
             self.http
@@ -705,12 +703,11 @@ impl SpoClient {
     ) -> Result<bool> {
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
-        let escaped = server_relative_url.replace('\'', "''");
         let url = format!(
             "{}/_api/web/{}(decodedurl='{}')?$select=Exists",
             base,
             endpoint_fn,
-            urlencoding::encode(&escaped)
+            crate::api::encode_odata_str(server_relative_url)
         );
 
         let resp = send_with_retry(|| {
@@ -739,14 +736,21 @@ impl SpoClient {
             .await
     }
 
-    pub async fn delete_folder(&self, site_url: &str, server_relative_url: &str) -> Result<()> {
+    async fn delete_item_by_path(
+        &self,
+        site_url: &str,
+        endpoint_fn: &str,
+        server_relative_url: &str,
+        label: &str,
+    ) -> Result<()> {
+        crate::api::validate_server_relative_url(server_relative_url)?;
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
-        let escaped = server_relative_url.replace('\'', "''");
         let url = format!(
-            "{}/_api/web/GetFolderByServerRelativePath(decodedurl='{}')",
+            "{}/_api/web/{}(decodedurl='{}')",
             base,
-            urlencoding::encode(&escaped)
+            endpoint_fn,
+            crate::api::encode_odata_str(server_relative_url)
         );
 
         let resp = send_with_retry(|| {
@@ -762,43 +766,33 @@ impl SpoClient {
         if !resp.status().is_success() {
             let err_txt = resp.text().await.unwrap_or_default();
             return Err(anyhow!(
-                "Error eliminando carpeta '{}': {}",
+                "Error eliminando {} '{}': {}",
+                label,
                 server_relative_url,
-                err_txt
+                crate::api::truncate_error_body(&err_txt)
             ));
         }
         Ok(())
     }
 
+    pub async fn delete_folder(&self, site_url: &str, server_relative_url: &str) -> Result<()> {
+        self.delete_item_by_path(
+            site_url,
+            "GetFolderByServerRelativePath",
+            server_relative_url,
+            "carpeta",
+        )
+        .await
+    }
+
     pub async fn delete_file(&self, site_url: &str, server_relative_url: &str) -> Result<()> {
-        let base = site_url.trim_end_matches('/');
-        let token = self.token(base).await?;
-        let escaped = server_relative_url.replace('\'', "''");
-        let url = format!(
-            "{}/_api/web/GetFileByServerRelativePath(decodedurl='{}')",
-            base,
-            urlencoding::encode(&escaped)
-        );
-
-        let resp = send_with_retry(|| {
-            self.http
-                .delete(&url)
-                .bearer_auth(&token)
-                .header("Accept", SPO_JSON_ACCEPT)
-                .header("X-HTTP-Method", "DELETE")
-                .header("If-Match", "*")
-        })
-        .await?;
-
-        if !resp.status().is_success() {
-            let err_txt = resp.text().await.unwrap_or_default();
-            return Err(anyhow!(
-                "Error eliminando archivo '{}': {}",
-                server_relative_url,
-                err_txt
-            ));
-        }
-        Ok(())
+        self.delete_item_by_path(
+            site_url,
+            "GetFileByServerRelativePath",
+            server_relative_url,
+            "archivo",
+        )
+        .await
     }
 
     /// Check if a folder currently has unique role assignments (`HasUniqueRoleAssignments`).
@@ -809,11 +803,10 @@ impl SpoClient {
     ) -> Result<bool> {
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
-        let escaped = server_relative_url.replace('\'', "''");
         let url = format!(
             "{}/_api/web/GetFolderByServerRelativePath(decodedurl='{}')/ListItemAllFields?$select=HasUniqueRoleAssignments",
             base,
-            urlencoding::encode(&escaped)
+            crate::api::encode_odata_str(server_relative_url)
         );
 
         let resp = send_with_retry(|| {
@@ -842,11 +835,10 @@ impl SpoClient {
     ) -> Result<Vec<FolderPermissionEntry>> {
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
-        let escaped = server_relative_url.replace('\'', "''");
         let url = format!(
             "{}/_api/web/GetFolderByServerRelativePath(decodedurl='{}')/ListItemAllFields/RoleAssignments?$expand=Member,RoleDefinitionBindings",
             base,
-            urlencoding::encode(&escaped)
+            crate::api::encode_odata_str(server_relative_url)
         );
 
         let resp = send_with_retry(|| {
@@ -865,7 +857,7 @@ impl SpoClient {
         Ok(Self::parse_item_role_assignments(list.value))
     }
 
-    fn parse_item_role_assignments(
+    pub(crate) fn parse_item_role_assignments(
         raw_list: Vec<RawItemRoleAssignment>,
     ) -> Vec<FolderPermissionEntry> {
         let mut out = Vec::new();
@@ -909,13 +901,13 @@ impl SpoClient {
         copy_role_assignments: bool,
         clear_subscopes: bool,
     ) -> Result<()> {
+        crate::api::validate_server_relative_url(server_relative_url)?;
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
-        let escaped = server_relative_url.replace('\'', "''");
         let url = format!(
             "{}/_api/web/GetFolderByServerRelativePath(decodedurl='{}')/ListItemAllFields/breakroleinheritance(copyRoleAssignments={},clearSubscopes={})",
             base,
-            urlencoding::encode(&escaped),
+            crate::api::encode_odata_str(server_relative_url),
             copy_role_assignments,
             clear_subscopes
         );
@@ -946,13 +938,13 @@ impl SpoClient {
         site_url: &str,
         server_relative_url: &str,
     ) -> Result<()> {
+        crate::api::validate_server_relative_url(server_relative_url)?;
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
-        let escaped = server_relative_url.replace('\'', "''");
         let url = format!(
             "{}/_api/web/GetFolderByServerRelativePath(decodedurl='{}')/ListItemAllFields/resetroleinheritance",
             base,
-            urlencoding::encode(&escaped)
+            crate::api::encode_odata_str(server_relative_url)
         );
 
         let resp = send_with_retry(|| {
@@ -1147,22 +1139,20 @@ impl SpoClient {
     }
 
     /// Grant a Role Definition (`role_def_id`) to a Principal (`principal_id`) on a folder.
-    pub async fn add_folder_role_assignment(
+    async fn mutate_role_assignment(
         &self,
         site_url: &str,
-        server_relative_url: &str,
+        scope_path: &str,
+        action: &str,
         principal_id: i64,
         role_def_id: i64,
+        err_context: &str,
     ) -> Result<()> {
         let base = site_url.trim_end_matches('/');
         let token = self.token(base).await?;
-        let escaped = server_relative_url.replace('\'', "''");
         let url = format!(
-            "{}/_api/web/GetFolderByServerRelativePath(decodedurl='{}')/ListItemAllFields/roleassignments/addroleassignment(principalid={},roledefid={})",
-            base,
-            urlencoding::encode(&escaped),
-            principal_id,
-            role_def_id
+            "{}/_api/web/{}/roleassignments/{}(principalid={},roledefid={})",
+            base, scope_path, action, principal_id, role_def_id
         );
 
         let resp = send_with_retry(|| {
@@ -1177,14 +1167,38 @@ impl SpoClient {
         if !resp.status().is_success() {
             let err_txt = resp.text().await.unwrap_or_default();
             return Err(anyhow!(
-                "Error asignando rol {} al principal {} en '{}': {}",
-                role_def_id,
-                principal_id,
-                server_relative_url,
-                err_txt
+                "{}: {}",
+                err_context,
+                crate::api::truncate_error_body(&err_txt)
             ));
         }
         Ok(())
+    }
+
+    pub async fn add_folder_role_assignment(
+        &self,
+        site_url: &str,
+        server_relative_url: &str,
+        principal_id: i64,
+        role_def_id: i64,
+    ) -> Result<()> {
+        crate::api::validate_server_relative_url(server_relative_url)?;
+        let scope = format!(
+            "GetFolderByServerRelativePath(decodedurl='{}')/ListItemAllFields",
+            crate::api::encode_odata_str(server_relative_url)
+        );
+        self.mutate_role_assignment(
+            site_url,
+            &scope,
+            "addroleassignment",
+            principal_id,
+            role_def_id,
+            &format!(
+                "Error asignando rol {} al principal {} en '{}'",
+                role_def_id, principal_id, server_relative_url
+            ),
+        )
+        .await
     }
 
     /// Remove a Role Definition (`role_def_id`) from a Principal (`principal_id`) on a folder.
@@ -1195,37 +1209,23 @@ impl SpoClient {
         principal_id: i64,
         role_def_id: i64,
     ) -> Result<()> {
-        let base = site_url.trim_end_matches('/');
-        let token = self.token(base).await?;
-        let escaped = server_relative_url.replace('\'', "''");
-        let url = format!(
-            "{}/_api/web/GetFolderByServerRelativePath(decodedurl='{}')/ListItemAllFields/roleassignments/removeroleassignment(principalid={},roledefid={})",
-            base,
-            urlencoding::encode(&escaped),
-            principal_id,
-            role_def_id
+        crate::api::validate_server_relative_url(server_relative_url)?;
+        let scope = format!(
+            "GetFolderByServerRelativePath(decodedurl='{}')/ListItemAllFields",
+            crate::api::encode_odata_str(server_relative_url)
         );
-
-        let resp = send_with_retry(|| {
-            self.http
-                .post(&url)
-                .bearer_auth(&token)
-                .header("Accept", SPO_JSON_ACCEPT)
-                .header("Content-Length", "0")
-        })
-        .await?;
-
-        if !resp.status().is_success() {
-            let err_txt = resp.text().await.unwrap_or_default();
-            return Err(anyhow!(
-                "Error removiendo rol {} del principal {} en '{}': {}",
-                role_def_id,
-                principal_id,
-                server_relative_url,
-                err_txt
-            ));
-        }
-        Ok(())
+        self.mutate_role_assignment(
+            site_url,
+            &scope,
+            "removeroleassignment",
+            principal_id,
+            role_def_id,
+            &format!(
+                "Error removiendo rol {} del principal {} en '{}'",
+                role_def_id, principal_id, server_relative_url
+            ),
+        )
+        .await
     }
 
     /// Grant a Role Definition to a Principal at the site (web) level.
@@ -1241,7 +1241,6 @@ impl SpoClient {
             "{}/_api/web/roleassignments/addroleassignment(principalid={},roledefid={})",
             base, principal_id, role_def_id
         );
-
         let resp = send_with_retry(|| {
             self.http
                 .post(&url)
@@ -1250,14 +1249,13 @@ impl SpoClient {
                 .header("Content-Length", "0")
         })
         .await?;
-
         if !resp.status().is_success() {
             let err_txt = resp.text().await.unwrap_or_default();
             return Err(anyhow!(
                 "Error asignando rol de sitio {} al principal {}: {}",
                 role_def_id,
                 principal_id,
-                err_txt
+                crate::api::truncate_error_body(&err_txt)
             ));
         }
         Ok(())
@@ -1276,7 +1274,6 @@ impl SpoClient {
             "{}/_api/web/roleassignments/removeroleassignment(principalid={},roledefid={})",
             base, principal_id, role_def_id
         );
-
         let resp = send_with_retry(|| {
             self.http
                 .post(&url)
@@ -1285,14 +1282,13 @@ impl SpoClient {
                 .header("Content-Length", "0")
         })
         .await?;
-
         if !resp.status().is_success() {
             let err_txt = resp.text().await.unwrap_or_default();
             return Err(anyhow!(
                 "Error removiendo rol de sitio {} del principal {}: {}",
                 role_def_id,
                 principal_id,
-                err_txt
+                crate::api::truncate_error_body(&err_txt)
             ));
         }
         Ok(())

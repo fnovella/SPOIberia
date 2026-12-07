@@ -13,16 +13,33 @@ use ratatui::{
     Frame,
 };
 
+fn pane_block<'a>(title: impl Into<Line<'a>>, focused: bool) -> Block<'a> {
+    let (border_type, border_style) = if focused {
+        (
+            BorderType::Thick,
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else {
+        (BorderType::Rounded, Style::default().fg(Color::DarkGray))
+    };
+    Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(border_type)
+        .border_style(border_style)
+}
+
 pub(super) fn draw_auth_screen(f: &mut Frame<'_>, app: &App, area: Rect) {
     let lang = app.lang;
-    let block = Block::default()
-        .title(lang.tr(
+    let block = pane_block(
+        lang.tr(
             " Autenticación Microsoft 365 (Entra ID OAuth2) ",
             " Microsoft 365 Authentication (Entra ID OAuth2) ",
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Cyan));
+        ),
+        true,
+    );
 
     let email_display = if app.login_email_input.is_empty() {
         Span::styled(
@@ -178,7 +195,7 @@ pub(super) fn draw_site_selector(f: &mut Frame<'_>, app: &App, area: Rect) {
             let is_selected = idx == app.selected_site_idx;
             let row_style = if is_selected {
                 Style::default()
-                    .bg(Color::Rgb(30, 58, 95))
+                    .bg(super::SELECTION_BG)
                     .fg(Color::White)
                     .add_modifier(Modifier::BOLD)
             } else {
@@ -203,13 +220,7 @@ pub(super) fn draw_site_selector(f: &mut Frame<'_>, app: &App, area: Rect) {
         ],
     )
     .header(header)
-    .block(
-        Block::default()
-            .title(title)
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::Cyan)),
-    );
+    .block(pane_block(title, true));
 
     render_scrollable_table(
         f,
@@ -275,6 +286,7 @@ pub(super) fn draw_site_workspace(f: &mut Frame<'_>, app: &App, area: Rect) {
             Block::default()
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(Color::DarkGray))
                 .title(lang.tr(
                     " Módulos del Sitio (Teclas 1-5 | Esc: Volver a Sitios) ",
                     " Site Modules (Keys 1-5 | Esc: Back to Sites) ",
@@ -331,7 +343,7 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
 
             let is_sel = idx == app.selected_group_idx;
             let bg = if is_sel {
-                Color::Rgb(30, 58, 95)
+                super::SELECTION_BG
             } else {
                 Color::Reset
             };
@@ -357,8 +369,8 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
         })
         .collect();
 
-    let groups_block = Block::default()
-        .title(match app.lang {
+    let groups_block = pane_block(
+        match app.lang {
             Lang::Es => format!(
                 " Grupos del Sitio ({}) [g: Nuevo Grupo | p: Permisos] ",
                 app.groups.len()
@@ -367,14 +379,9 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
                 " Site Groups ({}) [g: New Group | p: Perms] ",
                 app.groups.len()
             ),
-        })
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if left_focused {
-            Color::Cyan
-        } else {
-            Color::DarkGray
-        }));
+        },
+        left_focused,
+    );
     render_scrollable_list(
         f,
         List::new(group_items).block(groups_block),
@@ -449,7 +456,7 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
 
         if is_sel && right_focused {
             style = style
-                .bg(Color::Rgb(30, 58, 95))
+                .bg(super::SELECTION_BG)
                 .add_modifier(Modifier::BOLD);
         }
 
@@ -494,28 +501,21 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
         )
         .bottom_margin(1),
     )
-    .block(
-        Block::default()
-            .title(match app.lang {
-                Lang::Es => format!(
-                    " Miembros de '{}' ({}) [a: Asignar | d: Remover | A: Aplicar] ",
-                    current_grp_title,
-                    app.group_members.len()
-                ),
-                Lang::En => format!(
-                    " Members of '{}' ({}) [a: Add | d: Remove | A: Apply] ",
-                    current_grp_title,
-                    app.group_members.len()
-                ),
-            })
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(if right_focused {
-                Color::Cyan
-            } else {
-                Color::DarkGray
-            })),
-    );
+    .block(pane_block(
+        match app.lang {
+            Lang::Es => format!(
+                " Miembros de '{}' ({}) [a: Asignar | d: Remover | A: Aplicar] ",
+                current_grp_title,
+                app.group_members.len()
+            ),
+            Lang::En => format!(
+                " Members of '{}' ({}) [a: Add | d: Remove | A: Apply] ",
+                current_grp_title,
+                app.group_members.len()
+            ),
+        },
+        right_focused,
+    ));
 
     render_scrollable_table(
         f,
@@ -549,7 +549,7 @@ fn draw_tab_libraries_and_folders(f: &mut Frame<'_>, app: &App, area: Rect) {
         .map(|(idx, l)| {
             let is_sel = idx == app.selected_library_idx;
             let bg = if is_sel {
-                Color::Rgb(30, 58, 95)
+                super::SELECTION_BG
             } else {
                 Color::Reset
             };
@@ -618,18 +618,13 @@ fn draw_tab_libraries_and_folders(f: &mut Frame<'_>, app: &App, area: Rect) {
         })
         .collect();
 
-    let lib_block = Block::default()
-        .title(app.lang.tr(
+    let lib_block = pane_block(
+        app.lang.tr(
             " Bibliotecas [b: Nueva | o: Sync/OneDrive] ",
             " Libraries [b: New | o: Sync/OneDrive] ",
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if left_focused {
-            Color::Cyan
-        } else {
-            Color::DarkGray
-        }));
+        ),
+        left_focused,
+    );
     render_scrollable_list(
         f,
         List::new(lib_items).block(lib_block),
@@ -750,17 +745,11 @@ fn draw_tab_libraries_and_folders(f: &mut Frame<'_>, app: &App, area: Rect) {
         ]),
         inheritance_line,
     ])
-    .block(
-        Block::default()
-            .title(app.lang.tr(" Ruta y Herencia Actual ", " Current Path & Inheritance "))
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(if right_focused {
-                Color::Cyan
-            } else {
-                Color::DarkGray
-            })),
-    );
+    .block(pane_block(
+        app.lang
+            .tr(" Ruta y Herencia Actual ", " Current Path & Inheritance "),
+        right_focused,
+    ));
     f.render_widget(path_header, right_chunks[0]);
 
     let mut rows: Vec<Row<'_>> = Vec::new();
@@ -769,7 +758,7 @@ fn draw_tab_libraries_and_folders(f: &mut Frame<'_>, app: &App, area: Rect) {
         let is_sel = app.selected_folder_idx == 0;
         let style = if is_sel && right_focused {
             Style::default()
-                .bg(Color::Rgb(30, 58, 95))
+                .bg(super::SELECTION_BG)
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD)
         } else {
@@ -812,7 +801,7 @@ fn draw_tab_libraries_and_folders(f: &mut Frame<'_>, app: &App, area: Rect) {
 
         let style = if is_sel && right_focused {
             Style::default()
-                .bg(Color::Rgb(30, 58, 95))
+                .bg(super::SELECTION_BG)
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD)
         } else if folder.has_unique_role_assignments {
@@ -858,20 +847,13 @@ fn draw_tab_libraries_and_folders(f: &mut Frame<'_>, app: &App, area: Rect) {
         )
         .bottom_margin(1),
     )
-    .block(
-        Block::default()
-            .title(app.lang.tr(
-                " Carpetas [Enter: Abrir | Backspace/u: Subir | n: Nueva | p: Permiso | d: Revocar | x: Herencia | i/e: CSV/JSON] ",
-                " Folders [Enter: Open | Backspace/u: Up | n: New | p: Grant | d: Revoke | x: Inherit | i/e: CSV/JSON] ",
-            ))
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(if right_focused {
-                Color::Cyan
-            } else {
-                Color::DarkGray
-            })),
-    );
+    .block(pane_block(
+        app.lang.tr(
+            " Carpetas [Enter: Abrir | Backspace/u: Subir | n: Nueva | p: Permiso | d: Revocar | x: Herencia | i/e: CSV/JSON] ",
+            " Folders [Enter: Open | Backspace/u: Up | n: New | p: Grant | d: Revoke | x: Inherit | i/e: CSV/JSON] ",
+        ),
+        right_focused,
+    ));
 
     render_scrollable_table(
         f,
@@ -1051,14 +1033,13 @@ fn draw_tab_clone_site(f: &mut Frame<'_>, app: &App, area: Rect) {
         )),
     ]));
 
-    let block = Block::default()
-        .title(lang.tr(
+    let block = pane_block(
+        lang.tr(
             " Clonado Completo de un Sitio SharePoint en otro ",
             " Full SharePoint Site Cloning ",
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Cyan));
+        ),
+        true,
+    );
 
     f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
 }
@@ -1109,7 +1090,7 @@ fn draw_tab_staging_and_history(f: &mut Frame<'_>, app: &App, area: Rect) {
                 let style = if is_sel {
                     Style::default()
                         .fg(Color::White)
-                        .bg(Color::Rgb(30, 58, 95))
+                        .bg(super::SELECTION_BG)
                         .add_modifier(Modifier::BOLD)
                 } else {
                     Style::default().fg(fg)
@@ -1122,8 +1103,8 @@ fn draw_tab_staging_and_history(f: &mut Frame<'_>, app: &App, area: Rect) {
             .collect()
     };
 
-    let staging_block = Block::default()
-        .title(match app.lang {
+    let staging_block = pane_block(
+        match app.lang {
             Lang::Es => format!(
                 " Cola Staging ({}) [A: Aplicar Cambios | d: Quitar ítem | X: Vaciar] ",
                 app.staging.len()
@@ -1132,14 +1113,9 @@ fn draw_tab_staging_and_history(f: &mut Frame<'_>, app: &App, area: Rect) {
                 " Staging Queue ({}) [A: Apply Changes | d: Remove item | X: Clear] ",
                 app.staging.len()
             ),
-        })
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if left_focused {
-            Color::Cyan
-        } else {
-            Color::DarkGray
-        }));
+        },
+        left_focused,
+    );
     render_scrollable_list(
         f,
         List::new(staging_items).block(staging_block),
@@ -1170,7 +1146,7 @@ fn draw_tab_staging_and_history(f: &mut Frame<'_>, app: &App, area: Rect) {
             };
             let style = if is_sel && right_focused {
                 Style::default()
-                    .bg(Color::Rgb(30, 58, 95))
+                    .bg(super::SELECTION_BG)
                     .fg(Color::White)
                     .add_modifier(Modifier::BOLD)
             } else {
@@ -1210,26 +1186,19 @@ fn draw_tab_staging_and_history(f: &mut Frame<'_>, app: &App, area: Rect) {
         )
         .bottom_margin(1),
     )
-    .block(
-        Block::default()
-            .title(match app.lang {
-                Lang::Es => format!(
-                    " Historial de Transacciones SQLite ({}) [R: Revertir Transacción] ",
-                    app.transactions.len()
-                ),
-                Lang::En => format!(
-                    " SQLite Transaction History ({}) [R: Revert Transaction] ",
-                    app.transactions.len()
-                ),
-            })
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(if right_focused {
-                Color::Cyan
-            } else {
-                Color::DarkGray
-            })),
-    );
+    .block(pane_block(
+        match app.lang {
+            Lang::Es => format!(
+                " Historial de Transacciones SQLite ({}) [R: Revertir Transacción] ",
+                app.transactions.len()
+            ),
+            Lang::En => format!(
+                " SQLite Transaction History ({}) [R: Revert Transaction] ",
+                app.transactions.len()
+            ),
+        },
+        right_focused,
+    ));
     render_scrollable_table(
         f,
         tx_table,
@@ -1334,15 +1303,7 @@ fn draw_tab_site_info(f: &mut Frame<'_>, app: &App, area: Rect) {
         })
         .collect();
 
-    let menu_block = Block::default()
-        .title(lang.tr(" Otras opciones ", " Other Options "))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if left_focused {
-            Color::Cyan
-        } else {
-            Color::DarkGray
-        }));
+    let menu_block = pane_block(lang.tr(" Otras opciones ", " Other Options "), left_focused);
     f.render_widget(List::new(items).block(menu_block), left_split[0]);
 
     let site_summary_lines = if let Some(ref site) = app.current_site {
@@ -1531,18 +1492,13 @@ fn draw_info_storage_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: boo
         ]
     };
 
-    let summary_block = Block::default()
-        .title(lang.tr(
+    let summary_block = pane_block(
+        lang.tr(
             " Ruta y Uso de Almacenamiento ",
             " Current Path & Storage Usage ",
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if focused {
-            Color::Cyan
-        } else {
-            Color::DarkGray
-        }));
+        ),
+        focused,
+    );
     f.render_widget(
         Paragraph::new(summary_lines)
             .block(summary_block)
@@ -1562,7 +1518,7 @@ fn draw_info_storage_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: boo
         let is_sel = app.info_storage_selected_idx == 0;
         let style = if is_sel && focused {
             Style::default()
-                .bg(Color::Rgb(30, 58, 95))
+                .bg(super::SELECTION_BG)
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD)
         } else {
@@ -1586,7 +1542,7 @@ fn draw_info_storage_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: boo
         let icon = if e.is_library { "📚" } else { "📁" };
         let style = if is_sel && focused {
             Style::default()
-                .bg(Color::Rgb(30, 58, 95))
+                .bg(super::SELECTION_BG)
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD)
         } else if is_sel {
@@ -1644,17 +1600,7 @@ fn draw_info_storage_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: boo
                 .add_modifier(Modifier::BOLD),
         ),
     )
-    .block(
-        Block::default()
-            .title(table_title)
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(if focused {
-                Color::Cyan
-            } else {
-                Color::DarkGray
-            })),
-    );
+    .block(pane_block(table_title, focused));
 
     render_scrollable_table(
         f,
@@ -1729,18 +1675,10 @@ fn draw_info_check_permissions_pane(f: &mut Frame<'_>, app: &App, area: Rect, fo
         )),
     ];
 
-    let header_block = Block::default()
-        .title(lang.tr(
-            " Comprobar Permisos de Usuario ",
-            " Check User Permissions ",
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if focused {
-            Color::Cyan
-        } else {
-            Color::DarkGray
-        }));
+    let header_block = pane_block(
+        lang.tr(" Comprobar Permisos de Usuario ", " Check User Permissions "),
+        focused,
+    );
     f.render_widget(
         Paragraph::new(header_lines)
             .block(header_block)
@@ -1877,18 +1815,13 @@ fn draw_info_check_permissions_pane(f: &mut Frame<'_>, app: &App, area: Rect, fo
         )));
     }
 
-    let report_block = Block::default()
-        .title(lang.tr(
+    let report_block = pane_block(
+        lang.tr(
             " Resultado de Permisos [↑/↓: Scroll] ",
             " Permissions Result [↑/↓: Scroll] ",
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if focused {
-            Color::Cyan
-        } else {
-            Color::DarkGray
-        }));
+        ),
+        focused,
+    );
     render_scrollable_paragraph(
         f,
         report_lines,
@@ -2028,15 +1961,10 @@ fn draw_info_recycle_bin_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused:
         ))]
     };
 
-    let header_block = Block::default()
-        .title(lang.tr(" Papelera de Reciclaje ", " Recycle Bin "))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if focused {
-            Color::Cyan
-        } else {
-            Color::DarkGray
-        }));
+    let header_block = pane_block(
+        lang.tr(" Papelera de Reciclaje ", " Recycle Bin "),
+        focused,
+    );
     f.render_widget(
         Paragraph::new(header_lines)
             .block(header_block)
@@ -2122,18 +2050,13 @@ fn draw_info_recycle_bin_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused:
             .collect()
     };
 
-    let list_block = Block::default()
-        .title(lang.tr(
+    let list_block = pane_block(
+        lang.tr(
             " Elementos eliminados [Espacio: Marcar | Enter/R: Restaurar] ",
             " Deleted Items [Space: Mark | Enter/R: Restore] ",
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if focused {
-            Color::Cyan
-        } else {
-            Color::DarkGray
-        }));
+        ),
+        focused,
+    );
 
     let list_widget = List::new(list_items).block(list_block).highlight_style(
         Style::default()
