@@ -315,14 +315,23 @@ fn handle_tab_groups_keys(app: &mut App, key: KeyEvent) {
             };
             if let Some(member) = app.group_members.get(app.selected_member_idx).cloned() {
                 let ident = member.clean_identifier();
-                app.staging.push(StagingOp::RemoveUserFromGroup {
-                    site_url: site.url.clone(),
-                    group_id: grp.id,
-                    group_title: grp.title.clone(),
-                    user_id: Some(member.id),
-                    user_identifier: ident.clone(),
-                    user_display_name: member.title.clone(),
-                });
+                if grp.id == crate::models::SITE_COLLECTION_ADMINS_GROUP_ID {
+                    app.staging.push(StagingOp::SetSiteAdmin {
+                        site_url: site.url.clone(),
+                        user_identifier: ident,
+                        user_display_name: member.title.clone(),
+                        is_site_admin: false,
+                    });
+                } else {
+                    app.staging.push(StagingOp::RemoveUserFromGroup {
+                        site_url: site.url.clone(),
+                        group_id: grp.id,
+                        group_title: grp.title.clone(),
+                        user_id: Some(member.id),
+                        user_identifier: ident,
+                        user_display_name: member.title.clone(),
+                    });
+                }
                 app.status_toast = Some((
                     match app.lang {
                         Lang::Es => format!(
@@ -1542,10 +1551,28 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
                 let marked_identifiers = std::mem::take(marked_identifiers);
                 app.modal = Modal::None;
 
-                let Some(ref site) = app.current_site else {
+                let Some(site_url) = app.current_site.as_ref().map(|s| s.url.clone()) else {
                     return;
                 };
                 let mut added_cnt = 0usize;
+                let push_add = |staging: &mut crate::staging::StagingQueue, ident: String, disp: String| {
+                    if group_id == crate::models::SITE_COLLECTION_ADMINS_GROUP_ID {
+                        staging.push(StagingOp::SetSiteAdmin {
+                            site_url: site_url.clone(),
+                            user_identifier: ident,
+                            user_display_name: disp,
+                            is_site_admin: true,
+                        });
+                    } else {
+                        staging.push(StagingOp::AddUserToGroup {
+                            site_url: site_url.clone(),
+                            group_id,
+                            group_title: group_title.clone(),
+                            user_identifier: ident,
+                            user_display_name: disp,
+                        });
+                    }
+                };
                 if !marked_identifiers.is_empty() {
                     for ident in &marked_identifiers {
                         let disp = results
@@ -1553,33 +1580,15 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
                             .find(|r| r.identifier() == ident)
                             .map(|r| r.display_name.clone())
                             .unwrap_or_else(|| ident.clone());
-                        app.staging.push(StagingOp::AddUserToGroup {
-                            site_url: site.url.clone(),
-                            group_id,
-                            group_title: group_title.clone(),
-                            user_identifier: ident.clone(),
-                            user_display_name: disp,
-                        });
+                        push_add(&mut app.staging, ident.clone(), disp);
                         added_cnt += 1;
                     }
                 } else if let Some(u) = results.get(selected_idx) {
-                    app.staging.push(StagingOp::AddUserToGroup {
-                        site_url: site.url.clone(),
-                        group_id,
-                        group_title: group_title.clone(),
-                        user_identifier: u.identifier().to_string(),
-                        user_display_name: u.display_name.clone(),
-                    });
+                    push_add(&mut app.staging, u.identifier().to_string(), u.display_name.clone());
                     added_cnt = 1;
                 } else if !query.trim().is_empty() {
                     let raw_ident = query.trim().to_string();
-                    app.staging.push(StagingOp::AddUserToGroup {
-                        site_url: site.url.clone(),
-                        group_id,
-                        group_title: group_title.clone(),
-                        user_identifier: raw_ident.clone(),
-                        user_display_name: raw_ident,
-                    });
+                    push_add(&mut app.staging, raw_ident.clone(), raw_ident);
                     added_cnt = 1;
                 }
                 if added_cnt > 0 {

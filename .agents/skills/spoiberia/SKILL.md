@@ -50,15 +50,15 @@ description: >-
   - `--group` es repetible (`--group "A" --group "B"`). `--principal-type` admite `SharePointGroup` (defecto), `User` o `SecurityGroup`.
   - Si la carpeta ya tiene permisos únicos, `folders grant` omite `BreakFolderInheritance` salvo que pases `--clear-subscopes`.
 - **Nombres de `--role` dependientes del idioma**: los niveles integrados estándar en español e inglés (`Read`/`Leer`, `Contribute`/`Colaborar`, `Edit`/`Editar`, `Full Control`/`Control total`, `Restricted View`/`Vista restringida`, `Restricted Read`/`Lectura restringida`, `View Only`/`Solo ver`, `Design`/`Diseño`, `Approve`/`Aprobar`, `Manage Hierarchy`/`Administrar jerarquía`) se resuelven automáticamente entre idiomas, pero consulta siempre `spoiberia folders roles --site <url> --json --non-interactive` para verificar niveles personalizados o nombres exactos del sitio.
-- **Permisos de grupo a nivel de sitio**: la edición directa de roles de un grupo sobre el sitio completo (`AssignSiteRole`/`RemoveSiteRole`) solo existe en la TUI; la CLI `groups` únicamente ofrece `list`, `members` y `create`.
+- **Permisos de grupo a nivel de sitio y `[SCA]`**: la edición directa de roles de un grupo sobre el sitio completo (`AssignSiteRole`/`RemoveSiteRole`) y la gestión interactiva de `[SCA]` (*Site Collection Administrators*) existen en la TUI (pestaña 1); la CLI `groups` únicamente ofrece `list`, `members` y `create`, mientras que `spoiberia sites admins` audita *Site Collection Administrators*, propietarios de sitio (`AssociatedOwner`) y propietarios del grupo M365 asociado.
 - **`sites storage` y `sites check-permissions`**: si pasas `--path`, es obligatorio especificar `--library`.
 - **`sites restore-recycle-bin` no genera transacción SQLite**: restaura directamente en SharePoint; `tx revert` no puede deshacerlo. Lista primero con `sites recycle-bin` y valida con `--dry-run`.
 - **`clone`**:
-  - Modo por defecto: `additive`.
+  - Modo por defecto: `additive` (añade *Site Collection Administrators* del origen que falten en destino).
   - Mapea automáticamente grupos estándar bilingües ES/EN (`Owners`/`Propietarios`, `Members`/`Integrantes`/`Miembros`, `Visitors`/`Visitantes`), resuelve niveles integrados entre idiomas y clona los niveles de permiso personalizados faltantes en destino (`CreateRoleDefinition`, reversible con `tx revert`).
-  - `--mode destructive` borra bibliotecas no predeterminadas, contenido de la biblioteca predeterminada, **todos** los grupos personalizados existentes en destino (antes de recrear los del origen) y miembros de grupos (protegiendo principales del sistema, el grupo M365 del sitio destino y al operador actual en Owners) antes de clonar. **Nunca** añadas `--confirm-destructive` sin aprobación explícita tras mostrar el `--dry-run`.
+  - `--mode destructive` borra bibliotecas no predeterminadas, contenido de la biblioteca predeterminada, **todos** los grupos personalizados existentes en destino (antes de recrear los del origen), miembros de grupos y *Site Collection Administrators* existentes (protegiendo principales del sistema, el grupo M365 del sitio destino y al operador actual) antes de clonar; además (si no se usa `--target-base-folder`), purga y replica los **permisos únicos a nivel de biblioteca (`SP.List`)**. **Nunca** añadas `--confirm-destructive` sin aprobación explícita tras mostrar el `--dry-run`.
   - Las eliminaciones destructivas y las copias server-side (`SP.MoveCopyUtil`) guardan `NoOp` como payload inverso en SQLite: **no** asumas que `tx revert` revierte un clonado completo.
-  - Al ejecutar sin `--dry-run`, verifica cada paso en destino (`verified` y `verification_detail` en el reporte JSON) y admite `--log-file <ruta.log>` para exportar la bitácora completa.
+  - Al ejecutar sin `--dry-run`, verifica cada paso en destino (`verified` y `verification_detail` en el reporte JSON), incluye la duración total (`total_duration_ms`) y admite `--log-file <ruta.log>` para exportar la bitácora completa con el tiempo total.
 - **`sync`**:
   - `sync sharepoint` (alias `offline`) gestiona `ExcludeFromOfflineClient` en sitio (`SP.Web`) y bibliotecas (`SP.List`).
   - `sync onedrive` (alias `shortcuts`) oculta/restaura el botón *"Agregar acceso directo a OneDrive"* mediante `CustomFormatter` en vistas públicas.
@@ -71,6 +71,7 @@ description: >-
 spoiberia auth status --json --non-interactive
 spoiberia sites list --json --non-interactive
 spoiberia sites check --site "<URL>" --json --non-interactive
+spoiberia sites admins --site "<URL>" --json --non-interactive
 ```
 
 ### 2. Diagnóstico de almacenamiento y permisos efectivos
@@ -126,7 +127,7 @@ spoiberia clone --source-site "<ORIGEN>" --target-site "<DESTINO>" --dry-run --j
 spoiberia clone --source-site "<ORIGEN>" --target-site "<DESTINO>" \
   --note "<motivo>" --log-file ./clone-audit.log --json --non-interactive
 ```
-Revisa en el JSON devuelto los campos `verified` y `verification_detail` de cada operación en `operations`.
+Revisa en el JSON devuelto `total_duration_ms` y los campos `verified` y `verification_detail` de cada operación en `operations`.
 
 ### 8. Control de sincronización SharePoint y accesos OneDrive
 ```bash

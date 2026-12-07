@@ -14,8 +14,8 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
   - Automatic multi-resource `refresh_token` exchange for **Microsoft Graph** and **SharePoint Online REST API**.
 - **Hybrid SharePoint Site Discovery (Admin / Owner)**:
   - Combines M365 Group owned sites (`/me/ownedObjects`) with SharePoint Search (`contentclass:STS_Site`) and concurrent permission checks (`CurrentUser/IsSiteAdmin` and `EffectiveBasePermissions` bit `ManagePermissions`).
-- **Group, Member & Site Permission Level Management**:
-  - Add/remove group members with M365 directory search and edit **site-level permission levels** for any group (`p` in Tab 1: *Read*, *Contribute*, *Edit*, *Full Control*, etc.) with SQLite rollback.
+- **Group, Member, `[SCA]` & Site Permission Level Management**:
+  - Add/remove users in SharePoint groups and in the virtual **`[SCA]` (*Site Collection Administrators*)** group with M365 directory search, plus edit **site-level permission levels** for any group (`p` in Tab 1: *Read*, *Contribute*, *Edit*, *Full Control*, etc.) with SQLite rollback.
 - **Staging Queue & Transactional SQLite Persistence (`rusqlite` bundled)**:
   - In the TUI, additions (`[+]` in green) and removals (`[-]` in red) are queued in **Staging** and only executed when you press **`A` (Apply)**.
   - Each applied batch records a **Transaction** in SQLite (`spoiberia.db`) along with the exact `reverse_payload` for each operation, enabling deterministic **LIFO Rollback** of full transactions or individual operations.
@@ -28,12 +28,12 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
 
 ### Full SharePoint Site Cloning
 - End-to-end copy from a **Source** site to a **Target** site within the same tenant, with mode selection:
-  - **Additive Mode (`--mode additive`, default)**: keeps existing target content and groups, adding/overwriting items from source.
-  - **Destructive Mode (`--mode destructive`, with prominent warnings & double confirmation)**: deletes existing non-default libraries, root folders/files in the default library, all existing custom groups in target (before recreating source ones), and current group members (protecting system principals, the target site's M365 group, and the current operator in Owners) before cloning.
-  1. Automatic bilingual ES/EN mapping of standard groups (`Owners`/`Propietarios`, `Members`/`Integrantes`/`Miembros`, `Visitors`/`Visitantes`), cloning of missing custom permission levels (`RoleDefinitions`, reversible in SQLite), member synchronization, and creation of custom groups with their members and site roles.
+  - **Additive Mode (`--mode additive`, default)**: keeps existing target content and groups, adding/overwriting items from source (including missing *Site Collection Administrators*).
+  - **Destructive Mode (`--mode destructive`, with prominent warnings & double confirmation)**: deletes existing non-default libraries, root folders/files in the default library, all existing custom groups in target (before recreating source ones), current group members, and existing *Site Collection Administrators* (protecting system principals, the target site's M365 group, and the executing operator), and purges + replicates **library-level (`SP.List`) unique permissions** before cloning.
+  1. Automatic bilingual ES/EN mapping of standard groups (`Owners`/`Propietarios`, `Members`/`Integrantes`/`Miembros`, `Visitors`/`Visitantes`), cloning of missing custom permission levels (`RoleDefinitions`, reversible in SQLite), synchronization of members and *Site Collection Administrators*, and creation of custom groups with their members and site roles.
   2. Creates missing document libraries and performs **Server-Side Copy (`SP.MoveCopyUtil`)** of all folders and files while preserving version history without downloading data locally.
-  3. Replicates *top-down* **unique folder permissions (broken inheritance)** to the equivalent target groups and users, with cross-language resolution of built-in permission levels (*Restricted View*/*Vista restringida*, *View Only*/*Solo ver*, etc.).
-  4. **Live execution log, post-step destination verification, and `.log` export**: automatically verifies each step on the target site (TUI modal via `L` and exportable with `e`, or CLI via `--log-file`).
+  3. Replicates *top-down* **unique permissions (broken inheritance)** at folder level (and library level `SP.List` in destructive mode) to the equivalent target groups and users, with cross-language resolution of built-in permission levels (*Restricted View*/*Vista restringida*, *View Only*/*Solo ver*, etc.).
+  4. **Live execution log, post-step destination verification, total elapsed time & `.log` export**: automatically verifies each step on the target site and reports total duration (`Total Duration` / `total_duration_ms`) in the TUI modal (via `L`, exportable with `e`), completion summary, CLI output, and `--log-file`.
 
 ### SharePoint Offline Sync & OneDrive Shortcuts Control
 - Managed as two independent suboptions within the same TUI menu (`o` / `O`) and CLI (`spoiberia sync`):
@@ -68,7 +68,7 @@ spoiberia
 ### Main TUI Keyboard Shortcuts
 - **Global**: `q` (Quit), `?` (Help), `A` (**Apply Staging queue**), `1`/`2`/`3`/`4`/`5` (Switch site tabs), `O` (Open SharePoint Sync / OneDrive Shortcuts menu for site + all libraries).
 - **Site Selector**: `↑`/`↓` (Navigate), `Enter` (Open site), `/` (Local filter), `s` (Search tenant), `u` (Open manual URL), `c` (Set as Clone Source).
-- **Tab 1 (Groups & Users)**: `Tab`/`←`/`→` (Switch pane), `a` (Search M365 user & queue add), `d` (Remove user), `g` (Create group), `p` (Edit site permission levels for selected group).
+- **Tab 1 (Groups & Users)**: `Tab`/`←`/`→` (Switch pane), `a` (Search M365 user & queue add to group or `[SCA]`), `d` (Remove user from group or `[SCA]`), `g` (Create group), `p` (Edit site permission levels for selected group).
 - **Tab 2 (Libraries & Folders)**: `Enter` (Open folder / go up if `..`), `Backspace`/`u` (Go up one level), `o` (Open SharePoint Sync / OneDrive Shortcuts menu for selected library), `O` (Site + all libraries), `n` (New folder at current level), `b` (New library), `p`/`d` (Manage folder permissions: group table, `←`/`→` change access level, `a` add group, `d` remove group), `P` (Advanced inheritance options), `x` (Reset parent inheritance), `i` (Import CSV/JSON matrix), `e` (Export CSV/JSON matrix).
 - **Tab 3 (Clone Site)**: `Space` (Toggle options, including Additive vs Destructive mode), `s` (Set Source URL), `Enter` (Generate Clone Plan in Staging), `L` (Open clone execution & verification log; `f` auto-scroll, `e` export `.log`).
 - **Tab 4 (Other)**: `↑`/`↓` (Switch between *Storage Metrics*, *Check User Permissions*, and *Recycle Bin*), `Enter` (Drill into library/folder, pick user, or restore from Recycle Bin), `Backspace` (Go up), `u` (Search user), `s` (Cycle scope or stage), `t` (Filter folders/files), `/` (Text filter), `o`/`d` (Sort Recycle Bin by date/name/size/location and direction), `Space` (Mark in Recycle Bin), `R` (Restore), `r` (Refresh/recheck).
@@ -88,6 +88,7 @@ spoiberia auth login [--device-code]
 # 2. List or check sites where you are Admin or Owner
 spoiberia sites list --json
 spoiberia sites check --site "https://contoso.sharepoint.com/sites/MySite" --json
+spoiberia sites admins --site "https://contoso.sharepoint.com/sites/MySite" --json
 spoiberia sites storage --site "https://contoso.sharepoint.com/sites/MySite" [--library "Documents" --path "01_Exec"] --json
 spoiberia sites check-permissions --site "https://contoso.sharepoint.com/sites/MySite" --user "user@contoso.com" [--library "Documents" --path "01_Exec"] --json
 spoiberia sites recycle-bin --site "https://contoso.sharepoint.com/sites/MySite" [--stage all|1|2 --type all|folder|file --search "text"] --json
@@ -172,7 +173,7 @@ spoiberia clone \
   --note "Template clone" \
   --log-file ./clone-audit.log --json
 
-# Destructive mode (deletes existing target content, groups and users; requires --confirm-destructive to execute)
+# Destructive mode (deletes existing target content, groups, users, SCAs and unique library permissions; requires --confirm-destructive to execute)
 spoiberia clone \
   --source-site "https://contoso.sharepoint.com/sites/TemplateSite" \
   --target-site "https://contoso.sharepoint.com/sites/NewSite" \

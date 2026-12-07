@@ -6,6 +6,26 @@ use chrono::{Local, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+use std::time::Instant;
+
+/// Format a millisecond duration into a compact human-readable string (`ms`, `s`, `m ss`, `h mm ss`).
+pub fn format_duration_human(ms: u64) -> String {
+    if ms < 1000 {
+        return format!("{}ms", ms);
+    }
+    let total_secs = ms / 1000;
+    if total_secs < 60 {
+        return format!("{:.1}s", ms as f64 / 1000.0);
+    }
+    let mins = total_secs / 60;
+    let secs = total_secs % 60;
+    if mins < 60 {
+        return format!("{}m {:02}s", mins, secs);
+    }
+    let hours = mins / 60;
+    let rem_mins = mins % 60;
+    format!("{}h {:02}m {:02}s", hours, rem_mins, secs)
+}
 
 /// Outcome of post-execution destination verification for a single operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +152,8 @@ pub struct CloneExecutionState {
     pub note: Option<String>,
     pub started_at: String,
     pub finished_at: Option<String>,
+    pub started_instant: Instant,
+    pub total_duration_ms: Option<u64>,
     pub transaction_id: Option<i64>,
     pub finished: bool,
     pub final_status: Option<String>,
@@ -196,6 +218,8 @@ impl CloneExecutionState {
             note,
             started_at: now.clone(),
             finished_at: None,
+            started_instant: Instant::now(),
+            total_duration_ms: None,
             transaction_id: None,
             finished: false,
             final_status: None,
@@ -394,35 +418,47 @@ impl CloneExecutionState {
         }
     }
 
+    /// Elapsed time in milliseconds (frozen at `total_duration_ms` once finished).
+    pub fn elapsed_ms(&self) -> u64 {
+        self.total_duration_ms
+            .unwrap_or_else(|| self.started_instant.elapsed().as_millis() as u64)
+    }
+
     /// Mark the clone execution finished using the final `ExecutionReport`.
     pub fn mark_finished(&mut self, report: &ExecutionReport, lang: Lang) {
         self.finished = true;
         self.finished_at = Some(Utc::now().to_rfc3339());
+        self.total_duration_ms = report
+            .total_duration_ms
+            .or_else(|| Some(self.started_instant.elapsed().as_millis() as u64));
         if self.transaction_id.is_none() {
             self.transaction_id = report.transaction_id;
         }
         self.final_status = Some(report.status.clone());
         let (completed, verified_ok, verify_failed, failed, total) = self.counts();
+        let dur_txt = format_duration_human(self.elapsed_ms());
         let msg = match lang {
             Lang::Es => format!(
-                "Clonado finalizado [{}] (Tx #{}): {}/{} completados | {} verificados OK | {} verificación fallida | {} errores",
+                "Clonado finalizado [{}] (Tx #{}): {}/{} completados | {} verificados OK | {} verificación fallida | {} errores | Tiempo total: {}",
                 report.status,
                 self.transaction_id.unwrap_or(0),
                 completed,
                 total,
                 verified_ok,
                 verify_failed,
-                failed
+                failed,
+                dur_txt
             ),
             Lang::En => format!(
-                "Clone finished [{}] (Tx #{}): {}/{} completed | {} verified OK | {} verification failed | {} failed",
+                "Clone finished [{}] (Tx #{}): {}/{} completed | {} verified OK | {} verification failed | {} failed | Total time: {}",
                 report.status,
                 self.transaction_id.unwrap_or(0),
                 completed,
                 total,
                 verified_ok,
                 verify_failed,
-                failed
+                failed,
+                dur_txt
             ),
         };
         let level = if failed > 0 {
@@ -439,6 +475,7 @@ impl CloneExecutionState {
     pub fn mark_fatal_error(&mut self, err: &str, lang: Lang) {
         self.finished = true;
         self.finished_at = Some(Utc::now().to_rfc3339());
+        self.total_duration_ms = Some(self.started_instant.elapsed().as_millis() as u64);
         self.final_status = Some("FAILED".to_string());
         let msg = match lang {
             Lang::Es => format!("Error fatal durante el clonado: {}", err),
@@ -512,6 +549,12 @@ impl CloneExecutionState {
                     "Fin (UTC)        : {}\n",
                     self.finished_at.as_deref().unwrap_or("-")
                 ));
+                let dur_ms = self.elapsed_ms();
+                out.push_str(&format!(
+                    "Duración Total   : {} ({} ms)\n",
+                    format_duration_human(dur_ms),
+                    dur_ms
+                ));
                 out.push_str(&format!("Estado Final     : {}\n", status_label));
                 out.push_str(&format!("Transacción SQL  : {}\n", tx_str));
                 out.push_str(&format!("Actor            : {}\n", self.actor_upn));
@@ -537,6 +580,12 @@ impl CloneExecutionState {
                 out.push_str(&format!(
                     "Finished (UTC)   : {}\n",
                     self.finished_at.as_deref().unwrap_or("-")
+                ));
+                let dur_ms = self.elapsed_ms();
+                out.push_str(&format!(
+                    "Total Duration   : {} ({} ms)\n",
+                    format_duration_human(dur_ms),
+                    dur_ms
                 ));
                 out.push_str(&format!("Final Status     : {}\n", status_label));
                 out.push_str(&format!("SQLite Tx        : {}\n", tx_str));
@@ -786,6 +835,7 @@ mod tests {
             transaction_id: Some(42),
             site_url: state.target_url.clone(),
             summary: "1 ok, 1 verify failed, 1 failed".to_string(),
+            total_duration_ms: Some(125_400),
             operations: vec![ExecutedOpSummary {
                 op_id: Some(1),
                 seq_order: 1,
@@ -803,6 +853,8 @@ mod tests {
 
         let text_es = state.format_log_text(Lang::Es);
         assert!(text_es.contains("Log de Ejecución y Verificación de Clonado SharePoint"));
+        assert!(text_es.contains("Duración Total   : 2m 05s (125400 ms)"));
+        assert!(text_es.contains("Tiempo total: 2m 05s"));
         assert!(text_es.contains("[CRONOLOGÍA DE EJECUCIÓN]"));
         assert!(text_es.contains("[DETALLE POR PASO]"));
         assert!(text_es.contains("VERIFICADO_OK"));
@@ -837,5 +889,13 @@ mod tests {
         assert!(contents.contains("SharePoint Clone Execution & Verification Log"));
         assert!(contents.contains("#001 [PENDING]"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_format_duration_human() {
+        assert_eq!(format_duration_human(450), "450ms");
+        assert_eq!(format_duration_human(12_340), "12.3s");
+        assert_eq!(format_duration_human(125_000), "2m 05s");
+        assert_eq!(format_duration_human(3_723_000), "1h 02m 03s");
     }
 }

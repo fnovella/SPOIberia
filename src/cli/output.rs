@@ -14,6 +14,13 @@ pub(super) fn print_execution_report(
             report.status, report.site_url, report.transaction_id
         );
         println!("Resumen: {}", report.summary);
+        if let Some(ms) = report.total_duration_ms {
+            println!(
+                "Duración total: {} ({} ms)",
+                crate::clone_log::format_duration_human(ms),
+                ms
+            );
+        }
         println!("{}", "-".repeat(90));
         for op in &report.operations {
             println!("  {:>2}. [{:<13}] {}", op.seq_order, op.status, op.target);

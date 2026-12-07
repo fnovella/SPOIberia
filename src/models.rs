@@ -42,8 +42,11 @@ pub struct SpoSite {
 }
 
 /// Classification of a SharePoint site group.
+pub const SITE_COLLECTION_ADMINS_GROUP_ID: i64 = -1;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GroupKind {
+    SiteCollectionAdmin,
     AssociatedOwner,
     AssociatedMember,
     AssociatedVisitor,
@@ -53,6 +56,7 @@ pub enum GroupKind {
 impl GroupKind {
     pub fn badge(&self) -> &'static str {
         match self {
+            GroupKind::SiteCollectionAdmin => "[SCA]",
             GroupKind::AssociatedOwner => "[Owner]",
             GroupKind::AssociatedMember => "[Member]",
             GroupKind::AssociatedVisitor => "[Visitor]",
@@ -62,12 +66,23 @@ impl GroupKind {
 
     pub fn sort_rank(&self) -> u8 {
         match self {
-            GroupKind::AssociatedOwner => 0,
-            GroupKind::AssociatedMember => 1,
-            GroupKind::AssociatedVisitor => 2,
-            GroupKind::Custom => 3,
+            GroupKind::SiteCollectionAdmin => 0,
+            GroupKind::AssociatedOwner => 1,
+            GroupKind::AssociatedMember => 2,
+            GroupKind::AssociatedVisitor => 3,
+            GroupKind::Custom => 4,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SiteAdminsReport {
+    pub site_url: String,
+    pub site_collection_admins: Vec<SpoUser>,
+    pub associated_owner_group_title: Option<String>,
+    pub associated_owner_members: Vec<SpoUser>,
+    pub m365_group_id: Option<String>,
+    pub m365_group_owners: Vec<DirectoryUser>,
 }
 
 /// SharePoint site group.
@@ -517,6 +532,12 @@ pub enum StagingOp {
         group_id: i64,
         group_title: String,
     },
+    SetSiteAdmin {
+        site_url: String,
+        user_identifier: String,
+        user_display_name: String,
+        is_site_admin: bool,
+    },
 }
 
 impl StagingOp {
@@ -556,6 +577,7 @@ impl StagingOp {
             StagingOp::DeleteFolder { .. } => "DELETE_FOLDER",
             StagingOp::DeleteFile { .. } => "DELETE_FILE",
             StagingOp::DeleteGroup { .. } => "DELETE_GROUP",
+            StagingOp::SetSiteAdmin { .. } => "SET_SITE_ADMIN",
         }
     }
 
@@ -583,7 +605,8 @@ impl StagingOp {
             | StagingOp::DeleteLibrary { site_url, .. }
             | StagingOp::DeleteFolder { site_url, .. }
             | StagingOp::DeleteFile { site_url, .. }
-            | StagingOp::DeleteGroup { site_url, .. } => site_url,
+            | StagingOp::DeleteGroup { site_url, .. }
+            | StagingOp::SetSiteAdmin { site_url, .. } => site_url,
             StagingOp::ServerSideCopy {
                 target_site_url, ..
             } => target_site_url,
@@ -806,6 +829,54 @@ impl StagingOp {
             ) => format!(
                 "[Lib Inherit] Restore site inheritance on '{}'",
                 library_title
+            ),
+            (
+                StagingOp::SetSiteAdmin {
+                    user_identifier,
+                    user_display_name,
+                    is_site_admin: true,
+                    ..
+                },
+                Lang::Es,
+            ) => format!(
+                "[+SCA] Añadir Admin de colección '{}' ({})",
+                user_display_name, user_identifier
+            ),
+            (
+                StagingOp::SetSiteAdmin {
+                    user_identifier,
+                    user_display_name,
+                    is_site_admin: true,
+                    ..
+                },
+                Lang::En,
+            ) => format!(
+                "[+SCA] Add Site Collection Admin '{}' ({})",
+                user_display_name, user_identifier
+            ),
+            (
+                StagingOp::SetSiteAdmin {
+                    user_identifier,
+                    user_display_name,
+                    is_site_admin: false,
+                    ..
+                },
+                Lang::Es,
+            ) => format!(
+                "[-SCA] Quitar Admin de colección '{}' ({})",
+                user_display_name, user_identifier
+            ),
+            (
+                StagingOp::SetSiteAdmin {
+                    user_identifier,
+                    user_display_name,
+                    is_site_admin: false,
+                    ..
+                },
+                Lang::En,
+            ) => format!(
+                "[-SCA] Remove Site Collection Admin '{}' ({})",
+                user_display_name, user_identifier
             ),
             (
                 StagingOp::AssignLibraryRole {
@@ -1183,6 +1254,11 @@ pub enum ReversePayload {
         library_id: String,
         principal_id: i64,
         role_def_id: i64,
+    },
+    RestoreSiteAdmin {
+        site_url: String,
+        user_id: i64,
+        previous_is_site_admin: bool,
     },
     RemoveSiteRoleAssignment {
         site_url: String,

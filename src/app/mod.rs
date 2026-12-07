@@ -599,6 +599,18 @@ impl App {
         let Some(grp) = self.selected_group().cloned() else {
             return;
         };
+        if grp.id == crate::models::SITE_COLLECTION_ADMINS_GROUP_ID {
+            self.status_toast = Some((
+                self.lang
+                    .tr(
+                        "Los Administradores de colección (SCA) ya tienen control total sobre todo el sitio",
+                        "Site Collection Administrators (SCA) always have full control over the entire site",
+                    )
+                    .to_string(),
+                false,
+            ));
+            return;
+        }
 
         let mut roles: Vec<(String, String, bool)> = if !self.site_role_definitions.is_empty() {
             self.site_role_definitions
@@ -1457,16 +1469,22 @@ impl App {
                 }
                 self.refresh_transactions_from_db();
                 let is_err = report.status == "FAILED";
+                let dur_suffix = report
+                    .total_duration_ms
+                    .map(|ms| format!(" ({})", crate::clone_log::format_duration_human(ms)))
+                    .unwrap_or_default();
                 self.status_toast = Some((
                     match self.lang {
                         Lang::Es => format!(
-                            "✓ Clonado finalizado — Tx #{} [{}]: {}",
+                            "✓ Clonado finalizado{} — Tx #{} [{}]: {}",
+                            dur_suffix,
                             report.transaction_id.unwrap_or(0),
                             report.status,
                             report.summary
                         ),
                         Lang::En => format!(
-                            "✓ Clone finished — Tx #{} [{}]: {}",
+                            "✓ Clone finished{} — Tx #{} [{}]: {}",
+                            dur_suffix,
                             report.transaction_id.unwrap_or(0),
                             report.status,
                             report.summary

@@ -1882,6 +1882,7 @@ mod tests {
                 transaction_id: Some(99),
                 site_url: "https://contoso.sharepoint.com/sites/Destino".to_string(),
                 summary: "partial".to_string(),
+                total_duration_ms: Some(1250),
                 operations: vec![ExecutedOpSummary {
                     op_id: Some(1),
                     seq_order: 1,

@@ -335,6 +335,7 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
                 format!(" [{}]", g.permission_levels.join(", "))
             };
             let badge_color = match g.kind {
+                GroupKind::SiteCollectionAdmin => Color::LightRed,
                 GroupKind::AssociatedOwner => Color::LightMagenta,
                 GroupKind::AssociatedMember => Color::LightGreen,
                 GroupKind::AssociatedVisitor => Color::LightBlue,

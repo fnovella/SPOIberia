@@ -14,8 +14,8 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
   - Intercambio automático de `refresh_token` multi-recurso para **Microsoft Graph** y **SharePoint Online REST API**.
 - **Descubrimiento Híbrido de Sitios SharePoint (Admin / Owner)**:
   - Combina los sitios de grupos M365 propios (`/me/ownedObjects`) con búsqueda en SharePoint (`contentclass:STS_Site`) y verificación concurrente de permisos (`CurrentUser/IsSiteAdmin` y máscara `EffectiveBasePermissions` bit `ManagePermissions`).
-- **Gestión de Grupos, Miembros y Niveles de Permiso del Sitio**:
-  - Altas y bajas de usuarios en grupos con búsqueda en directorio M365 y edición directa de los **niveles de permiso a nivel de sitio** de cada grupo (`p` en la pestaña 1: *Leer*, *Colaborar*, *Editar*, *Control total*, etc.) con rollback en SQLite.
+- **Gestión de Grupos, Miembros, `[SCA]` y Niveles de Permiso del Sitio**:
+  - Altas y bajas de usuarios en grupos y en el grupo virtual **`[SCA]` (*Site Collection Administrators*)** con búsqueda en directorio M365 y edición directa de los **niveles de permiso a nivel de sitio** de cada grupo (`p` en la pestaña 1: *Leer*, *Colaborar*, *Editar*, *Control total*, etc.) con rollback en SQLite.
 - **Cola de Cambios (*Staging*) y Persistencia Transaccional SQLite (`rusqlite` bundled)**:
   - En la TUI, las altas (`[+]` en verde) y bajas (`[-]` en rojo) se acumulan en la **Cola de Staging** y solo se ejecutan al pulsar **`A` (Aplicar)**.
   - Cada lote aplicado registra una **Transacción** en SQLite (`spoiberia.db`) junto con el `reverse_payload` exacto de cada operación, permitiendo hacer **Rollback (Revertir)** de transacciones completas o de operaciones individuales en orden inverso (`LIFO`).
@@ -28,12 +28,12 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
 
 ### Clonado Completo de un Sitio SharePoint en otro
 - Copia integral desde un sitio **Origen** a un sitio **Destino** en el mismo tenant, con selector de modo:
-  - **Modo Aditivo (`--mode additive`, por defecto)**: conserva el contenido y grupos previos del destino y añade/sobreescribe lo del origen.
-  - **Modo Destructivo (`--mode destructive`, con aviso notorio y doble confirmación)**: elimina previamente bibliotecas no predeterminadas, carpetas/archivos de la biblioteca predeterminada, todos los grupos personalizados existentes en destino (antes de recrear los del origen) y miembros actuales de grupos (protegiendo los principales del sistema, el grupo M365 del sitio destino y al operador actual en Owners) antes de clonar.
-  1. Mapeo automático bilingüe ES/EN de grupos estándar (`Owners`/`Propietarios`, `Members`/`Integrantes`/`Miembros`, `Visitors`/`Visitantes`), clonado de niveles de permiso personalizados faltantes (`RoleDefinitions`, reversible en SQLite), sincronización de miembros y creación de grupos personalizados con sus miembros y roles de sitio.
+  - **Modo Aditivo (`--mode additive`, por defecto)**: conserva el contenido y grupos previos del destino y añade/sobreescribe lo del origen (incluyendo *Site Collection Administrators* faltantes).
+  - **Modo Destructivo (`--mode destructive`, con aviso notorio y doble confirmación)**: elimina previamente bibliotecas no predeterminadas, carpetas/archivos de la biblioteca predeterminada, todos los grupos personalizados existentes en destino (antes de recrear los del origen), miembros actuales de grupos y *Site Collection Administrators* existentes (protegiendo los principales del sistema, el grupo M365 del sitio destino y al operador actual), además de purgar y replicar los **permisos únicos a nivel de biblioteca (`SP.List`)**, antes de clonar.
+  1. Mapeo automático bilingüe ES/EN de grupos estándar (`Owners`/`Propietarios`, `Members`/`Integrantes`/`Miembros`, `Visitors`/`Visitantes`), clonado de niveles de permiso personalizados faltantes (`RoleDefinitions`, reversible en SQLite), sincronización de miembros y *Site Collection Administrators*, y creación de grupos personalizados con sus miembros y roles de sitio.
   2. Creación de bibliotecas de documentos faltantes y **copia Server-Side (`SP.MoveCopyUtil`)** de todas las carpetas y archivos conservando su historial de versiones sin descargar datos por la máquina local.
-  3. Replicación *top-down* de los **permisos únicos (herencia rota)** a nivel de carpeta hacia los grupos y usuarios equivalentes del destino, con resolución entre idiomas de niveles integrados (*Vista restringida*/*Restricted View*, *Solo ver*/*View Only*, etc.).
-  4. **Log de ejecución en vivo, verificación post-paso en destino y exportación `.log`**: comprueba automáticamente cada paso en destino (ventana modal en TUI accesible con `L` y exportable con `e`, o en CLI con `--log-file`).
+  3. Replicación *top-down* de los **permisos únicos (herencia rota)** a nivel de carpeta (y a nivel de biblioteca `SP.List` en modo destructivo) hacia los grupos y usuarios equivalentes del destino, con resolución entre idiomas de niveles integrados (*Vista restringida*/*Restricted View*, *Solo ver*/*View Only*, etc.).
+  4. **Log de ejecución en vivo, verificación post-paso en destino, tiempo total y exportación `.log`**: comprueba automáticamente cada paso en destino e incluye la duración total (`Duración Total` / `total_duration_ms`) en el modal TUI (accesible con `L` y exportable con `e`), resumen final, salida CLI y `--log-file`.
 
 ### Control de Sincronización SharePoint y Accesos Directos a OneDrive
 - Gestión separada (como dos subopciones dentro de la misma lógica en menús TUI y CLI):
@@ -68,7 +68,7 @@ spoiberia
 ### Atajos de Teclado Principales en la TUI
 - **Global**: `q` (Salir), `?` (Ayuda), `A` (**Aplicar cambios en Staging**), `1`/`2`/`3`/`4`/`5` (Cambiar entre pestañas del sitio), `O` (Menú Sync SharePoint / Accesos OneDrive en el sitio y sus bibliotecas).
 - **Selector de Sitios**: `↑`/`↓` (Navegar), `Enter` (Abrir sitio), `/` (Filtrar local), `s` (Buscar en el tenant), `u` (Abrir URL manual), `c` (Fijar como sitio Origen para Clonado).
-- **Pestaña 1 (Grupos y Usuarios)**: `Tab`/`←`/`→` (Cambiar panel), `a` (Buscar usuario en directorio M365 y asignar), `d` (Remover usuario), `g` (Crear grupo), `p` (Editar niveles de permiso del grupo en el sitio).
+- **Pestaña 1 (Grupos y Usuarios)**: `Tab`/`←`/`→` (Cambiar panel), `a` (Buscar usuario en directorio M365 y asignar al grupo o a `[SCA]`), `d` (Remover usuario del grupo o de `[SCA]`), `g` (Crear grupo), `p` (Editar niveles de permiso del grupo en el sitio).
 - **Pestaña 2 (Bibliotecas y Carpetas)**: `Enter` (Entrar en carpeta / subir si `..`), `Backspace`/`u` (Subir nivel), `o` (Menú Sync SharePoint / Accesos OneDrive en biblioteca seleccionada), `O` (Menú en sitio y todas sus bibliotecas), `n` (Nueva carpeta en nivel actual), `b` (Nueva biblioteca), `p`/`d` (Gestionar permisos de carpeta: tabla de grupos, `←`/`→` cambiar nivel, `a` añadir grupo, `d` quitar grupo), `P` (Permisos avanzados de herencia), `x` (Restaurar herencia del padre), `i` (Importar matriz CSV/JSON), `e` (Exportar matriz CSV/JSON).
 - **Pestaña 3 (Clonar Sitio)**: `Espacio` (Marcar/desmarcar opciones), `s` (URL Sitio Origen), `Enter` (Generar plan de clonado en Staging), `L` (Abrir log de ejecución y verificación; `f` auto-scroll, `e` exportar `.log`).
 - **Pestaña 4 (Otros)**: `↑`/`↓` (Cambiar entre *Métrica de almacenamiento*, *Comprobar permisos de usuario* y *Papelera de reciclaje*), `Enter` (Entrar en biblioteca/carpeta, elegir usuario o restaurar en papelera), `Backspace` (Subir nivel), `u` (Buscar usuario), `s` (Cambiar ámbito o etapa), `t` (Filtrar carpetas/ficheros), `/` (Filtrar texto), `o`/`d` (Ordenar papelera por fecha/nombre/tamaño/ubicación y sentido), `Espacio` (Marcar en papelera), `R` (Restaurar), `r` (Actualizar/recomprobar).
@@ -88,6 +88,7 @@ spoiberia auth login [--device-code]
 # 2. Listar o verificar sitios donde eres Admin o Propietario
 spoiberia sites list --json
 spoiberia sites check --site "https://contoso.sharepoint.com/sites/MiSitio" --json
+spoiberia sites admins --site "https://contoso.sharepoint.com/sites/MiSitio" --json
 spoiberia sites storage --site "https://contoso.sharepoint.com/sites/MiSitio" [--library "Documentos" --path "01_Direccion"] --json
 spoiberia sites check-permissions --site "https://contoso.sharepoint.com/sites/MiSitio" --user "usuario@contoso.com" [--library "Documentos" --path "01_Direccion"] --json
 spoiberia sites recycle-bin --site "https://contoso.sharepoint.com/sites/MiSitio" [--stage all|1|2 --type all|folder|file --search "texto"] --json
@@ -172,7 +173,7 @@ spoiberia clone \
   --note "Clonado de plantilla" \
   --log-file ./clone-audit.log --json
 
-# Modo destructivo (borra contenido, grupos y usuarios previos del destino; requiere --confirm-destructive para ejecutar)
+# Modo destructivo (borra contenido, grupos, usuarios, SCAs y permisos únicos de biblioteca previos del destino; requiere --confirm-destructive para ejecutar)
 spoiberia clone \
   --source-site "https://contoso.sharepoint.com/sites/PlantillaObra" \
   --target-site "https://contoso.sharepoint.com/sites/NuevaObra" \

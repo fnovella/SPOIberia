@@ -238,8 +238,8 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  c           Marcar sitio seleccionado como Origen para Clonado"),
             Line::from(""),
             Line::from("• Módulo 1 — Grupos y Usuarios (Pestaña 1):"),
-            Line::from("  a           Buscar usuario en el directorio M365 y encolar alta en el grupo"),
-            Line::from("  d / Supr    Encolar baja del usuario seleccionado del grupo"),
+            Line::from("  a           Buscar usuario M365 y encolar alta en el grupo (o en [SCA])"),
+            Line::from("  d / Supr    Encolar baja del usuario seleccionado del grupo (o de [SCA])"),
             Line::from("  g           Crear nuevo grupo de SharePoint en el sitio"),
             Line::from("  p           Editar niveles de permiso del grupo en el sitio (Leer, Editar, ...)"),
             Line::from(""),
@@ -255,7 +255,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("• Módulo 3 — Clonar Sitio (Pestaña 3):"),
             Line::from("  Espacio     Activar/desactivar opciones y alternar modo Aditivo / Destructivo"),
             Line::from("  s / Enter   Fijar URL de sitio Origen (s) y generar plan de clonado en Staging (Enter)"),
-            Line::from("  L           Abrir log de ejecución/verificación (f auto-scroll, e exportar .log)"),
+            Line::from("  L           Abrir log de ejecución/verificación y tiempo total (f auto-scroll, e exportar .log)"),
             Line::from(""),
             Line::from("• Módulo 4 — Otros (Pestaña 4):"),
             Line::from("  ↑ / ↓ (j/k) Cambiar entre Métrica de almacenamiento, Comprobar permisos y Papelera"),
@@ -285,8 +285,8 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  c           Mark selected site as Clone Source"),
             Line::from(""),
             Line::from("• Module 1 — Groups & Users (Tab 1):"),
-            Line::from("  a           Search user in M365 directory and queue addition to group"),
-            Line::from("  d / Del     Queue removal of selected user from group"),
+            Line::from("  a           Search M365 user and queue addition to group (or [SCA])"),
+            Line::from("  d / Del     Queue removal of selected user from group (or [SCA])"),
             Line::from("  g           Create new SharePoint group on site"),
             Line::from("  p           Edit site permission levels for the selected group (Read, Edit, ...)"),
             Line::from(""),
@@ -302,7 +302,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("• Module 3 — Clone Site (Tab 3):"),
             Line::from("  Space       Toggle options and switch between Additive / Destructive mode"),
             Line::from("  s / Enter   Set Source site URL (s) and generate clone plan in Staging (Enter)"),
-            Line::from("  L           Open clone execution/verification log (f auto-scroll, e export .log)"),
+            Line::from("  L           Open clone execution/verification log & total time (f auto-scroll, e export .log)"),
             Line::from(""),
             Line::from("• Module 4 — Other (Tab 4):"),
             Line::from("  ↑ / ↓ (j/k) Switch between Storage metrics, Check permissions, and Recycle Bin"),
@@ -1908,6 +1908,7 @@ fn draw_clone_execution_modal(f: &mut Frame<'_>, app: &App) {
         .final_status
         .as_deref()
         .unwrap_or(lang.tr("EN CURSO", "RUNNING"));
+    let elapsed_txt = crate::clone_log::format_duration_human(exec.elapsed_ms());
 
     let header_lines = vec![
         Line::from(vec![
@@ -1970,8 +1971,14 @@ fn draw_clone_execution_modal(f: &mut Frame<'_>, app: &App) {
     };
     let pct = (ratio * 100.0).round() as usize;
     let gauge_label = match lang {
-        Lang::Es => format!("{}/{} pasos completados ({}%)", completed, total, pct),
-        Lang::En => format!("{}/{} steps completed ({}%)", completed, total, pct),
+        Lang::Es => format!(
+            "{}/{} pasos completados ({}%) — ⏱ {}",
+            completed, total, pct, elapsed_txt
+        ),
+        Lang::En => format!(
+            "{}/{} steps completed ({}%) — ⏱ {}",
+            completed, total, pct, elapsed_txt
+        ),
     };
     let gauge = Gauge::default()
         .block(

@@ -187,6 +187,7 @@ pub(super) async fn handle_sync_toggle(
             transaction_id: None,
             site_url: site.to_string(),
             summary: format!("Sin cambios: el objetivo ya tenía {}", desired),
+            total_duration_ms: None,
             operations: Vec::new(),
         };
         return print_execution_report(&report, format);

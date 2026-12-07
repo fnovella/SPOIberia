@@ -341,6 +341,69 @@ pub(crate) fn stage_destructive_group_cleanup(
     deleted_tgt_group_titles
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stage_site_collection_admins_sync(
+    tgt_url: &str,
+    mode: &CloneMode,
+    src_admins: &[SpoUser],
+    tgt_admins: &[SpoUser],
+    src_m365_group_id: Option<&str>,
+    tgt_m365_group_id: Option<&str>,
+    actor_ident: Option<&str>,
+    queue: &mut StagingQueue,
+) {
+    if *mode == CloneMode::Destructive {
+        for admin in tgt_admins {
+            if is_default_site_principal(
+                admin,
+                &GroupKind::AssociatedOwner,
+                tgt_m365_group_id,
+                actor_ident,
+            ) {
+                continue;
+            }
+            let ident = member_principal_identifier(admin);
+            if ident.is_empty() {
+                continue;
+            }
+            queue.push(StagingOp::SetSiteAdmin {
+                site_url: tgt_url.to_string(),
+                user_identifier: ident,
+                user_display_name: admin.title.clone(),
+                is_site_admin: false,
+            });
+        }
+    }
+
+    for admin in src_admins {
+        if is_default_site_principal(
+            admin,
+            &GroupKind::AssociatedOwner,
+            src_m365_group_id,
+            None,
+        ) {
+            continue;
+        }
+        let ident = member_principal_identifier(admin);
+        if ident.is_empty() {
+            continue;
+        }
+        if *mode == CloneMode::Additive
+            && tgt_admins
+                .iter()
+                .any(|t| crate::staging::user_matches_identifier(t, &ident))
+        {
+            continue;
+        }
+        queue.push(StagingOp::SetSiteAdmin {
+            site_url: tgt_url.to_string(),
+            user_identifier: ident,
+            user_display_name: admin.title.clone(),
+            is_site_admin: true,
+        });
+    }
+}
+
 pub(crate) fn resolve_actor_identifier(
     actor_user: Option<&SpoUser>,
     fallback_upn: Option<&str>,
@@ -904,6 +967,27 @@ impl SiteClonerEngine {
                     }
                 }
             }
+
+            let (src_admins_res, tgt_admins_res) = tokio::join!(
+                self.spo.get_site_collection_admins(src_url),
+                self.spo.get_site_collection_admins(tgt_url)
+            );
+            let src_admins = src_admins_res.unwrap_or_default();
+            let tgt_admins = tgt_admins_res.unwrap_or_default();
+            let actor_ident = resolve_actor_identifier(
+                tgt_current_user.as_ref(),
+                cfg.current_actor_upn.as_deref(),
+            );
+            stage_site_collection_admins_sync(
+                tgt_url,
+                &cfg.mode,
+                &src_admins,
+                &tgt_admins,
+                src_m365_group_id.as_deref(),
+                tgt_m365_group_id.as_deref(),
+                actor_ident.as_deref(),
+                &mut queue,
+            );
         }
 
         // Step 2: Document Libraries & Server-Side Copy of Folders and Files
@@ -1966,5 +2050,122 @@ mod tests {
             &mut q2,
         );
         assert!(!needs_cleanup2);
+    }
+
+    #[test]
+    fn test_stage_site_collection_admins_sync_destructive_and_additive() {
+        let src_m365 = "11111111-1111-1111-1111-111111111111";
+        let tgt_m365 = "22222222-2222-2222-2222-222222222222";
+        let src_admins = vec![
+            make_principal(
+                6,
+                "Source M365 Owners",
+                "src@contoso.onmicrosoft.com",
+                "c:0o.c|federateddirectoryclaimprovider|11111111-1111-1111-1111-111111111111_o",
+                4,
+            ),
+            make_principal(
+                10,
+                "Alice",
+                "alice@contoso.com",
+                "i:0#.f|membership|alice@contoso.com",
+                1,
+            ),
+            make_principal(
+                11,
+                "Bob",
+                "bob@contoso.com",
+                "i:0#.f|membership|bob@contoso.com",
+                1,
+            ),
+        ];
+        let tgt_admins = vec![
+            make_principal(
+                6,
+                "Target M365 Owners",
+                "tgt@contoso.onmicrosoft.com",
+                "c:0o.c|federateddirectoryclaimprovider|22222222-2222-2222-2222-222222222222_o",
+                4,
+            ),
+            make_principal(
+                9,
+                "Actor",
+                "actor@contoso.com",
+                "i:0#.f|membership|actor@contoso.com",
+                1,
+            ),
+            make_principal(
+                11,
+                "Bob",
+                "bob@contoso.com",
+                "i:0#.f|membership|bob@contoso.com",
+                1,
+            ),
+            make_principal(
+                12,
+                "Stale Admin",
+                "stale@contoso.com",
+                "i:0#.f|membership|stale@contoso.com",
+                1,
+            ),
+        ];
+
+        // Destructive: purges Bob and Stale Admin (protecting Target M365 Owners and Actor), then adds Alice & Bob
+        let mut q_dest = StagingQueue::new();
+        stage_site_collection_admins_sync(
+            "https://contoso.sharepoint.com/sites/Tgt",
+            &CloneMode::Destructive,
+            &src_admins,
+            &tgt_admins,
+            Some(src_m365),
+            Some(tgt_m365),
+            Some("actor@contoso.com"),
+            &mut q_dest,
+        );
+        assert!(q_dest.ops.iter().any(|op| matches!(
+            op,
+            StagingOp::SetSiteAdmin { user_identifier, is_site_admin: false, .. }
+            if user_identifier == "stale@contoso.com"
+        )));
+        assert!(!q_dest.ops.iter().any(|op| matches!(
+            op,
+            StagingOp::SetSiteAdmin { user_identifier, is_site_admin: false, .. }
+            if user_identifier == "actor@contoso.com" || user_identifier.contains(tgt_m365)
+        )));
+        assert!(q_dest.ops.iter().any(|op| matches!(
+            op,
+            StagingOp::SetSiteAdmin { user_identifier, is_site_admin: true, .. }
+            if user_identifier == "alice@contoso.com"
+        )));
+        // Bob is in both target and source, so Destructive purge + re-add neutralize each other in StagingQueue
+        assert!(!q_dest.ops.iter().any(|op| matches!(
+            op,
+            StagingOp::SetSiteAdmin { user_identifier, .. }
+            if user_identifier == "bob@contoso.com"
+        )));
+        assert!(!q_dest.ops.iter().any(|op| matches!(
+            op,
+            StagingOp::SetSiteAdmin { user_identifier, is_site_admin: true, .. }
+            if user_identifier.contains(src_m365)
+        )));
+
+        // Additive: does NOT remove Stale Admin or re-add existing Bob, only adds Alice
+        let mut q_add = StagingQueue::new();
+        stage_site_collection_admins_sync(
+            "https://contoso.sharepoint.com/sites/Tgt",
+            &CloneMode::Additive,
+            &src_admins,
+            &tgt_admins,
+            Some(src_m365),
+            Some(tgt_m365),
+            Some("actor@contoso.com"),
+            &mut q_add,
+        );
+        assert_eq!(q_add.ops.len(), 1);
+        assert!(matches!(
+            &q_add.ops[0],
+            StagingOp::SetSiteAdmin { user_identifier, is_site_admin: true, .. }
+            if user_identifier == "alice@contoso.com"
+        ));
     }
 }

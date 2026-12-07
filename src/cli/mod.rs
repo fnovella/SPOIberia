@@ -255,6 +255,11 @@ pub enum SitesCommand {
         #[arg(long = "site")]
         site: String,
     },
+    /// Lista los Administradores de colección de sitios (SCA), Propietarios del sitio y Owners del grupo M365
+    Admins {
+        #[arg(long = "site")]
+        site: String,
+    },
     /// Muestra métricas de almacenamiento del sitio (y opcionalmente de una biblioteca o carpeta)
     Storage {
         #[arg(long = "site")]
@@ -856,6 +861,57 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                 print_output(&checked, format, || match &checked {
                     Some(s) => println!("✓ Tienes acceso de {} en '{}' ({})", s.role.badge(), s.title, s.url),
                     None => println!("✗ No eres Administrador ni Propietario en '{}'", site),
+                })?;
+            }
+            SitesCommand::Admins { site } => {
+                let (admins_res, groups_res, m365_res) = tokio::join!(
+                    spo.get_site_collection_admins(site),
+                    spo.get_site_groups(site),
+                    spo.get_site_m365_group_id(site)
+                );
+                let site_collection_admins = admins_res?;
+                let groups = groups_res.unwrap_or_default();
+                let owner_grp = groups
+                    .into_iter()
+                    .find(|g| g.kind == crate::models::GroupKind::AssociatedOwner);
+                let (associated_owner_group_title, associated_owner_members) = match owner_grp {
+                    Some(g) => {
+                        let members = spo.get_group_members(site, g.id).await.unwrap_or_default();
+                        (Some(g.title), members)
+                    }
+                    None => (None, Vec::new()),
+                };
+                let m365_group_id = m365_res.ok().flatten();
+                let m365_group_owners = match m365_group_id.as_deref() {
+                    Some(gid) => graph.get_m365_group_owners(gid).await.unwrap_or_default(),
+                    None => Vec::new(),
+                };
+                let report = crate::models::SiteAdminsReport {
+                    site_url: site.trim_end_matches('/').to_string(),
+                    site_collection_admins,
+                    associated_owner_group_title,
+                    associated_owner_members,
+                    m365_group_id,
+                    m365_group_owners,
+                };
+                print_output(&report, format, || {
+                    println!("Sitio: {}", report.site_url);
+                    println!("\n[Administradores de colección de sitios (SCA)] ({})", report.site_collection_admins.len());
+                    for u in &report.site_collection_admins {
+                        println!("  - {} <{}> (id={})", u.title, u.clean_identifier(), u.id);
+                    }
+                    if let Some(ref grp_title) = report.associated_owner_group_title {
+                        println!("\n[Grupo Propietarios SharePoint: '{}'] ({})", grp_title, report.associated_owner_members.len());
+                        for u in &report.associated_owner_members {
+                            println!("  - {} <{}> (id={})", u.title, u.clean_identifier(), u.id);
+                        }
+                    }
+                    if let Some(ref gid) = report.m365_group_id {
+                        println!("\n[Propietarios del Grupo M365 ({})] ({})", gid, report.m365_group_owners.len());
+                        for u in &report.m365_group_owners {
+                            println!("  - {} <{}>", u.display_name, u.identifier());
+                        }
+                    }
                 })?;
             }
             SitesCommand::Storage {

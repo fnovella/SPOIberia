@@ -211,6 +211,7 @@ impl App {
         let db = self.db.clone();
         let tx = self.tx_sender.clone();
         let url = site_url.to_string();
+        let lang = self.lang;
         let preferred_group_id = self.selected_group().map(|g| g.id);
         let preferred_lib_title = self.selected_library().map(|l| l.title.clone());
         let preferred_folder_path = self.current_folder_path.clone();
@@ -223,19 +224,24 @@ impl App {
                 spo.get_role_definitions(&url)
             );
             match groups_res {
-                Ok(groups) => {
+                Ok(mut groups) => {
+                    groups.insert(0, make_sca_virtual_group(lang));
                     let role_definitions = role_defs_res
                         .unwrap_or_default()
                         .into_iter()
                         .filter(|rd| rd.role_type_kind != 1 && rd.role_type_kind != 7)
                         .collect();
                     let target_group_id = resolve_target_group_id(&groups, preferred_group_id);
-                    let initial_members = if let Some(grp_id) = target_group_id {
-                        spo.get_group_members(&url, grp_id)
+                    let initial_members = match target_group_id {
+                        Some(crate::models::SITE_COLLECTION_ADMINS_GROUP_ID) => spo
+                            .get_site_collection_admins(&url)
                             .await
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
+                            .unwrap_or_default(),
+                        Some(grp_id) => spo
+                            .get_group_members(&url, grp_id)
+                            .await
+                            .unwrap_or_default(),
+                        None => Vec::new(),
                     };
                     let libraries = spo
                         .populate_libraries_shortcut_status(&url, libs_res.unwrap_or_default())
@@ -306,7 +312,12 @@ impl App {
         let tx = self.tx_sender.clone();
 
         tokio::spawn(async move {
-            match spo.get_group_members(&site_url, group_id).await {
+            let res = if group_id == crate::models::SITE_COLLECTION_ADMINS_GROUP_ID {
+                spo.get_site_collection_admins(&site_url).await
+            } else {
+                spo.get_group_members(&site_url, group_id).await
+            };
+            match res {
                 Ok(members) => {
                     let _ = tx.send(AsyncEvent::GroupMembersLoaded { group_id, members });
                 }
@@ -316,6 +327,30 @@ impl App {
             }
         });
     }
+}
+
+fn make_sca_virtual_group(lang: Lang) -> SpoGroup {
+    SpoGroup {
+        id: crate::models::SITE_COLLECTION_ADMINS_GROUP_ID,
+        title: lang
+            .tr(
+                "Administradores de colección de sitios (SCA)",
+                "Site Collection Administrators (SCA)",
+            )
+            .to_string(),
+        description: lang
+            .tr(
+                "Administradores principales de toda la colección de sitios",
+                "Primary Site Collection Administrators",
+            )
+            .to_string(),
+        owner_title: "SharePoint".to_string(),
+        kind: crate::models::GroupKind::SiteCollectionAdmin,
+        permission_levels: vec!["Site Admin".to_string()],
+    }
+}
+
+impl App {
 
     pub fn trigger_load_library_folders(
         &mut self,

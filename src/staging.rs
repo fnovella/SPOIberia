@@ -25,6 +25,8 @@ pub struct ExecutionReport {
     pub transaction_id: Option<i64>,
     pub site_url: String,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_duration_ms: Option<u64>,
     pub operations: Vec<ExecutedOpSummary>,
 }
 
@@ -326,6 +328,45 @@ impl StagingQueue {
                     )
                 }) {
                     self.ops.remove(pos);
+                    return;
+                }
+            }
+            StagingOp::SetSiteAdmin {
+                site_url,
+                user_identifier,
+                is_site_admin,
+                ..
+            } => {
+                let target_site = site_url.trim_end_matches('/');
+                if let Some(pos) = self.ops.iter().position(|existing| {
+                    matches!(
+                        existing,
+                        StagingOp::SetSiteAdmin {
+                            site_url: s,
+                            user_identifier: u,
+                            is_site_admin: flag,
+                            ..
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                            && u.eq_ignore_ascii_case(user_identifier)
+                            && *flag != *is_site_admin
+                    )
+                }) {
+                    self.ops.remove(pos);
+                    return;
+                }
+                if self.ops.iter().any(|existing| {
+                    matches!(
+                        existing,
+                        StagingOp::SetSiteAdmin {
+                            site_url: s,
+                            user_identifier: u,
+                            is_site_admin: flag,
+                            ..
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                            && u.eq_ignore_ascii_case(user_identifier)
+                            && *flag == *is_site_admin
+                    )
+                }) {
                     return;
                 }
             }
@@ -644,8 +685,16 @@ impl StagingQueue {
 
         for op in &self.ops {
             match op {
-                StagingOp::AddUserToGroup { .. } => adds += 1,
-                StagingOp::RemoveUserFromGroup { .. } => rems += 1,
+                StagingOp::AddUserToGroup { .. }
+                | StagingOp::SetSiteAdmin {
+                    is_site_admin: true,
+                    ..
+                } => adds += 1,
+                StagingOp::RemoveUserFromGroup { .. }
+                | StagingOp::SetSiteAdmin {
+                    is_site_admin: false,
+                    ..
+                } => rems += 1,
                 StagingOp::CreateGroup { .. } => groups += 1,
                 StagingOp::CreateLibrary { .. } | StagingOp::CreateFolder { .. } => folders += 1,
                 StagingOp::BreakFolderInheritance { .. }
@@ -876,6 +925,7 @@ impl TransactionExecutor {
                 transaction_id: None,
                 site_url: site_url.to_string(),
                 summary,
+                total_duration_ms: None,
                 operations,
             });
         }
@@ -906,6 +956,7 @@ impl TransactionExecutor {
             });
         }
 
+        let tx_t0 = Instant::now();
         let mut cache = TxLookupCache::default();
         let mut op_summaries = Vec::new();
         let mut success_count = 0usize;
@@ -1083,6 +1134,7 @@ impl TransactionExecutor {
             transaction_id: Some(tx_id),
             site_url: site_url.to_string(),
             summary,
+            total_duration_ms: Some(tx_t0.elapsed().as_millis() as u64),
             operations: op_summaries,
         })
     }
@@ -1886,6 +1938,31 @@ impl TransactionExecutor {
                     ),
                 })
             }
+            StagingOp::SetSiteAdmin {
+                site_url,
+                user_identifier,
+                user_display_name,
+                is_site_admin,
+            } => {
+                let (user_id, prev) = self
+                    .spo
+                    .set_site_collection_admin(site_url, user_identifier, *is_site_admin)
+                    .await?;
+                if prev == *is_site_admin {
+                    Ok(ReversePayload::NoOp {
+                        reason: format!(
+                            "'{}' ({}) ya tenía IsSiteAdmin={}",
+                            user_display_name, user_identifier, prev
+                        ),
+                    })
+                } else {
+                    Ok(ReversePayload::RestoreSiteAdmin {
+                        site_url: site_url.clone(),
+                        user_id,
+                        previous_is_site_admin: prev,
+                    })
+                }
+            }
         }
     }
 
@@ -2183,6 +2260,15 @@ impl TransactionExecutor {
                     }
                 }
                 Ok(())
+            }
+            ReversePayload::RestoreSiteAdmin {
+                site_url,
+                user_id,
+                previous_is_site_admin,
+            } => {
+                self.spo
+                    .set_site_collection_admin_by_id(site_url, *user_id, *previous_is_site_admin)
+                    .await
             }
             ReversePayload::RemoveSiteRoleAssignment {
                 site_url,
@@ -3117,6 +3203,58 @@ impl TransactionExecutor {
                 }
                 Err(e) => fail(e.to_string()),
             },
+            StagingOp::SetSiteAdmin {
+                site_url,
+                user_identifier,
+                is_site_admin,
+                ..
+            } => match self.spo.get_site_collection_admins(site_url).await {
+                Ok(admins) => {
+                    let is_present = admins
+                        .iter()
+                        .any(|u| user_matches_identifier(u, user_identifier));
+                    if is_present == *is_site_admin {
+                        ok(match (lang, *is_site_admin) {
+                            (Lang::Es, true) => format!(
+                                "Admin de colección '{}' confirmado en destino",
+                                user_identifier
+                            ),
+                            (Lang::En, true) => format!(
+                                "Site Collection Admin '{}' confirmed at target",
+                                user_identifier
+                            ),
+                            (Lang::Es, false) => format!(
+                                "Baja de Admin de colección '{}' confirmada en destino",
+                                user_identifier
+                            ),
+                            (Lang::En, false) => format!(
+                                "Removal of Site Collection Admin '{}' confirmed at target",
+                                user_identifier
+                            ),
+                        })
+                    } else {
+                        fail(match (lang, *is_site_admin) {
+                            (Lang::Es, true) => format!(
+                                "'{}' no aparece como Admin de colección en destino",
+                                user_identifier
+                            ),
+                            (Lang::En, true) => format!(
+                                "'{}' is not listed as Site Collection Admin at target",
+                                user_identifier
+                            ),
+                            (Lang::Es, false) => format!(
+                                "'{}' sigue siendo Admin de colección en destino",
+                                user_identifier
+                            ),
+                            (Lang::En, false) => format!(
+                                "'{}' is still a Site Collection Admin at target",
+                                user_identifier
+                            ),
+                        })
+                    }
+                }
+                Err(e) => fail(e.to_string()),
+            },
         }
     }
 }
@@ -3603,5 +3741,33 @@ mod tests {
         );
         cache.invalidate_role_defs_for_site(site);
         assert!(cache.role_defs.is_empty());
+    }
+
+    #[test]
+    fn test_set_site_admin_staging_neutralization() {
+        let mut q = StagingQueue::new();
+        q.push(StagingOp::SetSiteAdmin {
+            site_url: "https://contoso.sharepoint.com/sites/Tgt".to_string(),
+            user_identifier: "alice@contoso.com".to_string(),
+            user_display_name: "Alice".to_string(),
+            is_site_admin: true,
+        });
+        // Duplicate is ignored
+        q.push(StagingOp::SetSiteAdmin {
+            site_url: "https://contoso.sharepoint.com/sites/Tgt/".to_string(),
+            user_identifier: "ALICE@CONTOSO.COM".to_string(),
+            user_display_name: "Alice".to_string(),
+            is_site_admin: true,
+        });
+        assert_eq!(q.len(), 1);
+
+        // Opposite neutralizes
+        q.push(StagingOp::SetSiteAdmin {
+            site_url: "https://contoso.sharepoint.com/sites/Tgt".to_string(),
+            user_identifier: "alice@contoso.com".to_string(),
+            user_display_name: "Alice".to_string(),
+            is_site_admin: false,
+        });
+        assert!(q.is_empty());
     }
 }

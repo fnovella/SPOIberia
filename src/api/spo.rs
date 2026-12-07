@@ -988,6 +988,97 @@ impl SpoClient {
         Ok(SpoUser::from(raw))
     }
 
+    /// Retrieve all Site Collection Administrators (`IsSiteAdmin eq true`) for `site_url`.
+    pub async fn get_site_collection_admins(&self, site_url: &str) -> Result<Vec<SpoUser>> {
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!(
+            "{}/_api/web/siteusers?$filter=IsSiteAdmin%20eq%20true",
+            base
+        );
+
+        let resp = send_with_retry(|| {
+            self.http
+                .get(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+        })
+        .await?;
+
+        let raw: SpoValueList<RawSpoUser> = check_json_response(
+            resp,
+            "Error obteniendo administradores de colección de sitios",
+        )
+        .await?;
+
+        let mut admins: Vec<SpoUser> = raw
+            .value
+            .into_iter()
+            .filter(|u| !u.login_name.to_lowercase().contains("sharepoint\\system"))
+            .map(SpoUser::from)
+            .collect();
+        admins.sort_by_key(|a| a.title.to_lowercase());
+        Ok(admins)
+    }
+
+    /// Set or clear `IsSiteAdmin` on a SharePoint user by numeric `user_id` (`getuserbyid`).
+    pub async fn set_site_collection_admin_by_id(
+        &self,
+        site_url: &str,
+        user_id: i64,
+        is_site_admin: bool,
+    ) -> Result<()> {
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!("{}/_api/web/getuserbyid({})", base, user_id);
+        let body = json!({
+            "__metadata": { "type": "SP.User" },
+            "IsSiteAdmin": is_site_admin
+        });
+
+        let resp = send_with_retry(|| {
+            self.http
+                .post(&url)
+                .bearer_auth(&token)
+                .header("Accept", "application/json;odata=verbose")
+                .header("Content-Type", "application/json;odata=verbose")
+                .header("X-HTTP-Method", "MERGE")
+                .header("If-Match", "*")
+                .json(&body)
+        })
+        .await?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_txt = resp.text().await.unwrap_or_default();
+            return Err(anyhow!(
+                "Error actualizando IsSiteAdmin={} para usuario {} (HTTP {}): {}",
+                is_site_admin,
+                user_id,
+                status,
+                crate::api::truncate_error_body(&err_txt)
+            ));
+        }
+        Ok(())
+    }
+
+    /// Ensure `user_identifier` exists in the site and set `IsSiteAdmin`.
+    /// Returns `(user_id, previous_is_site_admin)`.
+    pub async fn set_site_collection_admin(
+        &self,
+        site_url: &str,
+        user_identifier: &str,
+        is_site_admin: bool,
+    ) -> Result<(i64, bool)> {
+        let ensured = self.ensure_user(site_url, user_identifier).await?;
+        let prev = ensured.is_site_admin;
+        if prev != is_site_admin {
+            self.set_site_collection_admin_by_id(site_url, ensured.id, is_site_admin)
+                .await?;
+        }
+        Ok((ensured.id, prev))
+    }
+
     /// Add a user to a SharePoint group by ensuring the user first, then posting their canonical `LoginName`.
     pub async fn add_user_to_group(
         &self,

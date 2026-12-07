@@ -248,6 +248,18 @@ impl GraphClient {
             .collect())
     }
 
+    /// Retrieve individual owners of a Microsoft 365 Group via Microsoft Graph (`/v1.0/groups/{id}/owners`).
+    pub async fn get_m365_group_owners(&self, group_id: &str) -> Result<Vec<DirectoryUser>> {
+        let valid_id = crate::api::validate_guid(group_id)?;
+        let token = self.graph_token().await?;
+        let url = format!(
+            "https://graph.microsoft.com/v1.0/groups/{}/owners?$select=displayName,mail,userPrincipalName,jobTitle,department",
+            valid_id
+        );
+        let raw: Vec<GraphUserItem> = self.fetch_paged(&token, &url, 10).await?;
+        Ok(Self::map_users(raw))
+    }
+
     /// Check whether every whitespace-separated token in `query` appears in the user's
     /// display name, email, or UPN (case-insensitive).
     pub fn matches_all_query_tokens(user: &DirectoryUser, query: &str) -> bool {
