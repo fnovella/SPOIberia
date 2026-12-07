@@ -413,6 +413,119 @@ pub(crate) fn source_folder_grants_actor_full_control(
     })
 }
 
+fn map_source_principal(
+    ra: &FolderPermissionEntry,
+    group_name_map: &HashMap<String, String>,
+    src_m365_group_id: Option<&str>,
+    tgt_owner_grp: Option<&SpoGroup>,
+    tgt_member_grp: Option<&SpoGroup>,
+) -> (String, String) {
+    if ra.principal_type == "SharePointGroup" {
+        let name = group_name_map
+            .get(&ra.principal_title.trim().to_lowercase())
+            .cloned()
+            .unwrap_or_else(|| ra.principal_title.clone());
+        (name, ra.principal_type.clone())
+    } else if ra.principal_type == "SecurityGroup" {
+        match match_src_m365_group_slot(&ra.principal_login_name, src_m365_group_id) {
+            Some(GroupKind::AssociatedOwner) => {
+                if let Some(tgt_g) = tgt_owner_grp {
+                    (tgt_g.title.clone(), "SharePointGroup".to_string())
+                } else {
+                    (ra.principal_login_name.clone(), ra.principal_type.clone())
+                }
+            }
+            Some(GroupKind::AssociatedMember) => {
+                if let Some(tgt_g) = tgt_member_grp {
+                    (tgt_g.title.clone(), "SharePointGroup".to_string())
+                } else {
+                    (ra.principal_login_name.clone(), ra.principal_type.clone())
+                }
+            }
+            _ => (ra.principal_login_name.clone(), ra.principal_type.clone()),
+        }
+    } else {
+        let user_ident = ra
+            .principal_login_name
+            .split('|')
+            .next_back()
+            .unwrap_or(&ra.principal_login_name)
+            .to_string();
+        (user_ident, ra.principal_type.clone())
+    }
+}
+
+/// Purge any existing unique permissions on the target library, break inheritance cleanly,
+/// and replicate all library-level role assignments from source.
+/// Returns `true` if the calling actor was not explicitly granted Full Control on the source library
+/// and therefore needs a `RemoveLibraryRole` cleanup after folder permissions are staged.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stage_unique_library_permissions(
+    tgt_url: &str,
+    tgt_lib_title: &str,
+    src_assignments: &[FolderPermissionEntry],
+    group_name_map: &HashMap<String, String>,
+    src_m365_group_id: Option<&str>,
+    tgt_owner_grp: Option<&SpoGroup>,
+    tgt_member_grp: Option<&SpoGroup>,
+    actor_user: Option<&SpoUser>,
+    actor_upn: Option<&str>,
+    queue: &mut StagingQueue,
+) -> bool {
+    queue.push(StagingOp::ResetLibraryInheritance {
+        site_url: tgt_url.to_string(),
+        library_title: tgt_lib_title.to_string(),
+    });
+    queue.push(StagingOp::BreakLibraryInheritance {
+        site_url: tgt_url.to_string(),
+        library_title: tgt_lib_title.to_string(),
+        copy_parent_roles: false,
+        clear_subscopes: true,
+    });
+
+    for ra in src_assignments {
+        let (mapped_principal, mapped_principal_type) = map_source_principal(
+            ra,
+            group_name_map,
+            src_m365_group_id,
+            tgt_owner_grp,
+            tgt_member_grp,
+        );
+        for role in &ra.roles {
+            queue.push(StagingOp::AssignLibraryRole {
+                site_url: tgt_url.to_string(),
+                library_title: tgt_lib_title.to_string(),
+                principal_name: mapped_principal.clone(),
+                principal_type: mapped_principal_type.clone(),
+                role_name: role.clone(),
+                create_group_if_missing: true,
+            });
+        }
+    }
+
+    let actor_ident = resolve_actor_identifier(actor_user, actor_upn);
+    actor_ident.is_some()
+        && !source_folder_grants_actor_full_control(src_assignments, actor_user, actor_upn)
+}
+
+pub(crate) fn stage_library_actor_fc_cleanup(
+    tgt_url: &str,
+    tgt_lib_title: &str,
+    actor_user: Option<&SpoUser>,
+    actor_upn: Option<&str>,
+    queue: &mut StagingQueue,
+) {
+    if let Some(ident) = resolve_actor_identifier(actor_user, actor_upn) {
+        queue.push(StagingOp::RemoveLibraryRole {
+            site_url: tgt_url.to_string(),
+            library_title: tgt_lib_title.to_string(),
+            principal_name: ident,
+            principal_type: "User".to_string(),
+            role_name: "Full Control".to_string(),
+        });
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn stage_unique_folder_permissions(
     tgt_url: &str,
@@ -446,40 +559,13 @@ pub(crate) fn stage_unique_folder_permissions(
         });
 
         for ra in &ufolder.role_assignments {
-            let (mapped_principal, mapped_principal_type) =
-                if ra.principal_type == "SharePointGroup" {
-                    let name = group_name_map
-                        .get(&ra.principal_title.trim().to_lowercase())
-                        .cloned()
-                        .unwrap_or_else(|| ra.principal_title.clone());
-                    (name, ra.principal_type.clone())
-                } else if ra.principal_type == "SecurityGroup" {
-                    match match_src_m365_group_slot(&ra.principal_login_name, src_m365_group_id) {
-                        Some(GroupKind::AssociatedOwner) => {
-                            if let Some(tgt_g) = tgt_owner_grp {
-                                (tgt_g.title.clone(), "SharePointGroup".to_string())
-                            } else {
-                                (ra.principal_login_name.clone(), ra.principal_type.clone())
-                            }
-                        }
-                        Some(GroupKind::AssociatedMember) => {
-                            if let Some(tgt_g) = tgt_member_grp {
-                                (tgt_g.title.clone(), "SharePointGroup".to_string())
-                            } else {
-                                (ra.principal_login_name.clone(), ra.principal_type.clone())
-                            }
-                        }
-                        _ => (ra.principal_login_name.clone(), ra.principal_type.clone()),
-                    }
-                } else {
-                    let user_ident = ra
-                        .principal_login_name
-                        .split('|')
-                        .next_back()
-                        .unwrap_or(&ra.principal_login_name)
-                        .to_string();
-                    (user_ident, ra.principal_type.clone())
-                };
+            let (mapped_principal, mapped_principal_type) = map_source_principal(
+                ra,
+                group_name_map,
+                src_m365_group_id,
+                tgt_owner_grp,
+                tgt_member_grp,
+            );
 
             for role in &ra.roles {
                 queue.push(StagingOp::AssignFolderRole {
@@ -900,6 +986,49 @@ impl SiteClonerEngine {
                 }
             }
 
+            let mut need_lib_actor_fc_cleanup = false;
+            if cfg.mode == CloneMode::Destructive
+                && cfg.include_unique_permissions
+                && base_sub.is_empty()
+            {
+                let src_has_unique = self
+                    .spo
+                    .library_has_unique_roles(src_url, &src_lib.id)
+                    .await
+                    .unwrap_or(false);
+                if src_has_unique {
+                    let src_lib_assignments = self
+                        .spo
+                        .get_library_role_assignments(src_url, &src_lib.id)
+                        .await
+                        .unwrap_or_default();
+                    need_lib_actor_fc_cleanup = stage_unique_library_permissions(
+                        tgt_url,
+                        &tgt_lib_title,
+                        &src_lib_assignments,
+                        &group_name_map,
+                        src_m365_group_id.as_deref(),
+                        tgt_owner_grp,
+                        tgt_member_grp,
+                        tgt_current_user.as_ref(),
+                        cfg.current_actor_upn.as_deref(),
+                        &mut queue,
+                    );
+                } else if let Some(tlib) = mapped_tgt_lib {
+                    if self
+                        .spo
+                        .library_has_unique_roles(tgt_url, &tlib.id)
+                        .await
+                        .unwrap_or(false)
+                    {
+                        queue.push(StagingOp::ResetLibraryInheritance {
+                            site_url: tgt_url.to_string(),
+                            library_title: tgt_lib_title.clone(),
+                        });
+                    }
+                }
+            }
+
             // Step 3: Replicate Unique Folder Permissions (Broken Inheritance) top-down by depth
             if cfg.include_unique_permissions {
                 let unique_folders = self
@@ -921,6 +1050,16 @@ impl SiteClonerEngine {
                     src_m365_group_id.as_deref(),
                     tgt_owner_grp,
                     tgt_member_grp,
+                    tgt_current_user.as_ref(),
+                    cfg.current_actor_upn.as_deref(),
+                    &mut queue,
+                );
+            }
+
+            if need_lib_actor_fc_cleanup {
+                stage_library_actor_fc_cleanup(
+                    tgt_url,
+                    &tgt_lib_title,
                     tgt_current_user.as_ref(),
                     cfg.current_actor_upn.as_deref(),
                     &mut queue,
@@ -1731,5 +1870,101 @@ mod tests {
             canonical_site_url("https://contoso.sharepoint.com/sites/Obra1"),
             canonical_site_url("https://contoso.sharepoint.com/sites/Obra2")
         );
+    }
+
+    #[test]
+    fn test_stage_unique_library_permissions_purges_first_and_cleans_actor_fc() {
+        let tgt_owner = make_group(3, "Propietarios TGT", GroupKind::AssociatedOwner);
+        let tgt_member = make_group(5, "Integrantes TGT", GroupKind::AssociatedMember);
+        let actor = make_principal(
+            10,
+            "Admin",
+            "admin@contoso.com",
+            "i:0#.f|membership|admin@contoso.com",
+            1,
+        );
+        let mut group_map = HashMap::new();
+        group_map.insert("propietarios src".to_string(), "Propietarios TGT".to_string());
+
+        let src_assignments = vec![
+            make_folder_ra("Propietarios SRC", "Propietarios SRC", "SharePointGroup", &["Full Control"]),
+            make_folder_ra("CustomGrp", "CustomGrp", "SharePointGroup", &["Edit"]),
+            make_folder_ra(
+                "Ana",
+                "i:0#.f|membership|ana@contoso.com",
+                "User",
+                &["Read"],
+            ),
+        ];
+
+        let mut q = StagingQueue::new();
+        let needs_cleanup = stage_unique_library_permissions(
+            "https://contoso.sharepoint.com/sites/Tgt",
+            "Documentos",
+            &src_assignments,
+            &group_map,
+            None,
+            Some(&tgt_owner),
+            Some(&tgt_member),
+            Some(&actor),
+            Some("admin@contoso.com"),
+            &mut q,
+        );
+        assert!(needs_cleanup);
+        stage_library_actor_fc_cleanup(
+            "https://contoso.sharepoint.com/sites/Tgt",
+            "Documentos",
+            Some(&actor),
+            Some("admin@contoso.com"),
+            &mut q,
+        );
+
+        assert!(matches!(
+            &q.ops[0],
+            StagingOp::ResetLibraryInheritance { library_title, .. } if library_title == "Documentos"
+        ));
+        assert!(matches!(
+            &q.ops[1],
+            StagingOp::BreakLibraryInheritance { library_title, copy_parent_roles: false, clear_subscopes: true, .. } if library_title == "Documentos"
+        ));
+        assert!(matches!(
+            &q.ops[2],
+            StagingOp::AssignLibraryRole { principal_name, role_name, .. } if principal_name == "Propietarios TGT" && role_name == "Full Control"
+        ));
+        assert!(matches!(
+            &q.ops[3],
+            StagingOp::AssignLibraryRole { principal_name, role_name, .. } if principal_name == "CustomGrp" && role_name == "Edit"
+        ));
+        assert!(matches!(
+            &q.ops[4],
+            StagingOp::AssignLibraryRole { principal_name, role_name, .. } if principal_name == "ana@contoso.com" && role_name == "Read"
+        ));
+        assert!(matches!(
+            &q.ops[5],
+            StagingOp::RemoveLibraryRole { principal_name, role_name, .. } if principal_name == "admin@contoso.com" && role_name == "Full Control"
+        ));
+
+        // When actor explicitly has Full Control on source library, no cleanup is needed
+        let mut explicit_assignments = src_assignments.clone();
+        explicit_assignments.push(make_folder_ra(
+            "Admin",
+            "i:0#.f|membership|admin@contoso.com",
+            "User",
+            &["Full Control"],
+        ));
+        let mut q2 = StagingQueue::new();
+        let needs_cleanup2 = stage_unique_library_permissions(
+            "https://contoso.sharepoint.com/sites/Tgt",
+            "Documentos",
+            &explicit_assignments,
+            &group_map,
+            None,
+            Some(&tgt_owner),
+            Some(&tgt_member),
+            Some(&actor),
+            Some("admin@contoso.com"),
+            &mut q2,
+        );
+        assert!(!needs_cleanup2);
     }
 }

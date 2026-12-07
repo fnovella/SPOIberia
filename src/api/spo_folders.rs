@@ -1293,6 +1293,183 @@ impl SpoClient {
         }
         Ok(())
     }
+
+    /// Check if a document library (`SP.List`) currently has unique role assignments (`HasUniqueRoleAssignments`).
+    pub async fn library_has_unique_roles(&self, site_url: &str, library_id: &str) -> Result<bool> {
+        let valid_id = crate::api::validate_guid(library_id)?.to_string();
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!(
+            "{}/_api/web/lists(guid'{}')?$select=HasUniqueRoleAssignments",
+            base, valid_id
+        );
+
+        let resp = send_with_retry(|| {
+            self.http
+                .get(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+        })
+        .await?;
+
+        if !resp.status().is_success() {
+            return Ok(false);
+        }
+        let val: serde_json::Value = resp.json().await?;
+        Ok(val
+            .get("HasUniqueRoleAssignments")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false))
+    }
+
+    /// Get detailed role assignments for a document library (`SP.List`).
+    pub async fn get_library_role_assignments(
+        &self,
+        site_url: &str,
+        library_id: &str,
+    ) -> Result<Vec<FolderPermissionEntry>> {
+        let valid_id = crate::api::validate_guid(library_id)?.to_string();
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!(
+            "{}/_api/web/lists(guid'{}')/roleassignments?$expand=Member,RoleDefinitionBindings",
+            base, valid_id
+        );
+
+        let resp = send_with_retry(|| {
+            self.http
+                .get(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+        })
+        .await?;
+
+        let list: SpoValueList<RawItemRoleAssignment> = check_json_response(
+            resp,
+            &format!("Error obteniendo permisos de la biblioteca '{}'", library_id),
+        )
+        .await?;
+
+        Ok(Self::parse_item_role_assignments(list.value))
+    }
+
+    /// Break role inheritance on a document library (`lists(guid'...')/breakroleinheritance`).
+    pub async fn break_library_inheritance(
+        &self,
+        site_url: &str,
+        library_id: &str,
+        copy_role_assignments: bool,
+        clear_subscopes: bool,
+    ) -> Result<()> {
+        let valid_id = crate::api::validate_guid(library_id)?.to_string();
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!(
+            "{}/_api/web/lists(guid'{}')/breakroleinheritance(copyRoleAssignments={},clearSubscopes={})",
+            base, valid_id, copy_role_assignments, clear_subscopes
+        );
+
+        let resp = send_with_retry(|| {
+            self.http
+                .post(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+                .header("Content-Length", "0")
+        })
+        .await?;
+
+        if !resp.status().is_success() {
+            let err_txt = resp.text().await.unwrap_or_default();
+            return Err(anyhow!(
+                "Error rompiendo herencia en biblioteca '{}': {}",
+                library_id,
+                crate::api::truncate_error_body(&err_txt)
+            ));
+        }
+        Ok(())
+    }
+
+    /// Reset role inheritance on a document library (`lists(guid'...')/resetroleinheritance`).
+    pub async fn reset_library_inheritance(
+        &self,
+        site_url: &str,
+        library_id: &str,
+    ) -> Result<()> {
+        let valid_id = crate::api::validate_guid(library_id)?.to_string();
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!(
+            "{}/_api/web/lists(guid'{}')/resetroleinheritance",
+            base, valid_id
+        );
+
+        let resp = send_with_retry(|| {
+            self.http
+                .post(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+                .header("Content-Length", "0")
+        })
+        .await?;
+
+        if !resp.status().is_success() {
+            let err_txt = resp.text().await.unwrap_or_default();
+            return Err(anyhow!(
+                "Error restaurando herencia en biblioteca '{}': {}",
+                library_id,
+                crate::api::truncate_error_body(&err_txt)
+            ));
+        }
+        Ok(())
+    }
+
+    /// Grant a Role Definition to a Principal at the document library (`SP.List`) level.
+    pub async fn add_library_role_assignment(
+        &self,
+        site_url: &str,
+        library_id: &str,
+        principal_id: i64,
+        role_def_id: i64,
+    ) -> Result<()> {
+        let valid_id = crate::api::validate_guid(library_id)?.to_string();
+        let scope = format!("lists(guid'{}')", valid_id);
+        self.mutate_role_assignment(
+            site_url,
+            &scope,
+            "addroleassignment",
+            principal_id,
+            role_def_id,
+            &format!(
+                "Error asignando rol {} al principal {} en biblioteca '{}'",
+                role_def_id, principal_id, library_id
+            ),
+        )
+        .await
+    }
+
+    /// Remove a Role Definition from a Principal at the document library (`SP.List`) level.
+    pub async fn remove_library_role_assignment(
+        &self,
+        site_url: &str,
+        library_id: &str,
+        principal_id: i64,
+        role_def_id: i64,
+    ) -> Result<()> {
+        let valid_id = crate::api::validate_guid(library_id)?.to_string();
+        let scope = format!("lists(guid'{}')", valid_id);
+        self.mutate_role_assignment(
+            site_url,
+            &scope,
+            "removeroleassignment",
+            principal_id,
+            role_def_id,
+            &format!(
+                "Error removiendo rol {} del principal {} en biblioteca '{}'",
+                role_def_id, principal_id, library_id
+            ),
+        )
+        .await
+    }
 }
 
 pub(crate) fn role_names_equivalent(a: &str, b: &str) -> bool {

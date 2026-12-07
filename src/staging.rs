@@ -4,11 +4,12 @@ use crate::clone_log::{ExecutionProgressEvent, VerificationResult, VerificationS
 use crate::db::Database;
 use crate::i18n::Lang;
 use crate::models::{
-    FolderPermissionEntry, ReversePayload, SpoUser, StagingOp, TransactionOpRecord,
-    TransactionRecord,
+    FolderPermissionEntry, ReversePayload, SpoGroup, SpoLibrary, SpoRoleDefinition, SpoUser,
+    StagingOp, TransactionOpRecord, TransactionRecord,
 };
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// Queue of pending changes in memory before the user clicks "Aplicar" (Apply) or executes via CLI.
@@ -651,6 +652,10 @@ impl StagingQueue {
                 | StagingOp::AssignFolderRole { .. }
                 | StagingOp::RemoveFolderRole { .. }
                 | StagingOp::ResetFolderInheritance { .. }
+                | StagingOp::BreakLibraryInheritance { .. }
+                | StagingOp::ResetLibraryInheritance { .. }
+                | StagingOp::AssignLibraryRole { .. }
+                | StagingOp::RemoveLibraryRole { .. }
                 | StagingOp::AssignSiteRole { .. }
                 | StagingOp::RemoveSiteRole { .. }
                 | StagingOp::CreateRoleDefinition { .. } => perms += 1,
@@ -728,6 +733,70 @@ impl StagingQueue {
             }
         }
         parts.join(", ")
+    }
+}
+
+#[derive(Default)]
+struct TxLookupCache {
+    libraries: HashMap<(String, String), SpoLibrary>,
+    role_defs: HashMap<(String, String), SpoRoleDefinition>,
+    groups: HashMap<(String, String), SpoGroup>,
+    ensured_users: HashMap<(String, String), i64>,
+    confirmed_folders: HashMap<(String, String, String), String>,
+}
+
+impl TxLookupCache {
+    fn site_key(site_url: &str) -> String {
+        site_url.trim().trim_end_matches('/').to_ascii_lowercase()
+    }
+
+    fn insert_library(&mut self, site_url: &str, library_title: &str, lib: &SpoLibrary) {
+        let sk = Self::site_key(site_url);
+        self.libraries
+            .insert((sk.clone(), library_title.trim().to_ascii_lowercase()), lib.clone());
+        self.libraries
+            .insert((sk, lib.title.trim().to_ascii_lowercase()), lib.clone());
+    }
+
+    fn invalidate_library(&mut self, site_url: &str, library_title: &str) {
+        let sk = Self::site_key(site_url);
+        let lk = library_title.trim().to_ascii_lowercase();
+        self.libraries.remove(&(sk.clone(), lk.clone()));
+        self.confirmed_folders
+            .retain(|(s, l, _), _| !(s == &sk && l == &lk));
+    }
+
+    fn invalidate_role_defs_for_site(&mut self, site_url: &str) {
+        let sk = Self::site_key(site_url);
+        self.role_defs.retain(|(s, _), _| s != &sk);
+    }
+
+    fn insert_group(&mut self, site_url: &str, grp: &SpoGroup) {
+        let sk = Self::site_key(site_url);
+        self.groups
+            .insert((sk, grp.title.trim().to_ascii_lowercase()), grp.clone());
+    }
+
+    fn invalidate_group(&mut self, site_url: &str, group_title: &str) {
+        let sk = Self::site_key(site_url);
+        self.groups
+            .remove(&(sk, group_title.trim().to_ascii_lowercase()));
+    }
+
+    fn invalidate_folder_tree(&mut self, site_url: &str, folder_server_relative_url: &str) {
+        let sk = Self::site_key(site_url);
+        let target = folder_server_relative_url
+            .trim()
+            .trim_end_matches('/')
+            .to_ascii_lowercase();
+        let target_prefix = format!("{}/", target);
+        self.confirmed_folders.retain(|(s, _, _), srv_url| {
+            if s != &sk {
+                return true;
+            }
+            let cached = srv_url.trim().trim_end_matches('/').to_ascii_lowercase();
+            cached != target && !cached.starts_with(&target_prefix)
+        });
     }
 }
 
@@ -837,6 +906,7 @@ impl TransactionExecutor {
             });
         }
 
+        let mut cache = TxLookupCache::default();
         let mut op_summaries = Vec::new();
         let mut success_count = 0usize;
         let mut fail_count = 0usize;
@@ -859,7 +929,7 @@ impl TransactionExecutor {
             }
 
             let exec_t0 = Instant::now();
-            let exec_res = self.execute_single_forward(op).await;
+            let exec_res = self.execute_single_forward(&mut cache, op).await;
             let exec_ms = exec_t0.elapsed().as_millis() as u64;
 
             match exec_res {
@@ -888,7 +958,9 @@ impl TransactionExecutor {
                             });
                         }
                         let ver_t0 = Instant::now();
-                        let ver = self.verify_single_op_with_retry(op, lang).await;
+                        let ver = self
+                            .verify_single_op_with_retry_cached(&mut cache, op, lang)
+                            .await;
                         let ver_ms = ver_t0.elapsed().as_millis() as u64;
                         let verified_ok = ver.status != VerificationStatus::Failed;
 
@@ -1015,8 +1087,138 @@ impl TransactionExecutor {
         })
     }
 
+    async fn resolve_library_cached(
+        &self,
+        cache: &mut TxLookupCache,
+        site_url: &str,
+        library_title: &str,
+    ) -> Result<SpoLibrary> {
+        let key = (
+            TxLookupCache::site_key(site_url),
+            library_title.trim().to_ascii_lowercase(),
+        );
+        if let Some(lib) = cache.libraries.get(&key) {
+            return Ok(lib.clone());
+        }
+        let lib = self.spo.resolve_library(site_url, library_title).await?;
+        cache.insert_library(site_url, library_title, &lib);
+        Ok(lib)
+    }
+
+    async fn resolve_role_definition_cached(
+        &self,
+        cache: &mut TxLookupCache,
+        site_url: &str,
+        role_name: &str,
+    ) -> Result<SpoRoleDefinition> {
+        let key = (
+            TxLookupCache::site_key(site_url),
+            role_name.trim().to_ascii_lowercase(),
+        );
+        if let Some(rd) = cache.role_defs.get(&key) {
+            return Ok(rd.clone());
+        }
+        let rd = self.spo.resolve_role_definition(site_url, role_name).await?;
+        cache.role_defs.insert(key, rd.clone());
+        Ok(rd)
+    }
+
+    async fn resolve_group_cached(
+        &self,
+        cache: &mut TxLookupCache,
+        site_url: &str,
+        group_title: &str,
+    ) -> Result<SpoGroup> {
+        let key = (
+            TxLookupCache::site_key(site_url),
+            group_title.trim().to_ascii_lowercase(),
+        );
+        if let Some(grp) = cache.groups.get(&key) {
+            return Ok(grp.clone());
+        }
+        let grp = self.spo.resolve_group(site_url, group_title).await?;
+        cache.insert_group(site_url, &grp);
+        Ok(grp)
+    }
+
+    async fn ensure_user_cached(
+        &self,
+        cache: &mut TxLookupCache,
+        site_url: &str,
+        principal_name: &str,
+    ) -> Result<i64> {
+        let key = (
+            TxLookupCache::site_key(site_url),
+            principal_name.trim().to_ascii_lowercase(),
+        );
+        if let Some(&id) = cache.ensured_users.get(&key) {
+            return Ok(id);
+        }
+        let ensured = self.spo.ensure_user(site_url, principal_name).await?;
+        cache.ensured_users.insert(key, ensured.id);
+        Ok(ensured.id)
+    }
+
+    async fn ensure_folder_path_cached(
+        &self,
+        cache: &mut TxLookupCache,
+        site_url: &str,
+        library_title: &str,
+        relative_folder_path: &str,
+    ) -> Result<String> {
+        let key = (
+            TxLookupCache::site_key(site_url),
+            library_title.trim().to_ascii_lowercase(),
+            relative_folder_path.trim_matches('/').to_ascii_lowercase(),
+        );
+        if let Some(srv_url) = cache.confirmed_folders.get(&key) {
+            return Ok(srv_url.clone());
+        }
+        let (srv_url, _) = self
+            .spo
+            .ensure_folder_path(site_url, library_title, relative_folder_path)
+            .await?;
+        cache.confirmed_folders.insert(key, srv_url.clone());
+        Ok(srv_url)
+    }
+
+    async fn resolve_principal_id(
+        &self,
+        cache: &mut TxLookupCache,
+        site_url: &str,
+        principal_name: &str,
+        principal_type: &str,
+        create_group_if_missing: bool,
+    ) -> Result<i64> {
+        if principal_type.eq_ignore_ascii_case("SharePointGroup") {
+            match self
+                .resolve_group_cached(cache, site_url, principal_name)
+                .await
+            {
+                Ok(g) => Ok(g.id),
+                Err(_) if create_group_if_missing => {
+                    let created = self
+                        .spo
+                        .create_group(
+                            site_url,
+                            principal_name,
+                            "Grupo creado automáticamente por SPOIberia",
+                        )
+                        .await?;
+                    cache.insert_group(site_url, &created);
+                    Ok(created.id)
+                }
+                Err(e) => Err(e),
+            }
+        } else {
+            self.ensure_user_cached(cache, site_url, principal_name)
+                .await
+        }
+    }
+
     async fn resolve_target_group_id(
         &self,
+        cache: &mut TxLookupCache,
         site_url: &str,
         group_id: i64,
         group_title: &str,
@@ -1024,11 +1226,18 @@ impl TransactionExecutor {
         if group_id > 0 {
             Ok(group_id)
         } else {
-            Ok(self.spo.resolve_group(site_url, group_title).await?.id)
+            Ok(self
+                .resolve_group_cached(cache, site_url, group_title)
+                .await?
+                .id)
         }
     }
 
-    async fn execute_single_forward(&self, op: &StagingOp) -> Result<ReversePayload> {
+    async fn execute_single_forward(
+        &self,
+        cache: &mut TxLookupCache,
+        op: &StagingOp,
+    ) -> Result<ReversePayload> {
         match op {
             StagingOp::AddUserToGroup {
                 site_url,
@@ -1038,7 +1247,7 @@ impl TransactionExecutor {
                 ..
             } => {
                 let resolved_gid = self
-                    .resolve_target_group_id(site_url, *group_id, group_title)
+                    .resolve_target_group_id(cache, site_url, *group_id, group_title)
                     .await?;
                 let added = self
                     .spo
@@ -1060,7 +1269,7 @@ impl TransactionExecutor {
                 ..
             } => {
                 let resolved_gid = self
-                    .resolve_target_group_id(site_url, *group_id, group_title)
+                    .resolve_target_group_id(cache, site_url, *group_id, group_title)
                     .await?;
                 let canonical_login = self
                     .spo
@@ -1077,7 +1286,10 @@ impl TransactionExecutor {
                 library_title,
                 description,
             } => {
-                if let Ok(existing) = self.spo.resolve_library(site_url, library_title).await {
+                if let Ok(existing) = self
+                    .resolve_library_cached(cache, site_url, library_title)
+                    .await
+                {
                     if existing.title.eq_ignore_ascii_case(library_title) {
                         return Ok(ReversePayload::NoOp {
                             reason: format!("La biblioteca '{}' ya existía", library_title),
@@ -1088,6 +1300,7 @@ impl TransactionExecutor {
                     .spo
                     .create_document_library(site_url, library_title, description)
                     .await?;
+                cache.insert_library(site_url, library_title, &created);
                 Ok(ReversePayload::DeleteCreatedLibrary {
                     site_url: site_url.clone(),
                     library_id: created.id,
@@ -1098,7 +1311,11 @@ impl TransactionExecutor {
                 group_title,
                 description,
             } => {
-                if self.spo.resolve_group(site_url, group_title).await.is_ok() {
+                if self
+                    .resolve_group_cached(cache, site_url, group_title)
+                    .await
+                    .is_ok()
+                {
                     return Ok(ReversePayload::NoOp {
                         reason: format!("El grupo '{}' ya existía", group_title),
                     });
@@ -1107,6 +1324,7 @@ impl TransactionExecutor {
                     .spo
                     .create_group(site_url, group_title, description)
                     .await?;
+                cache.insert_group(site_url, &created);
                 Ok(ReversePayload::DeleteCreatedGroup {
                     site_url: site_url.clone(),
                     group_id: created.id,
@@ -1140,6 +1358,7 @@ impl TransactionExecutor {
                         *base_permissions_low,
                     )
                     .await?;
+                cache.invalidate_role_defs_for_site(site_url);
                 Ok(ReversePayload::DeleteCreatedRoleDefinition {
                     site_url: site_url.clone(),
                     role_def_id: created.id,
@@ -1154,6 +1373,14 @@ impl TransactionExecutor {
                     .spo
                     .ensure_folder_path(site_url, library_title, relative_folder_path)
                     .await?;
+                cache.confirmed_folders.insert(
+                    (
+                        TxLookupCache::site_key(site_url),
+                        library_title.trim().to_ascii_lowercase(),
+                        relative_folder_path.trim_matches('/').to_ascii_lowercase(),
+                    ),
+                    srv_url.clone(),
+                );
                 if created_new {
                     Ok(ReversePayload::DeleteCreatedFolder {
                         site_url: site_url.clone(),
@@ -1172,9 +1399,8 @@ impl TransactionExecutor {
                 copy_parent_roles,
                 clear_subscopes,
             } => {
-                let (srv_url, _) = self
-                    .spo
-                    .ensure_folder_path(site_url, library_title, relative_folder_path)
+                let srv_url = self
+                    .ensure_folder_path_cached(cache, site_url, library_title, relative_folder_path)
                     .await?;
                 let had_unique_before = self
                     .spo
@@ -1209,32 +1435,21 @@ impl TransactionExecutor {
                 role_name,
                 create_group_if_missing,
             } => {
-                let (srv_url, _) = self
-                    .spo
-                    .ensure_folder_path(site_url, library_title, relative_folder_path)
+                let srv_url = self
+                    .ensure_folder_path_cached(cache, site_url, library_title, relative_folder_path)
                     .await?;
-                let role_def = self.spo.resolve_role_definition(site_url, role_name).await?;
-
-                let principal_id = if principal_type.eq_ignore_ascii_case("SharePointGroup") {
-                    match self.spo.resolve_group(site_url, principal_name).await {
-                        Ok(g) => g.id,
-                        Err(_) if *create_group_if_missing => {
-                            let created = self
-                                .spo
-                                .create_group(
-                                    site_url,
-                                    principal_name,
-                                    "Grupo creado automáticamente por SPOIberia",
-                                )
-                                .await?;
-                            created.id
-                        }
-                        Err(e) => return Err(e),
-                    }
-                } else {
-                    let ensured = self.spo.ensure_user(site_url, principal_name).await?;
-                    ensured.id
-                };
+                let role_def = self
+                    .resolve_role_definition_cached(cache, site_url, role_name)
+                    .await?;
+                let principal_id = self
+                    .resolve_principal_id(
+                        cache,
+                        site_url,
+                        principal_name,
+                        principal_type,
+                        *create_group_if_missing,
+                    )
+                    .await?;
 
                 self.spo
                     .add_folder_role_assignment(site_url, &srv_url, principal_id, role_def.id)
@@ -1255,16 +1470,15 @@ impl TransactionExecutor {
                 principal_type,
                 role_name,
             } => {
-                let (srv_url, _) = self
-                    .spo
-                    .ensure_folder_path(site_url, library_title, relative_folder_path)
+                let srv_url = self
+                    .ensure_folder_path_cached(cache, site_url, library_title, relative_folder_path)
                     .await?;
-                let role_def = self.spo.resolve_role_definition(site_url, role_name).await?;
-                let principal_id = if principal_type.eq_ignore_ascii_case("SharePointGroup") {
-                    self.spo.resolve_group(site_url, principal_name).await?.id
-                } else {
-                    self.spo.ensure_user(site_url, principal_name).await?.id
-                };
+                let role_def = self
+                    .resolve_role_definition_cached(cache, site_url, role_name)
+                    .await?;
+                let principal_id = self
+                    .resolve_principal_id(cache, site_url, principal_name, principal_type, false)
+                    .await?;
 
                 self.spo
                     .remove_folder_role_assignment(site_url, &srv_url, principal_id, role_def.id)
@@ -1282,9 +1496,8 @@ impl TransactionExecutor {
                 library_title,
                 relative_folder_path,
             } => {
-                let (srv_url, _) = self
-                    .spo
-                    .ensure_folder_path(site_url, library_title, relative_folder_path)
+                let srv_url = self
+                    .ensure_folder_path_cached(cache, site_url, library_title, relative_folder_path)
                     .await?;
                 let had_unique_before = self
                     .spo
@@ -1309,13 +1522,144 @@ impl TransactionExecutor {
                     previous_assignments,
                 })
             }
+            StagingOp::BreakLibraryInheritance {
+                site_url,
+                library_title,
+                copy_parent_roles,
+                clear_subscopes,
+            } => {
+                let lib = self
+                    .resolve_library_cached(cache, site_url, library_title)
+                    .await?;
+                let had_unique_before = self
+                    .spo
+                    .library_has_unique_roles(site_url, &lib.id)
+                    .await
+                    .unwrap_or(false);
+                if had_unique_before && !*clear_subscopes {
+                    return Ok(ReversePayload::NoOp {
+                        reason: format!("La biblioteca '{}' ya tenía permisos únicos", lib.title),
+                    });
+                }
+                self.spo
+                    .break_library_inheritance(
+                        site_url,
+                        &lib.id,
+                        *copy_parent_roles,
+                        *clear_subscopes,
+                    )
+                    .await?;
+                Ok(ReversePayload::ResetLibraryInheritance {
+                    site_url: site_url.clone(),
+                    library_id: lib.id,
+                    had_unique_roles_before: had_unique_before,
+                })
+            }
+            StagingOp::ResetLibraryInheritance {
+                site_url,
+                library_title,
+            } => {
+                let lib = self
+                    .resolve_library_cached(cache, site_url, library_title)
+                    .await?;
+                let had_unique_before = self
+                    .spo
+                    .library_has_unique_roles(site_url, &lib.id)
+                    .await
+                    .unwrap_or(false);
+                if !had_unique_before {
+                    return Ok(ReversePayload::NoOp {
+                        reason: format!(
+                            "La biblioteca '{}' ya heredaba permisos del sitio",
+                            lib.title
+                        ),
+                    });
+                }
+                let previous_assignments = self
+                    .spo
+                    .get_library_role_assignments(site_url, &lib.id)
+                    .await
+                    .unwrap_or_default();
+                self.spo
+                    .reset_library_inheritance(site_url, &lib.id)
+                    .await?;
+                Ok(ReversePayload::RestoreLibraryUniqueRoles {
+                    site_url: site_url.clone(),
+                    library_id: lib.id,
+                    had_unique_roles_before: true,
+                    previous_assignments,
+                })
+            }
+            StagingOp::AssignLibraryRole {
+                site_url,
+                library_title,
+                principal_name,
+                principal_type,
+                role_name,
+                create_group_if_missing,
+            } => {
+                let lib = self
+                    .resolve_library_cached(cache, site_url, library_title)
+                    .await?;
+                let role_def = self
+                    .resolve_role_definition_cached(cache, site_url, role_name)
+                    .await?;
+                let principal_id = self
+                    .resolve_principal_id(
+                        cache,
+                        site_url,
+                        principal_name,
+                        principal_type,
+                        *create_group_if_missing,
+                    )
+                    .await?;
+                self.spo
+                    .add_library_role_assignment(site_url, &lib.id, principal_id, role_def.id)
+                    .await?;
+                Ok(ReversePayload::RemoveLibraryRoleAssignment {
+                    site_url: site_url.clone(),
+                    library_id: lib.id,
+                    principal_id,
+                    role_def_id: role_def.id,
+                })
+            }
+            StagingOp::RemoveLibraryRole {
+                site_url,
+                library_title,
+                principal_name,
+                principal_type,
+                role_name,
+            } => {
+                let lib = self
+                    .resolve_library_cached(cache, site_url, library_title)
+                    .await?;
+                let role_def = self
+                    .resolve_role_definition_cached(cache, site_url, role_name)
+                    .await?;
+                let principal_id = self
+                    .resolve_principal_id(cache, site_url, principal_name, principal_type, false)
+                    .await?;
+                self.spo
+                    .remove_library_role_assignment(site_url, &lib.id, principal_id, role_def.id)
+                    .await?;
+                Ok(ReversePayload::RestoreLibraryRoleAssignment {
+                    site_url: site_url.clone(),
+                    library_id: lib.id,
+                    principal_id,
+                    role_def_id: role_def.id,
+                })
+            }
             StagingOp::AssignSiteRole {
                 site_url,
                 group_title,
                 role_name,
             } => {
-                let grp = self.spo.resolve_group(site_url, group_title).await?;
-                let role_def = self.spo.resolve_role_definition(site_url, role_name).await?;
+                let grp = self
+                    .resolve_group_cached(cache, site_url, group_title)
+                    .await?;
+                let role_def = self
+                    .resolve_role_definition_cached(cache, site_url, role_name)
+                    .await?;
                 self.spo
                     .add_site_role_assignment(site_url, grp.id, role_def.id)
                     .await?;
@@ -1330,8 +1674,12 @@ impl TransactionExecutor {
                 group_title,
                 role_name,
             } => {
-                let grp = self.spo.resolve_group(site_url, group_title).await?;
-                let role_def = self.spo.resolve_role_definition(site_url, role_name).await?;
+                let grp = self
+                    .resolve_group_cached(cache, site_url, group_title)
+                    .await?;
+                let role_def = self
+                    .resolve_role_definition_cached(cache, site_url, role_name)
+                    .await?;
                 self.spo
                     .remove_site_role_assignment(site_url, grp.id, role_def.id)
                     .await?;
@@ -1487,6 +1835,7 @@ impl TransactionExecutor {
                 self.spo
                     .delete_document_library(site_url, library_id)
                     .await?;
+                cache.invalidate_library(site_url, library_title);
                 Ok(ReversePayload::NoOp {
                     reason: format!(
                         "Eliminación destructiva de biblioteca '{}' (no reversible desde SQLite)",
@@ -1501,6 +1850,7 @@ impl TransactionExecutor {
                 self.spo
                     .delete_folder(site_url, folder_server_relative_url)
                     .await?;
+                cache.invalidate_folder_tree(site_url, folder_server_relative_url);
                 Ok(ReversePayload::NoOp {
                     reason: format!(
                         "Eliminación destructiva de carpeta '{}' (no reversible desde SQLite)",
@@ -1528,6 +1878,7 @@ impl TransactionExecutor {
                 group_title,
             } => {
                 self.spo.delete_group(site_url, *group_id).await?;
+                cache.invalidate_group(site_url, group_title);
                 Ok(ReversePayload::NoOp {
                     reason: format!(
                         "Eliminación destructiva de grupo '{}' (no reversible desde SQLite)",
@@ -1772,6 +2123,67 @@ impl TransactionExecutor {
                 }
                 Ok(())
             }
+            ReversePayload::ResetLibraryInheritance {
+                site_url,
+                library_id,
+                had_unique_roles_before,
+            } => {
+                if !had_unique_roles_before {
+                    self.spo
+                        .reset_library_inheritance(site_url, library_id)
+                        .await?;
+                }
+                Ok(())
+            }
+            ReversePayload::RemoveLibraryRoleAssignment {
+                site_url,
+                library_id,
+                principal_id,
+                role_def_id,
+            } => {
+                self.spo
+                    .remove_library_role_assignment(site_url, library_id, *principal_id, *role_def_id)
+                    .await
+            }
+            ReversePayload::RestoreLibraryRoleAssignment {
+                site_url,
+                library_id,
+                principal_id,
+                role_def_id,
+            } => {
+                self.spo
+                    .add_library_role_assignment(site_url, library_id, *principal_id, *role_def_id)
+                    .await
+            }
+            ReversePayload::RestoreLibraryUniqueRoles {
+                site_url,
+                library_id,
+                had_unique_roles_before,
+                previous_assignments,
+            } => {
+                if *had_unique_roles_before {
+                    self.spo
+                        .break_library_inheritance(site_url, library_id, false, false)
+                        .await?;
+                    for entry in previous_assignments {
+                        for role_name in &entry.roles {
+                            if let Ok(role_def) =
+                                self.spo.resolve_role_definition(site_url, role_name).await
+                            {
+                                self.spo
+                                    .add_library_role_assignment(
+                                        site_url,
+                                        library_id,
+                                        entry.principal_id,
+                                        role_def.id,
+                                    )
+                                    .await?;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
             ReversePayload::RemoveSiteRoleAssignment {
                 site_url,
                 principal_id,
@@ -1854,6 +2266,17 @@ impl TransactionExecutor {
         op: &StagingOp,
         lang: Lang,
     ) -> VerificationResult {
+        let mut cache = TxLookupCache::default();
+        self.verify_single_op_with_retry_cached(&mut cache, op, lang)
+            .await
+    }
+
+    async fn verify_single_op_with_retry_cached(
+        &self,
+        cache: &mut TxLookupCache,
+        op: &StagingOp,
+        lang: Lang,
+    ) -> VerificationResult {
         const RETRY_DELAYS_MS: [u64; 3] = [0, 500, 1500];
         let mut last_res = VerificationResult {
             status: VerificationStatus::Failed,
@@ -1863,7 +2286,7 @@ impl TransactionExecutor {
             if attempt > 0 {
                 tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
             }
-            let res = self.verify_single_op(op, lang).await;
+            let res = self.verify_single_op_cached(cache, op, lang).await;
             if res.status != VerificationStatus::Failed {
                 return res;
             }
@@ -1874,11 +2297,14 @@ impl TransactionExecutor {
 
     async fn resolve_folder_server_relative_url(
         &self,
+        cache: &mut TxLookupCache,
         site_url: &str,
         library_title: &str,
         relative_folder_path: &str,
     ) -> Result<String> {
-        let lib = self.spo.resolve_library(site_url, library_title).await?;
+        let lib = self
+            .resolve_library_cached(cache, site_url, library_title)
+            .await?;
         let lib_root = lib.server_relative_url.trim_end_matches('/');
         let clean_rel = relative_folder_path.trim_matches('/');
         if clean_rel.is_empty() {
@@ -1890,6 +2316,16 @@ impl TransactionExecutor {
 
     /// Perform a single destination verification check for `op` against SharePoint Online.
     pub async fn verify_single_op(&self, op: &StagingOp, lang: Lang) -> VerificationResult {
+        let mut cache = TxLookupCache::default();
+        self.verify_single_op_cached(&mut cache, op, lang).await
+    }
+
+    async fn verify_single_op_cached(
+        &self,
+        cache: &mut TxLookupCache,
+        op: &StagingOp,
+        lang: Lang,
+    ) -> VerificationResult {
         let ok = |detail: String| VerificationResult {
             status: VerificationStatus::Verified,
             detail,
@@ -1908,7 +2344,7 @@ impl TransactionExecutor {
                 ..
             } => {
                 let target_gid = match self
-                    .resolve_target_group_id(site_url, *group_id, group_title)
+                    .resolve_target_group_id(cache, site_url, *group_id, group_title)
                     .await
                 {
                     Ok(gid) => gid,
@@ -1942,7 +2378,7 @@ impl TransactionExecutor {
                 ..
             } => {
                 let target_gid = match self
-                    .resolve_target_group_id(site_url, *group_id, group_title)
+                    .resolve_target_group_id(cache, site_url, *group_id, group_title)
                     .await
                 {
                     Ok(gid) => gid,
@@ -2066,8 +2502,7 @@ impl TransactionExecutor {
                     Err(e) => return fail(e.to_string()),
                 };
                 let resolved_role = self
-                    .spo
-                    .resolve_role_definition(site_url, role_name)
+                    .resolve_role_definition_cached(cache, site_url, role_name)
                     .await
                     .ok()
                     .map(|r| r.name);
@@ -2103,8 +2538,7 @@ impl TransactionExecutor {
                     Err(e) => return fail(e.to_string()),
                 };
                 let resolved_role = self
-                    .spo
-                    .resolve_role_definition(site_url, role_name)
+                    .resolve_role_definition_cached(cache, site_url, role_name)
                     .await
                     .ok()
                     .map(|r| r.name);
@@ -2175,7 +2609,12 @@ impl TransactionExecutor {
                 library_title,
                 relative_folder_path,
             } => match self
-                .resolve_folder_server_relative_url(site_url, library_title, relative_folder_path)
+                .resolve_folder_server_relative_url(
+                    cache,
+                    site_url,
+                    library_title,
+                    relative_folder_path,
+                )
                 .await
             {
                 Ok(srv_url) => match self.spo.folder_exists(site_url, &srv_url).await {
@@ -2253,7 +2692,12 @@ impl TransactionExecutor {
                 relative_folder_path,
                 ..
             } => match self
-                .resolve_folder_server_relative_url(site_url, library_title, relative_folder_path)
+                .resolve_folder_server_relative_url(
+                    cache,
+                    site_url,
+                    library_title,
+                    relative_folder_path,
+                )
                 .await
             {
                 Ok(srv_url) => match self.spo.folder_has_unique_roles(site_url, &srv_url).await {
@@ -2274,7 +2718,12 @@ impl TransactionExecutor {
                 library_title,
                 relative_folder_path,
             } => match self
-                .resolve_folder_server_relative_url(site_url, library_title, relative_folder_path)
+                .resolve_folder_server_relative_url(
+                    cache,
+                    site_url,
+                    library_title,
+                    relative_folder_path,
+                )
                 .await
             {
                 Ok(srv_url) => match self.spo.folder_has_unique_roles(site_url, &srv_url).await {
@@ -2299,15 +2748,19 @@ impl TransactionExecutor {
                 ..
             } => {
                 let srv_url = match self
-                    .resolve_folder_server_relative_url(site_url, library_title, relative_folder_path)
+                    .resolve_folder_server_relative_url(
+                    cache,
+                    site_url,
+                    library_title,
+                    relative_folder_path,
+                )
                     .await
                 {
                     Ok(u) => u,
                     Err(e) => return fail(e.to_string()),
                 };
                 let resolved_role = self
-                    .spo
-                    .resolve_role_definition(site_url, role_name)
+                    .resolve_role_definition_cached(cache, site_url, role_name)
                     .await
                     .ok()
                     .map(|r| r.name);
@@ -2356,15 +2809,19 @@ impl TransactionExecutor {
                 ..
             } => {
                 let srv_url = match self
-                    .resolve_folder_server_relative_url(site_url, library_title, relative_folder_path)
+                    .resolve_folder_server_relative_url(
+                    cache,
+                    site_url,
+                    library_title,
+                    relative_folder_path,
+                )
                     .await
                 {
                     Ok(u) => u,
                     Err(e) => return fail(e.to_string()),
                 };
                 let resolved_role = self
-                    .spo
-                    .resolve_role_definition(site_url, role_name)
+                    .resolve_role_definition_cached(cache, site_url, role_name)
                     .await
                     .ok()
                     .map(|r| r.name);
@@ -2397,6 +2854,181 @@ impl TransactionExecutor {
                                 Lang::En => format!(
                                     "Revocation confirmed: '{}' no longer has '{}' on '{}'",
                                     principal_name, role_name, srv_url
+                                ),
+                            })
+                        }
+                    }
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            StagingOp::BreakLibraryInheritance {
+                site_url,
+                library_title,
+                ..
+            } => match self
+                .resolve_library_cached(cache, site_url, library_title)
+                .await
+            {
+                Ok(lib) => match self.spo.library_has_unique_roles(site_url, &lib.id).await {
+                    Ok(true) => ok(match lang {
+                        Lang::Es => format!(
+                            "Herencia rota confirmada (HasUniqueRoleAssignments=true) en biblioteca '{}'",
+                            lib.title
+                        ),
+                        Lang::En => format!(
+                            "Broken inheritance confirmed (HasUniqueRoleAssignments=true) on library '{}'",
+                            lib.title
+                        ),
+                    }),
+                    Ok(false) => fail(match lang {
+                        Lang::Es => format!(
+                            "La biblioteca '{}' sigue heredando permisos del sitio",
+                            lib.title
+                        ),
+                        Lang::En => format!(
+                            "Library '{}' still inherits site permissions",
+                            lib.title
+                        ),
+                    }),
+                    Err(e) => fail(e.to_string()),
+                },
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::ResetLibraryInheritance {
+                site_url,
+                library_title,
+            } => match self
+                .resolve_library_cached(cache, site_url, library_title)
+                .await
+            {
+                Ok(lib) => match self.spo.library_has_unique_roles(site_url, &lib.id).await {
+                    Ok(false) => ok(match lang {
+                        Lang::Es => format!(
+                            "Herencia restaurada confirmada (HasUniqueRoleAssignments=false) en biblioteca '{}'",
+                            lib.title
+                        ),
+                        Lang::En => format!(
+                            "Restored inheritance confirmed (HasUniqueRoleAssignments=false) on library '{}'",
+                            lib.title
+                        ),
+                    }),
+                    Ok(true) => fail(match lang {
+                        Lang::Es => format!(
+                            "La biblioteca '{}' mantiene permisos únicos",
+                            lib.title
+                        ),
+                        Lang::En => format!(
+                            "Library '{}' still has unique permissions",
+                            lib.title
+                        ),
+                    }),
+                    Err(e) => fail(e.to_string()),
+                },
+                Err(e) => fail(e.to_string()),
+            },
+            StagingOp::AssignLibraryRole {
+                site_url,
+                library_title,
+                principal_name,
+                role_name,
+                ..
+            } => {
+                let lib = match self
+                    .resolve_library_cached(cache, site_url, library_title)
+                    .await
+                {
+                    Ok(l) => l,
+                    Err(e) => return fail(e.to_string()),
+                };
+                let resolved_role = self
+                    .resolve_role_definition_cached(cache, site_url, role_name)
+                    .await
+                    .ok()
+                    .map(|r| r.name);
+                match self.spo.get_library_role_assignments(site_url, &lib.id).await {
+                    Ok(assignments) => {
+                        let found = assignments.iter().any(|entry| {
+                            principal_matches(entry, principal_name)
+                                && entry
+                                    .roles
+                                    .iter()
+                                    .any(|r| role_matches(r, role_name, resolved_role.as_deref()))
+                        });
+                        if found {
+                            ok(match lang {
+                                Lang::Es => format!(
+                                    "Permiso '{}' para '{}' verificado en biblioteca '{}'",
+                                    role_name, principal_name, lib.title
+                                ),
+                                Lang::En => format!(
+                                    "Permission '{}' for '{}' verified on library '{}'",
+                                    role_name, principal_name, lib.title
+                                ),
+                            })
+                        } else {
+                            fail(match lang {
+                                Lang::Es => format!(
+                                    "No se encontró el permiso '{}' para '{}' en biblioteca '{}'",
+                                    role_name, principal_name, lib.title
+                                ),
+                                Lang::En => format!(
+                                    "Permission '{}' for '{}' not found on library '{}'",
+                                    role_name, principal_name, lib.title
+                                ),
+                            })
+                        }
+                    }
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            StagingOp::RemoveLibraryRole {
+                site_url,
+                library_title,
+                principal_name,
+                role_name,
+                ..
+            } => {
+                let lib = match self
+                    .resolve_library_cached(cache, site_url, library_title)
+                    .await
+                {
+                    Ok(l) => l,
+                    Err(e) => return fail(e.to_string()),
+                };
+                let resolved_role = self
+                    .resolve_role_definition_cached(cache, site_url, role_name)
+                    .await
+                    .ok()
+                    .map(|r| r.name);
+                match self.spo.get_library_role_assignments(site_url, &lib.id).await {
+                    Ok(assignments) => {
+                        let still_present = assignments.iter().any(|entry| {
+                            principal_matches(entry, principal_name)
+                                && entry
+                                    .roles
+                                    .iter()
+                                    .any(|r| role_matches(r, role_name, resolved_role.as_deref()))
+                        });
+                        if still_present {
+                            fail(match lang {
+                                Lang::Es => format!(
+                                    "El permiso '{}' para '{}' sigue asignado en biblioteca '{}'",
+                                    role_name, principal_name, lib.title
+                                ),
+                                Lang::En => format!(
+                                    "Permission '{}' for '{}' is still assigned on library '{}'",
+                                    role_name, principal_name, lib.title
+                                ),
+                            })
+                        } else {
+                            ok(match lang {
+                                Lang::Es => format!(
+                                    "Revocación confirmada: '{}' ya no tiene '{}' en biblioteca '{}'",
+                                    principal_name, role_name, lib.title
+                                ),
+                                Lang::En => format!(
+                                    "Revocation confirmed: '{}' no longer has '{}' on library '{}'",
+                                    principal_name, role_name, lib.title
                                 ),
                             })
                         }
@@ -2852,5 +3484,124 @@ mod tests {
         assert!(principal_matches(&entry, "equipo obra"));
         assert!(principal_matches(&entry, "abc"));
         assert!(!principal_matches(&entry, "Otro Grupo"));
+    }
+
+    #[test]
+    fn test_library_permission_ops_summary_and_reverse_roundtrip() {
+        let mut q = StagingQueue::new();
+        q.push(StagingOp::ResetLibraryInheritance {
+            site_url: "https://contoso.sharepoint.com/sites/Tgt".to_string(),
+            library_title: "Documentos".to_string(),
+        });
+        q.push(StagingOp::BreakLibraryInheritance {
+            site_url: "https://contoso.sharepoint.com/sites/Tgt".to_string(),
+            library_title: "Documentos".to_string(),
+            copy_parent_roles: false,
+            clear_subscopes: true,
+        });
+        q.push(StagingOp::AssignLibraryRole {
+            site_url: "https://contoso.sharepoint.com/sites/Tgt".to_string(),
+            library_title: "Documentos".to_string(),
+            principal_name: "Propietarios TGT".to_string(),
+            principal_type: "SharePointGroup".to_string(),
+            role_name: "Full Control".to_string(),
+            create_group_if_missing: true,
+        });
+        q.push(StagingOp::RemoveLibraryRole {
+            site_url: "https://contoso.sharepoint.com/sites/Tgt".to_string(),
+            library_title: "Documentos".to_string(),
+            principal_name: "admin@contoso.com".to_string(),
+            principal_type: "User".to_string(),
+            role_name: "Full Control".to_string(),
+        });
+        let summary = q.build_summary_for(Lang::En);
+        assert!(summary.contains("4 perm"), "unexpected summary: {summary}");
+
+        let rev = ReversePayload::RestoreLibraryUniqueRoles {
+            site_url: "https://contoso.sharepoint.com/sites/Tgt".to_string(),
+            library_id: "12345678-1234-1234-1234-1234567890ab".to_string(),
+            had_unique_roles_before: true,
+            previous_assignments: vec![],
+        };
+        let json = serde_json::to_string(&rev).unwrap();
+        let back: ReversePayload = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back, ReversePayload::RestoreLibraryUniqueRoles { .. }));
+    }
+
+    #[test]
+    fn test_tx_lookup_cache_invalidation() {
+        let mut cache = TxLookupCache::default();
+        let site = "https://contoso.sharepoint.com/sites/Tgt/";
+        let sk = TxLookupCache::site_key(site);
+        assert_eq!(sk, "https://contoso.sharepoint.com/sites/tgt");
+
+        let lib = SpoLibrary {
+            id: "lib-1".to_string(),
+            title: "Documentos".to_string(),
+            server_relative_url: "/sites/tgt/Shared Documents".to_string(),
+            item_count: 0,
+            is_default_documents: true,
+            exclude_from_offline_client: false,
+            views_total: 1,
+            views_hiding_shortcut: 0,
+            views_hiding_sync: 0,
+            shortcut_button_hidden: false,
+        };
+        cache.insert_library(site, "Documentos", &lib);
+        assert!(cache.libraries.contains_key(&(sk.clone(), "documentos".to_string())));
+
+        cache.confirmed_folders.insert(
+            (sk.clone(), "documentos".to_string(), "01. a".to_string()),
+            "/sites/tgt/Shared Documents/01. A".to_string(),
+        );
+        cache.confirmed_folders.insert(
+            (sk.clone(), "documentos".to_string(), "01. a/sub".to_string()),
+            "/sites/tgt/Shared Documents/01. A/Sub".to_string(),
+        );
+        cache.confirmed_folders.insert(
+            (sk.clone(), "documentos".to_string(), "02. b".to_string()),
+            "/sites/tgt/Shared Documents/02. B".to_string(),
+        );
+
+        // Deleting folder 01. A removes it and its child, keeping sibling 02. B
+        cache.invalidate_folder_tree(site, "/sites/tgt/Shared Documents/01. A");
+        assert_eq!(cache.confirmed_folders.len(), 1);
+        assert!(cache
+            .confirmed_folders
+            .contains_key(&(sk.clone(), "documentos".to_string(), "02. b".to_string())));
+
+        // Deleting library clears both library entry and remaining confirmed_folders
+        cache.invalidate_library(site, "Documentos");
+        assert!(!cache.libraries.contains_key(&(sk.clone(), "documentos".to_string())));
+        assert!(cache.confirmed_folders.is_empty());
+
+        let grp = SpoGroup {
+            id: 42,
+            title: "Equipo".to_string(),
+            description: String::new(),
+            owner_title: "Owner".to_string(),
+            kind: crate::models::GroupKind::Custom,
+            permission_levels: vec![],
+        };
+        cache.insert_group(site, &grp);
+        assert!(cache.groups.contains_key(&(sk.clone(), "equipo".to_string())));
+        cache.invalidate_group(site, "Equipo");
+        assert!(cache.groups.is_empty());
+
+        cache.role_defs.insert(
+            (sk.clone(), "read".to_string()),
+            SpoRoleDefinition {
+                id: 1,
+                name: "Read".to_string(),
+                description: String::new(),
+                order: 0,
+                role_type_kind: 2,
+                hidden: false,
+                base_permissions_high: 0,
+                base_permissions_low: 0,
+            },
+        );
+        cache.invalidate_role_defs_for_site(site);
+        assert!(cache.role_defs.is_empty());
     }
 }

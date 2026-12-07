@@ -434,6 +434,31 @@ pub enum StagingOp {
         library_title: String,
         relative_folder_path: String,
     },
+    BreakLibraryInheritance {
+        site_url: String,
+        library_title: String,
+        copy_parent_roles: bool,
+        clear_subscopes: bool,
+    },
+    ResetLibraryInheritance {
+        site_url: String,
+        library_title: String,
+    },
+    AssignLibraryRole {
+        site_url: String,
+        library_title: String,
+        principal_name: String,
+        principal_type: String,
+        role_name: String,
+        create_group_if_missing: bool,
+    },
+    RemoveLibraryRole {
+        site_url: String,
+        library_title: String,
+        principal_name: String,
+        principal_type: String,
+        role_name: String,
+    },
     // Site-level role assignment & Server-side copy
     AssignSiteRole {
         site_url: String,
@@ -517,6 +542,10 @@ impl StagingOp {
             StagingOp::AssignFolderRole { .. } => "ASSIGN_FOLDER_ROLE",
             StagingOp::RemoveFolderRole { .. } => "REMOVE_FOLDER_ROLE",
             StagingOp::ResetFolderInheritance { .. } => "RESET_INHERITANCE",
+            StagingOp::BreakLibraryInheritance { .. } => "BREAK_LIBRARY_INHERITANCE",
+            StagingOp::ResetLibraryInheritance { .. } => "RESET_LIBRARY_INHERITANCE",
+            StagingOp::AssignLibraryRole { .. } => "ASSIGN_LIBRARY_ROLE",
+            StagingOp::RemoveLibraryRole { .. } => "REMOVE_LIBRARY_ROLE",
             StagingOp::AssignSiteRole { .. } => "ASSIGN_SITE_ROLE",
             StagingOp::RemoveSiteRole { .. } => "REMOVE_SITE_ROLE",
             StagingOp::ServerSideCopy { .. } => "COPY_SERVER_SIDE_ITEM",
@@ -542,6 +571,10 @@ impl StagingOp {
             | StagingOp::AssignFolderRole { site_url, .. }
             | StagingOp::RemoveFolderRole { site_url, .. }
             | StagingOp::ResetFolderInheritance { site_url, .. }
+            | StagingOp::BreakLibraryInheritance { site_url, .. }
+            | StagingOp::ResetLibraryInheritance { site_url, .. }
+            | StagingOp::AssignLibraryRole { site_url, .. }
+            | StagingOp::RemoveLibraryRole { site_url, .. }
             | StagingOp::AssignSiteRole { site_url, .. }
             | StagingOp::RemoveSiteRole { site_url, .. }
             | StagingOp::SetSiteOfflineSync { site_url, .. }
@@ -751,6 +784,76 @@ impl StagingOp {
             ) => format!(
                 "[Inherit] Restore parent inheritance on '{}/{}'",
                 library_title, relative_folder_path
+            ),
+            (
+                StagingOp::BreakLibraryInheritance { library_title, .. },
+                Lang::Es,
+            ) => format!("[Herencia Bib] Romper herencia en '{}'", library_title),
+            (
+                StagingOp::BreakLibraryInheritance { library_title, .. },
+                Lang::En,
+            ) => format!("[Lib Inherit] Break inheritance on '{}'", library_title),
+            (
+                StagingOp::ResetLibraryInheritance { library_title, .. },
+                Lang::Es,
+            ) => format!(
+                "[Herencia Bib] Restaurar herencia del sitio en '{}'",
+                library_title
+            ),
+            (
+                StagingOp::ResetLibraryInheritance { library_title, .. },
+                Lang::En,
+            ) => format!(
+                "[Lib Inherit] Restore site inheritance on '{}'",
+                library_title
+            ),
+            (
+                StagingOp::AssignLibraryRole {
+                    library_title,
+                    principal_name,
+                    role_name,
+                    ..
+                },
+                Lang::Es,
+            ) => format!(
+                "[+Rol Bib] '{}' -> '{}' en '{}'",
+                principal_name, role_name, library_title
+            ),
+            (
+                StagingOp::AssignLibraryRole {
+                    library_title,
+                    principal_name,
+                    role_name,
+                    ..
+                },
+                Lang::En,
+            ) => format!(
+                "[+Lib Role] '{}' -> '{}' on '{}'",
+                principal_name, role_name, library_title
+            ),
+            (
+                StagingOp::RemoveLibraryRole {
+                    library_title,
+                    principal_name,
+                    role_name,
+                    ..
+                },
+                Lang::Es,
+            ) => format!(
+                "[-Rol Bib] Quitar '{}' a '{}' en '{}'",
+                role_name, principal_name, library_title
+            ),
+            (
+                StagingOp::RemoveLibraryRole {
+                    library_title,
+                    principal_name,
+                    role_name,
+                    ..
+                },
+                Lang::En,
+            ) => format!(
+                "[-Lib Role] Revoke '{}' from '{}' on '{}'",
+                role_name, principal_name, library_title
             ),
             (
                 StagingOp::AssignSiteRole {
@@ -1056,6 +1159,30 @@ pub enum ReversePayload {
         had_unique_roles_before: bool,
         #[serde(default)]
         previous_assignments: Vec<FolderPermissionEntry>,
+    },
+    ResetLibraryInheritance {
+        site_url: String,
+        library_id: String,
+        had_unique_roles_before: bool,
+    },
+    RestoreLibraryUniqueRoles {
+        site_url: String,
+        library_id: String,
+        had_unique_roles_before: bool,
+        #[serde(default)]
+        previous_assignments: Vec<FolderPermissionEntry>,
+    },
+    RemoveLibraryRoleAssignment {
+        site_url: String,
+        library_id: String,
+        principal_id: i64,
+        role_def_id: i64,
+    },
+    RestoreLibraryRoleAssignment {
+        site_url: String,
+        library_id: String,
+        principal_id: i64,
+        role_def_id: i64,
     },
     RemoveSiteRoleAssignment {
         site_url: String,
