@@ -170,19 +170,26 @@ impl StagingQueue {
             StagingOp::SetLibraryOfflineSync {
                 site_url,
                 library_id,
+                library_title,
                 exclude_from_offline_client,
                 ..
             } => {
                 let target_site = site_url.trim_end_matches('/');
+                let has_lib_id = !library_id.trim().is_empty();
                 if let Some(pos) = self.ops.iter().position(|existing| {
                     matches!(
                         existing,
                         StagingOp::SetLibraryOfflineSync {
                             site_url: s,
                             library_id: id,
+                            library_title: title,
                             ..
                         } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
-                            && id.eq_ignore_ascii_case(library_id)
+                            && if has_lib_id && !id.trim().is_empty() {
+                                id.eq_ignore_ascii_case(library_id)
+                            } else {
+                                title.eq_ignore_ascii_case(library_title)
+                            }
                     )
                 }) {
                     if let StagingOp::SetLibraryOfflineSync {
@@ -200,19 +207,25 @@ impl StagingQueue {
             StagingOp::SetLibraryOneDriveShortcuts {
                 site_url,
                 library_id,
+                library_title,
                 hide_shortcut_button,
-                ..
             } => {
                 let target_site = site_url.trim_end_matches('/');
+                let has_lib_id = !library_id.trim().is_empty();
                 if let Some(pos) = self.ops.iter().position(|existing| {
                     matches!(
                         existing,
                         StagingOp::SetLibraryOneDriveShortcuts {
                             site_url: s,
                             library_id: id,
+                            library_title: title,
                             ..
                         } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
-                            && id.eq_ignore_ascii_case(library_id)
+                            && if has_lib_id && !id.trim().is_empty() {
+                                id.eq_ignore_ascii_case(library_id)
+                            } else {
+                                title.eq_ignore_ascii_case(library_title)
+                            }
                     )
                 }) {
                     if let StagingOp::SetLibraryOneDriveShortcuts {
@@ -1946,16 +1959,23 @@ impl TransactionExecutor {
                 exclude_from_offline_client,
                 apply_view_formatting,
             } => {
+                let resolved_lib_id = if library_id.trim().is_empty() {
+                    self.resolve_library_cached(cache, site_url, library_title)
+                        .await?
+                        .id
+                } else {
+                    library_id.clone()
+                };
                 let prev_exclude = self
                     .spo
-                    .get_library_offline_sync(site_url, library_id)
+                    .get_library_offline_sync(site_url, &resolved_lib_id)
                     .await?;
                 let mut changed_exclude = false;
                 if prev_exclude != *exclude_from_offline_client {
                     self.spo
                         .set_library_offline_sync(
                             site_url,
-                            library_id,
+                            &resolved_lib_id,
                             *exclude_from_offline_client,
                         )
                         .await?;
@@ -1965,7 +1985,7 @@ impl TransactionExecutor {
                     self.spo
                         .apply_library_sync_view_formatting(
                             site_url,
-                            library_id,
+                            &resolved_lib_id,
                             *exclude_from_offline_client,
                         )
                         .await?
@@ -1973,7 +1993,7 @@ impl TransactionExecutor {
                     self.spo
                         .apply_library_sync_button_view_formatting(
                             site_url,
-                            library_id,
+                            &resolved_lib_id,
                             *exclude_from_offline_client,
                         )
                         .await?
@@ -1988,7 +2008,7 @@ impl TransactionExecutor {
                 }
                 Ok(ReversePayload::RestoreLibraryOfflineSync {
                     site_url: site_url.clone(),
-                    library_id: library_id.clone(),
+                    library_id: resolved_lib_id,
                     previous_exclude_from_offline_client: prev_exclude,
                     restore_exclude_flag: changed_exclude,
                     previous_view_formatters: view_backups,
@@ -2000,11 +2020,18 @@ impl TransactionExecutor {
                 library_title,
                 hide_shortcut_button,
             } => {
+                let resolved_lib_id = if library_id.trim().is_empty() {
+                    self.resolve_library_cached(cache, site_url, library_title)
+                        .await?
+                        .id
+                } else {
+                    library_id.clone()
+                };
                 let view_backups = self
                     .spo
                     .apply_library_shortcut_view_formatting(
                         site_url,
-                        library_id,
+                        &resolved_lib_id,
                         *hide_shortcut_button,
                     )
                     .await?;
@@ -2018,7 +2045,7 @@ impl TransactionExecutor {
                 }
                 Ok(ReversePayload::RestoreLibraryOneDriveShortcuts {
                     site_url: site_url.clone(),
-                    library_id: library_id.clone(),
+                    library_id: resolved_lib_id,
                     previous_view_formatters: view_backups,
                 })
             }
@@ -3292,60 +3319,100 @@ impl TransactionExecutor {
                 library_title,
                 exclude_from_offline_client,
                 ..
-            } => match self.spo.get_library_offline_sync(site_url, library_id).await {
-                Ok(actual) if actual == *exclude_from_offline_client => ok(match lang {
-                    Lang::Es => format!("Biblioteca '{}': ExcludeFromOfflineClient={} verificado", library_title, actual),
-                    Lang::En => format!("Library '{}': ExcludeFromOfflineClient={} verified", library_title, actual),
-                }),
-                Ok(actual) => fail(match lang {
-                    Lang::Es => format!(
-                        "Biblioteca '{}': se esperaba ExcludeFromOfflineClient={}, pero es {}",
-                        library_title, exclude_from_offline_client, actual
-                    ),
-                    Lang::En => format!(
-                        "Library '{}': expected ExcludeFromOfflineClient={}, got {}",
-                        library_title, exclude_from_offline_client, actual
-                    ),
-                }),
-                Err(e) => fail(e.to_string()),
-            },
+            } => {
+                let resolved_lib_id = if library_id.trim().is_empty() {
+                    match self
+                        .resolve_library_cached(cache, site_url, library_title)
+                        .await
+                    {
+                        Ok(lib) => lib.id,
+                        Err(e) => return fail(e.to_string()),
+                    }
+                } else {
+                    library_id.clone()
+                };
+                match self
+                    .spo
+                    .get_library_offline_sync(site_url, &resolved_lib_id)
+                    .await
+                {
+                    Ok(actual) if actual == *exclude_from_offline_client => ok(match lang {
+                        Lang::Es => format!(
+                            "Biblioteca '{}': ExcludeFromOfflineClient={} verificado",
+                            library_title, actual
+                        ),
+                        Lang::En => format!(
+                            "Library '{}': ExcludeFromOfflineClient={} verified",
+                            library_title, actual
+                        ),
+                    }),
+                    Ok(actual) => fail(match lang {
+                        Lang::Es => format!(
+                            "Biblioteca '{}': se esperaba ExcludeFromOfflineClient={}, pero es {}",
+                            library_title, exclude_from_offline_client, actual
+                        ),
+                        Lang::En => format!(
+                            "Library '{}': expected ExcludeFromOfflineClient={}, got {}",
+                            library_title, exclude_from_offline_client, actual
+                        ),
+                    }),
+                    Err(e) => fail(e.to_string()),
+                }
+            }
             StagingOp::SetLibraryOneDriveShortcuts {
                 site_url,
                 library_id,
                 library_title,
                 hide_shortcut_button,
-            } => match self.spo.get_library_views(site_url, library_id).await {
-                Ok(views) => {
-                    let all_match = views.iter().all(|v| {
-                        SpoClient::view_formatter_hides_shortcut(v.custom_formatter.as_deref())
-                            == *hide_shortcut_button
-                    });
-                    if all_match {
-                        ok(match lang {
-                            Lang::Es => format!(
-                                "Biblioteca '{}': accesos directos OneDrive (ocultos={}) verificados en {} vista(s)",
-                                library_title, hide_shortcut_button, views.len()
-                            ),
-                            Lang::En => format!(
-                                "Library '{}': OneDrive shortcuts (hidden={}) verified across {} view(s)",
-                                library_title, hide_shortcut_button, views.len()
-                            ),
-                        })
-                    } else {
-                        fail(match lang {
-                            Lang::Es => format!(
-                                "Biblioteca '{}': algunas vistas no reflejan hide_shortcut_button={}",
-                                library_title, hide_shortcut_button
-                            ),
-                            Lang::En => format!(
-                                "Library '{}': some views do not reflect hide_shortcut_button={}",
-                                library_title, hide_shortcut_button
-                            ),
-                        })
+            } => {
+                let resolved_lib_id = if library_id.trim().is_empty() {
+                    match self
+                        .resolve_library_cached(cache, site_url, library_title)
+                        .await
+                    {
+                        Ok(lib) => lib.id,
+                        Err(e) => return fail(e.to_string()),
                     }
+                } else {
+                    library_id.clone()
+                };
+                match self
+                    .spo
+                    .get_library_views(site_url, &resolved_lib_id)
+                    .await
+                {
+                    Ok(views) => {
+                        let all_match = views.iter().all(|v| {
+                            SpoClient::view_formatter_hides_shortcut(v.custom_formatter.as_deref())
+                                == *hide_shortcut_button
+                        });
+                        if all_match {
+                            ok(match lang {
+                                Lang::Es => format!(
+                                    "Biblioteca '{}': accesos directos OneDrive (ocultos={}) verificados en {} vista(s)",
+                                    library_title, hide_shortcut_button, views.len()
+                                ),
+                                Lang::En => format!(
+                                    "Library '{}': OneDrive shortcuts (hidden={}) verified across {} view(s)",
+                                    library_title, hide_shortcut_button, views.len()
+                                ),
+                            })
+                        } else {
+                            fail(match lang {
+                                Lang::Es => format!(
+                                    "Biblioteca '{}': algunas vistas no reflejan hide_shortcut_button={}",
+                                    library_title, hide_shortcut_button
+                                ),
+                                Lang::En => format!(
+                                    "Library '{}': some views do not reflect hide_shortcut_button={}",
+                                    library_title, hide_shortcut_button
+                                ),
+                            })
+                        }
+                    }
+                    Err(e) => fail(e.to_string()),
                 }
-                Err(e) => fail(e.to_string()),
-            },
+            }
             StagingOp::SetSiteAdmin {
                 site_url,
                 user_identifier,
@@ -3607,6 +3674,63 @@ mod tests {
         });
         assert!(q.is_empty());
         assert_eq!(q.library_shortcut_staging_state(site, lib_id), None);
+    }
+
+    #[test]
+    fn test_staging_queue_library_sync_and_shortcuts_with_empty_library_id() {
+        let mut q = StagingQueue::new();
+        let site = "https://contoso.sharepoint.com/sites/Destino";
+
+        // Two newly created libraries with empty library_id must stay separate by library_title
+        q.push(StagingOp::SetLibraryOfflineSync {
+            site_url: site.to_string(),
+            library_id: String::new(),
+            library_title: "Planos".to_string(),
+            exclude_from_offline_client: true,
+            apply_view_formatting: false,
+        });
+        q.push(StagingOp::SetLibraryOfflineSync {
+            site_url: site.to_string(),
+            library_id: String::new(),
+            library_title: "Contratos".to_string(),
+            exclude_from_offline_client: true,
+            apply_view_formatting: false,
+        });
+        q.push(StagingOp::SetLibraryOneDriveShortcuts {
+            site_url: site.to_string(),
+            library_id: String::new(),
+            library_title: "Planos".to_string(),
+            hide_shortcut_button: true,
+        });
+        q.push(StagingOp::SetLibraryOneDriveShortcuts {
+            site_url: site.to_string(),
+            library_id: String::new(),
+            library_title: "Contratos".to_string(),
+            hide_shortcut_button: true,
+        });
+        assert_eq!(q.len(), 4);
+
+        // Opposing toggle for "Planos" (case-insensitive) neutralizes only "Planos"
+        q.push(StagingOp::SetLibraryOfflineSync {
+            site_url: site.to_string(),
+            library_id: String::new(),
+            library_title: "planos".to_string(),
+            exclude_from_offline_client: false,
+            apply_view_formatting: false,
+        });
+        q.push(StagingOp::SetLibraryOneDriveShortcuts {
+            site_url: site.to_string(),
+            library_id: String::new(),
+            library_title: "PLANOS".to_string(),
+            hide_shortcut_button: false,
+        });
+        assert_eq!(q.len(), 2);
+        assert!(q.ops.iter().all(|op| matches!(
+            op,
+            StagingOp::SetLibraryOfflineSync { library_title, .. }
+            | StagingOp::SetLibraryOneDriveShortcuts { library_title, .. }
+            if library_title == "Contratos"
+        )));
     }
 
     #[test]

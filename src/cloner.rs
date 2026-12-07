@@ -1,7 +1,7 @@
 use crate::api::spo::SpoClient;
 use crate::api::spo_folders::role_names_equivalent;
 use crate::models::{
-    CloneConfig, CloneMode, FolderPermissionEntry, GroupKind, SpoFolder, SpoGroup,
+    CloneConfig, CloneMode, FolderPermissionEntry, GroupKind, SpoFolder, SpoGroup, SpoLibrary,
     SpoRoleDefinition, SpoUser, StagingOp,
 };
 use crate::staging::StagingQueue;
@@ -339,6 +339,82 @@ pub(crate) fn stage_destructive_group_cleanup(
     }
 
     deleted_tgt_group_titles
+}
+
+pub(crate) fn stage_destructive_site_offline_sync(
+    tgt_url: &str,
+    tgt_site_title: &str,
+    src_exclude: bool,
+    tgt_exclude: bool,
+    queue: &mut StagingQueue,
+) {
+    if src_exclude != tgt_exclude {
+        queue.push(StagingOp::SetSiteOfflineSync {
+            site_url: tgt_url.to_string(),
+            site_title: tgt_site_title.to_string(),
+            exclude_from_offline_client: src_exclude,
+        });
+    }
+}
+
+pub(crate) fn stage_destructive_library_sync_and_shortcuts(
+    tgt_url: &str,
+    src_lib: &SpoLibrary,
+    tgt_lib: Option<&SpoLibrary>,
+    tgt_lib_title: &str,
+    queue: &mut StagingQueue,
+) {
+    let desired_exclude = src_lib.exclude_from_offline_client;
+    let desired_hide_shortcut = src_lib.shortcut_button_hidden;
+
+    if let Some(tlib) = tgt_lib {
+        let sync_views_differ = if desired_exclude {
+            tlib.views_total > 0 && tlib.views_hiding_sync < tlib.views_total
+        } else {
+            tlib.views_hiding_sync > 0
+        };
+        if tlib.exclude_from_offline_client != desired_exclude || sync_views_differ {
+            queue.push(StagingOp::SetLibraryOfflineSync {
+                site_url: tgt_url.to_string(),
+                library_id: tlib.id.clone(),
+                library_title: tgt_lib_title.to_string(),
+                exclude_from_offline_client: desired_exclude,
+                apply_view_formatting: false,
+            });
+        }
+
+        let shortcut_views_differ = if desired_hide_shortcut {
+            tlib.views_total > 0 && !tlib.shortcut_button_hidden
+        } else {
+            tlib.views_hiding_shortcut > 0
+        };
+        if shortcut_views_differ {
+            queue.push(StagingOp::SetLibraryOneDriveShortcuts {
+                site_url: tgt_url.to_string(),
+                library_id: tlib.id.clone(),
+                library_title: tgt_lib_title.to_string(),
+                hide_shortcut_button: desired_hide_shortcut,
+            });
+        }
+    } else {
+        if desired_exclude {
+            queue.push(StagingOp::SetLibraryOfflineSync {
+                site_url: tgt_url.to_string(),
+                library_id: String::new(),
+                library_title: tgt_lib_title.to_string(),
+                exclude_from_offline_client: true,
+                apply_view_formatting: false,
+            });
+        }
+        if desired_hide_shortcut {
+            queue.push(StagingOp::SetLibraryOneDriveShortcuts {
+                site_url: tgt_url.to_string(),
+                library_id: String::new(),
+                library_title: tgt_lib_title.to_string(),
+                hide_shortcut_button: true,
+            });
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -738,8 +814,8 @@ impl SiteClonerEngine {
 
         let src_groups = self.spo.get_site_groups(src_url).await?;
         let tgt_groups = self.spo.get_site_groups(tgt_url).await?;
-        let src_libs = self.spo.get_document_libraries(src_url).await?;
-        let tgt_libs = self.spo.get_document_libraries(tgt_url).await?;
+        let mut src_libs = self.spo.get_document_libraries(src_url).await?;
+        let mut tgt_libs = self.spo.get_document_libraries(tgt_url).await?;
         let (src_m365_res, tgt_m365_res, src_title_res, tgt_current_user_res) = tokio::join!(
             self.spo.get_site_m365_group_id(src_url),
             self.spo.get_site_m365_group_id(tgt_url),
@@ -757,6 +833,21 @@ impl SiteClonerEngine {
         let mut deleted_tgt_lib_ids: HashSet<String> = HashSet::new();
         let mut deleted_tgt_group_titles: HashSet<String> = HashSet::new();
         let base_sub_clean = cfg.target_base_folder.trim_matches('/');
+
+        let (src_web_sync, tgt_web_sync) =
+            if cfg.mode == CloneMode::Destructive && base_sub_clean.is_empty() {
+                let (pop_src, pop_tgt, src_ws, tgt_ws) = tokio::join!(
+                    self.spo.populate_libraries_shortcut_status(src_url, src_libs),
+                    self.spo.populate_libraries_shortcut_status(tgt_url, tgt_libs),
+                    self.spo.get_web_offline_sync(src_url),
+                    self.spo.get_web_offline_sync(tgt_url)
+                );
+                src_libs = pop_src;
+                tgt_libs = pop_tgt;
+                (src_ws.ok(), tgt_ws.ok())
+            } else {
+                (None, None)
+            };
 
         // Step 0 (Destructive Mode only): Clean target groups/members and target libraries/folders/files
         if cfg.mode == CloneMode::Destructive {
@@ -990,6 +1081,25 @@ impl SiteClonerEngine {
             );
         }
 
+        if cfg.mode == CloneMode::Destructive && base_sub_clean.is_empty() {
+            if let (Some((_, src_exclude)), Some((tgt_title, tgt_exclude))) =
+                (src_web_sync, tgt_web_sync)
+            {
+                let tgt_title_display = if tgt_title.trim().is_empty() {
+                    tgt_url
+                } else {
+                    tgt_title.trim()
+                };
+                stage_destructive_site_offline_sync(
+                    tgt_url,
+                    tgt_title_display,
+                    src_exclude,
+                    tgt_exclude,
+                    &mut queue,
+                );
+            }
+        }
+
         // Step 2: Document Libraries & Server-Side Copy of Folders and Files
         let tgt_default_lib = tgt_libs
             .iter()
@@ -1040,6 +1150,16 @@ impl SiteClonerEngine {
             };
 
             let base_sub = cfg.target_base_folder.trim_matches('/');
+            if cfg.mode == CloneMode::Destructive && base_sub.is_empty() {
+                stage_destructive_library_sync_and_shortcuts(
+                    tgt_url,
+                    src_lib,
+                    mapped_tgt_lib,
+                    &tgt_lib_title,
+                    &mut queue,
+                );
+            }
+
             let effective_tgt_root = if base_sub.is_empty() {
                 tgt_lib_root_url.trim_end_matches('/').to_string()
             } else {
@@ -2166,6 +2286,205 @@ mod tests {
             &q_add.ops[0],
             StagingOp::SetSiteAdmin { user_identifier, is_site_admin: true, .. }
             if user_identifier == "alice@contoso.com"
+        ));
+    }
+
+    fn make_lib(
+        id: &str,
+        title: &str,
+        exclude_from_offline_client: bool,
+        views_total: usize,
+        views_hiding_sync: usize,
+        views_hiding_shortcut: usize,
+    ) -> SpoLibrary {
+        SpoLibrary {
+            id: id.to_string(),
+            title: title.to_string(),
+            server_relative_url: format!("/sites/Test/{}", title),
+            item_count: 0,
+            is_default_documents: title.eq_ignore_ascii_case("Documents")
+                || title.eq_ignore_ascii_case("Documentos"),
+            exclude_from_offline_client,
+            views_total,
+            views_hiding_shortcut,
+            views_hiding_sync,
+            shortcut_button_hidden: views_total > 0 && views_hiding_shortcut == views_total,
+        }
+    }
+
+    #[test]
+    fn test_stage_destructive_site_offline_sync() {
+        let tgt_url = "https://contoso.sharepoint.com/sites/Tgt";
+
+        let mut q_same = StagingQueue::new();
+        stage_destructive_site_offline_sync(tgt_url, "Target", true, true, &mut q_same);
+        assert!(q_same.is_empty());
+
+        let mut q_disable = StagingQueue::new();
+        stage_destructive_site_offline_sync(tgt_url, "Target", true, false, &mut q_disable);
+        assert_eq!(q_disable.len(), 1);
+        assert!(matches!(
+            &q_disable.ops[0],
+            StagingOp::SetSiteOfflineSync {
+                exclude_from_offline_client: true,
+                site_title,
+                ..
+            } if site_title == "Target"
+        ));
+
+        let mut q_enable = StagingQueue::new();
+        stage_destructive_site_offline_sync(tgt_url, "Target", false, true, &mut q_enable);
+        assert_eq!(q_enable.len(), 1);
+        assert!(matches!(
+            &q_enable.ops[0],
+            StagingOp::SetSiteOfflineSync {
+                exclude_from_offline_client: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn test_stage_destructive_library_sync_and_shortcuts_surviving_target() {
+        let tgt_url = "https://contoso.sharepoint.com/sites/Tgt";
+
+        // 1. Source disables both sync and shortcuts; target has both enabled -> stages both ops
+        let src_disabled = make_lib("src-1", "Documents", true, 2, 2, 2);
+        let tgt_enabled = make_lib("tgt-1", "Documentos", false, 2, 0, 0);
+        let mut q1 = StagingQueue::new();
+        stage_destructive_library_sync_and_shortcuts(
+            tgt_url,
+            &src_disabled,
+            Some(&tgt_enabled),
+            "Documentos",
+            &mut q1,
+        );
+        assert_eq!(q1.len(), 2);
+        assert!(matches!(
+            &q1.ops[0],
+            StagingOp::SetLibraryOfflineSync {
+                library_id,
+                library_title,
+                exclude_from_offline_client: true,
+                apply_view_formatting: false,
+                ..
+            } if library_id == "tgt-1" && library_title == "Documentos"
+        ));
+        assert!(matches!(
+            &q1.ops[1],
+            StagingOp::SetLibraryOneDriveShortcuts {
+                library_id,
+                library_title,
+                hide_shortcut_button: true,
+                ..
+            } if library_id == "tgt-1" && library_title == "Documentos"
+        ));
+
+        // 2. Source enables both; target has both disabled -> stages both re-enable ops
+        let src_enabled = make_lib("src-1", "Documents", false, 2, 0, 0);
+        let tgt_disabled = make_lib("tgt-1", "Documentos", true, 2, 2, 2);
+        let mut q2 = StagingQueue::new();
+        stage_destructive_library_sync_and_shortcuts(
+            tgt_url,
+            &src_enabled,
+            Some(&tgt_disabled),
+            "Documentos",
+            &mut q2,
+        );
+        assert_eq!(q2.len(), 2);
+        assert!(matches!(
+            &q2.ops[0],
+            StagingOp::SetLibraryOfflineSync {
+                exclude_from_offline_client: false,
+                apply_view_formatting: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &q2.ops[1],
+            StagingOp::SetLibraryOneDriveShortcuts {
+                hide_shortcut_button: false,
+                ..
+            }
+        ));
+
+        // 3. Partial sync-view mismatch on target (flag matches, but 1 of 2 views still hides sync)
+        let tgt_partial_views = make_lib("tgt-1", "Documentos", false, 2, 1, 0);
+        let mut q3 = StagingQueue::new();
+        stage_destructive_library_sync_and_shortcuts(
+            tgt_url,
+            &src_enabled,
+            Some(&tgt_partial_views),
+            "Documentos",
+            &mut q3,
+        );
+        assert_eq!(q3.len(), 1);
+        assert!(matches!(
+            &q3.ops[0],
+            StagingOp::SetLibraryOfflineSync {
+                exclude_from_offline_client: false,
+                apply_view_formatting: false,
+                ..
+            }
+        ));
+
+        // 4. Matching states -> no-op
+        let mut q4 = StagingQueue::new();
+        stage_destructive_library_sync_and_shortcuts(
+            tgt_url,
+            &src_disabled,
+            Some(&tgt_disabled),
+            "Documentos",
+            &mut q4,
+        );
+        assert!(q4.is_empty());
+    }
+
+    #[test]
+    fn test_stage_destructive_library_sync_and_shortcuts_new_library() {
+        let tgt_url = "https://contoso.sharepoint.com/sites/Tgt";
+
+        // Newly created library with defaults enabled in source -> nothing staged
+        let src_default = make_lib("src-2", "Planos", false, 1, 0, 0);
+        let mut q_default = StagingQueue::new();
+        stage_destructive_library_sync_and_shortcuts(
+            tgt_url,
+            &src_default,
+            None,
+            "Planos",
+            &mut q_default,
+        );
+        assert!(q_default.is_empty());
+
+        // Newly created library with both disabled in source -> staged with empty library_id
+        let src_locked = make_lib("src-3", "Confidencial", true, 1, 1, 1);
+        let mut q_locked = StagingQueue::new();
+        stage_destructive_library_sync_and_shortcuts(
+            tgt_url,
+            &src_locked,
+            None,
+            "Confidencial",
+            &mut q_locked,
+        );
+        assert_eq!(q_locked.len(), 2);
+        assert!(matches!(
+            &q_locked.ops[0],
+            StagingOp::SetLibraryOfflineSync {
+                library_id,
+                library_title,
+                exclude_from_offline_client: true,
+                apply_view_formatting: false,
+                ..
+            } if library_id.is_empty() && library_title == "Confidencial"
+        ));
+        assert!(matches!(
+            &q_locked.ops[1],
+            StagingOp::SetLibraryOneDriveShortcuts {
+                library_id,
+                library_title,
+                hide_shortcut_button: true,
+                ..
+            } if library_id.is_empty() && library_title == "Confidencial"
         ));
     }
 }
