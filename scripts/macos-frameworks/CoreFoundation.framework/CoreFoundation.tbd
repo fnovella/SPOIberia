@@ -16,6 +16,6 @@ exports:
                        _CFBooleanGetValue, _CFBooleanGetTypeID, _kCFBooleanTrue, _kCFBooleanFalse,
                        _CFDataGetBytePtr, _CFDataGetLength, _CFDataCreate,
                        _CFErrorGetCode, _CFErrorCopyDescription,
-                       _CFTimeZoneCopySystem, _CFTimeZoneGetName,
+                       _CFTimeZoneCopySystem, _CFTimeZoneGetName, _CFTimeZoneResetSystem,
                        _CFURLCreateWithFileSystemPath, _CFURLCreateWithString ]
 ...
