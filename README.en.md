@@ -35,10 +35,11 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
   3. Replicates *top-down* **unique permissions (broken inheritance)** at folder level (and library level `SP.List` in destructive mode) to the equivalent target groups and users, with cross-language resolution of built-in permission levels (*Restricted View*/*Vista restringida*, *View Only*/*Solo ver*, etc.).
   4. **Live execution log, post-step destination verification, total elapsed time & `.log` export**: automatically verifies each step on the target site and reports total duration (`Total Duration` / `total_duration_ms`) in the TUI modal (via `L`, exportable with `e`), completion summary, CLI output, and `--log-file`.
 
-### SharePoint Offline Sync & OneDrive Shortcuts Control
-- Managed as two independent suboptions within the same TUI menu (`o` / `O`) and CLI (`spoiberia sync`):
+### SharePoint Offline Sync, OneDrive Shortcuts & Member Sharing Control
+- Managed across TUI menus (`o` / `O`) and CLI (`spoiberia sync` / `spoiberia sharing`):
   1. **SharePoint Sync (`sharepoint`)**: toggles `ExcludeFromOfflineClient` via SharePoint Online REST API at both **Site (`SP.Web`)** and **Document Library (`SP.List`)** levels (with recursive subsite support via `--include-subsites`) plus `sync` / `syncCommand` keys in `CustomFormatter`.
   2. **OneDrive Shortcuts (`onedrive`)**: hides or restores only the *"Add shortcut to OneDrive"* keys (`addShortcut`, `addShortcutToOneDriveCommand`) via **JSON View Formatting (`commandBarProps`)** on public library views (`CustomFormatter` on `SP.View`) without affecting the rest of the tenant or blocking file downloads.
+  3. **Member Sharing (`MembersCanShare`)**: toggles **Site-level (`SP.Web.MembersCanShare`)** member sharing (with recursive subsite support via `--include-subsites`) to block or allow members from sharing files and folders, restricting sharing to Owners and *Site Collection Administrators* (`spoiberia sharing` / alias `share` in CLI and the site-level `[O]` menu in TUI).
 - Records previous flags and exact `CustomFormatter` backups in SQLite for full **LIFO Rollback**.
 
 ### Other: Storage Metrics, User Permissions & Recycle Bin
@@ -66,10 +67,10 @@ spoiberia
   ```
 
 ### Main TUI Keyboard Shortcuts
-- **Global**: `q` (Quit), `?` (Help), `A` (**Apply Staging queue**), `1`/`2`/`3`/`4`/`5` (Switch site tabs), `O` (Open SharePoint Sync / OneDrive Shortcuts menu for site + all libraries).
+- **Global**: `q` (Quit), `?` (Help), `A` (**Apply Staging queue**), `1`/`2`/`3`/`4`/`5` (Switch site tabs), `O` (Open SharePoint Sync / OneDrive Shortcuts / Member Sharing `MembersCanShare` menu for site + all libraries).
 - **Site Selector**: `↑`/`↓` (Navigate), `Enter` (Open site), `/` (Local filter), `s` (Search tenant), `u` (Open manual URL), `c` (Set as Clone Source).
 - **Tab 1 (Groups & Users)**: `Tab`/`←`/`→` (Switch pane), `a` (Search M365 user & queue add to group or `[SCA]`), `d` (Remove user from group or `[SCA]`), `g` (Create group), `p` (Edit site permission levels for selected group).
-- **Tab 2 (Libraries & Folders)**: `Enter` (Open folder / go up if `..`), `Backspace`/`u` (Go up one level), `o` (Open SharePoint Sync / OneDrive Shortcuts menu for selected library), `O` (Site + all libraries), `n` (New folder at current level), `b` (New library), `p`/`d` (Manage folder permissions: group table, `←`/`→` change access level, `a` add group, `d` remove group), `P` (Advanced inheritance options), `x` (Reset parent inheritance), `i` (Import CSV/JSON matrix), `e` (Export CSV/JSON matrix).
+- **Tab 2 (Libraries & Folders)**: `Enter` (Open folder / go up if `..`), `Backspace`/`u` (Go up one level), `o` (Open SharePoint Sync / OneDrive Shortcuts menu for selected library), `O` (Site + all libraries, including `MembersCanShare`), `n` (New folder at current level), `b` (New library), `p`/`d` (Manage folder permissions: group table, `←`/`→` change access level, `a` add group, `d` remove group), `P` (Advanced inheritance options), `x` (Reset parent inheritance), `i` (Import CSV/JSON matrix), `e` (Export CSV/JSON matrix).
 - **Tab 3 (Clone Site)**: `Space` (Toggle options, including Additive vs Destructive mode), `s` (Set Source URL), `Enter` (Generate Clone Plan in Staging), `L` (Open clone execution & verification log; `f` auto-scroll, `e` export `.log`).
 - **Tab 4 (Other)**: `↑`/`↓` (Switch between *Storage Metrics*, *Check User Permissions*, and *Recycle Bin*), `Enter` (Drill into library/folder, pick user, or restore from Recycle Bin), `Backspace` (Go up), `u` (Search user), `s` (Cycle scope or stage), `t` (Filter folders/files), `/` (Text filter), `o`/`d` (Sort Recycle Bin by date/name/size/location and direction), `Space` (Mark in Recycle Bin), `R` (Restore), `r` (Refresh/recheck).
 - **Tab 5 (Staging & SQLite History)**: `A` (Apply Staging queue), `R` (**Revert full transaction**), `r` (**Revert single operation**), `d` (Remove item from Staging), `X` (Clear Staging), `L` (Reopen last clone execution log).
@@ -210,6 +211,22 @@ spoiberia sync enable \
   --site "https://contoso.sharepoint.com/sites/MySite" \
   --library "Documents" \
   --target sharepoint \
+  --dry-run --json
+
+# 9. Member Sharing Control (`SP.Web.MembersCanShare`; alias: `share`)
+spoiberia sharing status \
+  --site "https://contoso.sharepoint.com/sites/MySite" \
+  --include-subsites --json
+
+spoiberia sharing disable \
+  --site "https://contoso.sharepoint.com/sites/MySite" \
+  --include-subsites \
+  --note "Block member sharing" \
+  --dry-run --json
+
+spoiberia sharing enable \
+  --site "https://contoso.sharepoint.com/sites/MySite" \
+  --include-subsites \
   --dry-run --json
 ```
 
