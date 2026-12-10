@@ -14,6 +14,8 @@ enum SyncToastKind {
     SiteSync,
     SiteShortcuts,
     SiteBoth,
+    SiteSharing,
+    SiteAll,
 }
 
 impl App {
@@ -209,6 +211,54 @@ impl App {
                 "Queued enabling SharePoint sync and OneDrive shortcuts on '{}'. Press 'A' to Apply.",
                 scope_label
             ),
+            (SyncToastKind::SiteSharing, false, _, Lang::Es) => format!(
+                "Cancelado cambio pendiente de compartir por miembros en '{}' (Staging neutralizado).",
+                scope_label
+            ),
+            (SyncToastKind::SiteSharing, false, _, Lang::En) => format!(
+                "Cancelled pending member sharing change on '{}' (Staging neutralized).",
+                scope_label
+            ),
+            (SyncToastKind::SiteSharing, true, true, Lang::Es) => format!(
+                "Encolado bloqueo de compartir por miembros en sitio '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::SiteSharing, true, true, Lang::En) => format!(
+                "Queued blocking member sharing on site '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::SiteSharing, true, false, Lang::Es) => format!(
+                "Encolada activación de compartir por miembros en sitio '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::SiteSharing, true, false, Lang::En) => format!(
+                "Queued allowing member sharing on site '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::SiteAll, false, _, Lang::Es) => format!(
+                "Cancelados cambios pendientes de sync/OneDrive/compartir en '{}' (Staging neutralizado).",
+                scope_label
+            ),
+            (SyncToastKind::SiteAll, false, _, Lang::En) => format!(
+                "Cancelled pending sync/OneDrive/sharing changes on '{}' (Staging neutralized).",
+                scope_label
+            ),
+            (SyncToastKind::SiteAll, true, true, Lang::Es) => format!(
+                "Encolado bloqueo de sync, accesos OneDrive y compartir en '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::SiteAll, true, true, Lang::En) => format!(
+                "Queued blocking sync, OneDrive shortcuts, and sharing on '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
+            (SyncToastKind::SiteAll, true, false, Lang::Es) => format!(
+                "Encolada activación de sync, accesos OneDrive y compartir en '{}'. Pulsa 'A' para Aplicar.",
+                scope_label
+            ),
+            (SyncToastKind::SiteAll, true, false, Lang::En) => format!(
+                "Queued enabling sync, OneDrive shortcuts, and sharing on '{}'. Press 'A' to Apply.",
+                scope_label
+            ),
         };
         self.status_toast = Some((msg, false));
     }
@@ -274,6 +324,16 @@ impl App {
                 .libraries
                 .iter()
                 .all(|l| self.effective_library_shortcuts_hidden(l))
+    }
+
+    pub fn effective_site_members_can_share(&self) -> bool {
+        let Some(site_url) = self.current_site.as_ref().map(|s| s.url.as_str()) else {
+            return self.site_members_can_share.unwrap_or(true);
+        };
+        self.staging
+            .site_sharing_staging_state(site_url)
+            .or(self.site_members_can_share)
+            .unwrap_or(true)
     }
 
     /// Toggle SharePoint offline synchronization (`ExcludeFromOfflineClient`) for the currently selected document library in Staging.
@@ -474,6 +534,98 @@ impl App {
             any_pending,
             target_block,
             SyncToastKind::SiteBoth,
+            &site_title,
+        );
+    }
+
+    /// Toggle member sharing (`SP.Web.MembersCanShare`) for the current site in Staging.
+    pub fn toggle_site_members_can_share(&mut self) {
+        let Some((site_url, site_title)) = self
+            .current_site
+            .as_ref()
+            .map(|s| (s.url.clone(), s.title.clone()))
+        else {
+            return;
+        };
+
+        let target_members_can_share = !self.effective_site_members_can_share();
+        self.staging.push(StagingOp::SetSiteMembersCanShare {
+            site_url: site_url.clone(),
+            site_title: site_title.clone(),
+            members_can_share: target_members_can_share,
+        });
+
+        let pending = self.staging.site_sharing_staging_state(&site_url);
+        let target_block = !pending.unwrap_or(target_members_can_share);
+        self.set_sync_toggle_toast(
+            pending.is_some(),
+            target_block,
+            SyncToastKind::SiteSharing,
+            &site_title,
+        );
+    }
+
+    /// Toggle SharePoint offline sync, OneDrive shortcut buttons, and member sharing together for the site.
+    pub fn toggle_site_all_controls(&mut self) {
+        let Some((site_url, site_title)) = self
+            .current_site
+            .as_ref()
+            .map(|s| (s.url.clone(), s.title.clone()))
+        else {
+            return;
+        };
+
+        let sync_all = self.effective_all_libraries_sync_excluded();
+        let od_all = if self.libraries.is_empty() {
+            sync_all
+        } else {
+            self.effective_all_libraries_shortcuts_hidden()
+        };
+        let sharing_blocked = !self.effective_site_members_can_share();
+        let target_block = !(sync_all && od_all && sharing_blocked);
+
+        if self.effective_site_sync_excluded() != target_block {
+            self.staging.push(StagingOp::SetSiteOfflineSync {
+                site_url: site_url.clone(),
+                site_title: site_title.clone(),
+                exclude_from_offline_client: target_block,
+            });
+        }
+
+        if self.effective_site_members_can_share() != !target_block {
+            self.staging.push(StagingOp::SetSiteMembersCanShare {
+                site_url: site_url.clone(),
+                site_title: site_title.clone(),
+                members_can_share: !target_block,
+            });
+        }
+
+        for lib in self.libraries.clone() {
+            let sync_diff = self.effective_library_sync_excluded(&lib) != target_block;
+            let od_diff = self.effective_library_shortcuts_hidden(&lib) != target_block;
+            self.stage_library_sync_changes(
+                &site_url,
+                &lib,
+                sync_diff.then_some(target_block),
+                od_diff.then_some(target_block),
+            );
+        }
+
+        let any_pending = self.staging.site_sync_staging_state(&site_url).is_some()
+            || self.staging.site_sharing_staging_state(&site_url).is_some()
+            || self.libraries.iter().any(|l| {
+                self.staging
+                    .library_sync_staging_state(&site_url, &l.id)
+                    .is_some()
+                    || self
+                        .staging
+                        .library_shortcut_staging_state(&site_url, &l.id)
+                        .is_some()
+            });
+        self.set_sync_toggle_toast(
+            any_pending,
+            target_block,
+            SyncToastKind::SiteAll,
             &site_title,
         );
     }

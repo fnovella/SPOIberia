@@ -2,8 +2,8 @@ use crate::api::graph::GraphClient;
 use crate::api::{check_json_response, send_with_retry};
 use crate::auth::AuthManager;
 use crate::models::{
-    DirectoryUser, GroupKind, LibrarySyncStatus, SiteRole, SiteSyncStatus, SpoGroup, SpoSite,
-    SpoUser,
+    DirectoryUser, GroupKind, LibrarySyncStatus, SiteRole, SiteSharingStatus, SiteSyncStatus,
+    SpoGroup, SpoSite, SpoUser,
 };
 use anyhow::{anyhow, Result};
 use futures::stream::{self, StreamExt};
@@ -252,6 +252,8 @@ struct RawWebOfflineSync {
     title: Option<String>,
     #[serde(rename = "ExcludeFromOfflineClient", default)]
     exclude_from_offline_client: bool,
+    #[serde(rename = "MembersCanShare", default)]
+    members_can_share: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1292,6 +1294,101 @@ impl SpoClient {
         Ok(())
     }
 
+    /// Read site title and `MembersCanShare` flag (`GET /_api/web?$select=Title,MembersCanShare`).
+    pub async fn get_web_members_can_share(&self, site_url: &str) -> Result<(String, bool)> {
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!("{}/_api/web?$select=Title,MembersCanShare", base);
+
+        let resp = send_with_retry(|| {
+            self.http
+                .get(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+        })
+        .await?;
+
+        let raw: RawWebOfflineSync = check_json_response(
+            resp,
+            &format!("Error leyendo MembersCanShare de '{}'", base),
+        )
+        .await?;
+        let title = raw
+            .title
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| base.to_string());
+        Ok((title, raw.members_can_share))
+    }
+
+    /// Read site title, `ExcludeFromOfflineClient`, and `MembersCanShare` flags in a single request.
+    pub async fn get_web_sync_and_sharing(&self, site_url: &str) -> Result<(String, bool, bool)> {
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!(
+            "{}/_api/web?$select=Title,ExcludeFromOfflineClient,MembersCanShare",
+            base
+        );
+
+        let resp = send_with_retry(|| {
+            self.http
+                .get(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+        })
+        .await?;
+
+        let raw: RawWebOfflineSync = check_json_response(
+            resp,
+            &format!("Error leyendo ExcludeFromOfflineClient/MembersCanShare de '{}'", base),
+        )
+        .await?;
+        let title = raw
+            .title
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| base.to_string());
+        Ok((title, raw.exclude_from_offline_client, raw.members_can_share))
+    }
+
+    /// Enable (`members_can_share=true`) or disable (`members_can_share=false`) member sharing on the SharePoint site (`SP.Web`).
+    pub async fn set_web_members_can_share(
+        &self,
+        site_url: &str,
+        members_can_share: bool,
+    ) -> Result<()> {
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!("{}/_api/web", base);
+        let payload = serde_json::to_string(&json!({
+            "__metadata": { "type": "SP.Web" },
+            "MembersCanShare": members_can_share
+        }))?;
+
+        let resp = send_with_retry(|| {
+            self.http
+                .post(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_VERBOSE)
+                .header("Content-Type", SPO_JSON_VERBOSE)
+                .header("X-HTTP-Method", "MERGE")
+                .header("If-Match", "*")
+                .body(payload.clone())
+        })
+        .await?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_txt = resp.text().await.unwrap_or_default();
+            return Err(anyhow!(
+                "Error actualizando MembersCanShare={} en el sitio '{}' (HTTP {}): {}",
+                members_can_share,
+                base,
+                status,
+                err_txt
+            ));
+        }
+        Ok(())
+    }
+
     /// List direct subsites (`/_api/web/webs?$select=Url,Title`) of a SharePoint site.
     pub async fn get_subwebs(&self, site_url: &str) -> Result<Vec<(String, String)>> {
         let base = site_url.trim_end_matches('/');
@@ -1376,8 +1473,8 @@ impl SpoClient {
             let base = site_url.trim_end_matches('/').to_string();
             visited.insert(base.to_lowercase());
 
-            let ((site_title, web_exclude), libs) = tokio::try_join!(
-                self.get_web_offline_sync(&base),
+            let ((site_title, web_exclude, members_can_share), libs) = tokio::try_join!(
+                self.get_web_sync_and_sharing(&base),
                 self.get_document_libraries(&base)
             )?;
 
@@ -1419,7 +1516,60 @@ impl SpoClient {
                 site_title,
                 exclude_from_offline_client: web_exclude,
                 sync_enabled: !web_exclude,
+                members_can_share,
                 libraries,
+                subsites,
+            })
+        })
+    }
+
+    /// Inspect member sharing status (`SP.Web.MembersCanShare`) for a site and optionally its subsites.
+    pub async fn get_site_sharing_status(
+        &self,
+        site_url: &str,
+        include_subsites: bool,
+    ) -> Result<SiteSharingStatus> {
+        let mut visited = HashSet::new();
+        self.collect_site_sharing_status_recursive(
+            site_url.trim_end_matches('/').to_string(),
+            include_subsites,
+            &mut visited,
+        )
+        .await
+    }
+
+    fn collect_site_sharing_status_recursive<'a>(
+        &'a self,
+        site_url: String,
+        include_subsites: bool,
+        visited: &'a mut HashSet<String>,
+    ) -> Pin<Box<dyn Future<Output = Result<SiteSharingStatus>> + Send + 'a>> {
+        Box::pin(async move {
+            let base = site_url.trim_end_matches('/').to_string();
+            visited.insert(base.to_lowercase());
+
+            let (site_title, members_can_share) = self.get_web_members_can_share(&base).await?;
+
+            let mut subsites = Vec::new();
+            if include_subsites {
+                for (sub_url, _) in self.get_subwebs(&base).await.unwrap_or_default() {
+                    let clean_sub = sub_url.trim_end_matches('/').to_string();
+                    if clean_sub.is_empty() || visited.contains(&clean_sub.to_lowercase()) {
+                        continue;
+                    }
+                    if let Ok(sub_status) = self
+                        .collect_site_sharing_status_recursive(clean_sub, true, visited)
+                        .await
+                    {
+                        subsites.push(sub_status);
+                    }
+                }
+            }
+
+            Ok(SiteSharingStatus {
+                site_url: base,
+                site_title,
+                members_can_share,
                 subsites,
             })
         })

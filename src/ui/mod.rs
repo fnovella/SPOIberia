@@ -140,6 +140,40 @@ fn draw_header(f: &mut Frame<'_>, app: &App, area: Rect) {
         },
     };
 
+    let site_sharing_span = match app
+        .current_site
+        .as_ref()
+        .and_then(|s| app.staging.site_sharing_staging_state(&s.url))
+    {
+        Some(false) => Span::styled(
+            lang.tr(" [Compartir: BLOQUEAR*] ", " [Sharing: BLOCK*] "),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::LightRed)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Some(true) => Span::styled(
+            lang.tr(" [Compartir: PERMITIR*] ", " [Sharing: ALLOW*] "),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::LightGreen)
+                .add_modifier(Modifier::BOLD),
+        ),
+        None => match app.site_members_can_share {
+            Some(false) => Span::styled(
+                lang.tr(" [Compartir: BLOQUEADO] ", " [Sharing: BLOCKED] "),
+                Style::default()
+                    .fg(Color::LightRed)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Some(true) => Span::styled(
+                lang.tr(" [Compartir: ACTIVO] ", " [Sharing: ACTIVE] "),
+                Style::default().fg(Color::LightGreen),
+            ),
+            None => Span::raw(""),
+        },
+    };
+
     let line = Line::from(vec![
         Span::styled(
             " SPOIberia ",
@@ -157,6 +191,7 @@ fn draw_header(f: &mut Frame<'_>, app: &App, area: Rect) {
         ),
         Span::styled(site_context, Style::default().fg(Color::Yellow)),
         site_sync_span,
+        site_sharing_span,
         Span::raw("  "),
         staging_span,
     ]);
@@ -777,7 +812,7 @@ mod tests {
             apply_view_formatting: false,
         });
         app.staging.push(StagingOp::SetLibraryOneDriveShortcuts {
-            site_url,
+            site_url: site_url.clone(),
             library_id: "lib-2".to_string(),
             library_title: "Archivos".to_string(),
             hide_shortcut_button: true,
@@ -795,6 +830,21 @@ mod tests {
         assert!(rendered_modal.contains("[1] Sincronización SharePoint"));
         assert!(rendered_modal.contains("[2] Accesos directos a OneDrive"));
         assert!(rendered_modal.contains("[3] Ambos"));
+        assert!(rendered_modal.contains("MembersCanShare"));
+        assert!(rendered_modal.contains("[O]"));
+
+        app.site_members_can_share = Some(true);
+        app.staging.push(StagingOp::SetSiteMembersCanShare {
+            site_url: site_url.clone(),
+            site_title: "RRHH".to_string(),
+            members_can_share: false,
+        });
+        app.open_sync_menu(SyncMenuScope::SiteAndLibraries);
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let rendered_site_modal = buffer_text(terminal.backend().buffer());
+        assert!(rendered_site_modal.contains("[Compartir: BLOQUEAR*]"));
+        assert!(rendered_site_modal.contains("[3] Compartir por miembros"));
+        assert!(rendered_site_modal.contains("[4] Todos"));
     }
 
     #[test]
@@ -1342,6 +1392,212 @@ mod tests {
         assert!(final_txt.contains("[+ ALTA]"));
         assert!(final_txt.contains("Finance Readers"));
         assert!(final_txt.contains("[- BAJA]"));
+    }
+
+    #[test]
+    fn test_manage_folder_permissions_preserves_order_and_selection_and_isolates_multi_role() {
+        use crate::app::FolderAccessStatus;
+        use crate::models::{GroupKind, SpoFolder, SpoGroup, SpoLibrary, SpoRoleDefinition};
+        use crate::tui_input::handle_key_event;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::LibrariesAndFolders;
+        app.focus = PaneFocus::Right;
+        app.current_site = Some(SpoSite {
+            title: "Sitio".to_string(),
+            url: "https://contoso.sharepoint.com/sites/Sitio".to_string(),
+            description: None,
+            role: SiteRole::Owner,
+            is_site_admin: true,
+        });
+        app.groups = vec![
+            SpoGroup {
+                id: -1,
+                title: "Administradores de la colección de sitios (SCA)".to_string(),
+                description: "SCA".to_string(),
+                owner_title: "SharePoint".to_string(),
+                kind: GroupKind::SiteCollectionAdmin,
+                permission_levels: vec!["Site Admin".to_string()],
+            },
+            SpoGroup {
+                id: 1,
+                title: "Site Members".to_string(),
+                description: String::new(),
+                owner_title: "Owners".to_string(),
+                kind: GroupKind::AssociatedMember,
+                permission_levels: vec!["Edit".to_string()],
+            },
+            SpoGroup {
+                id: 2,
+                title: "Group A".to_string(),
+                description: String::new(),
+                owner_title: "Owners".to_string(),
+                kind: GroupKind::Custom,
+                permission_levels: Vec::new(),
+            },
+            SpoGroup {
+                id: 3,
+                title: "Group B".to_string(),
+                description: String::new(),
+                owner_title: "Owners".to_string(),
+                kind: GroupKind::Custom,
+                permission_levels: Vec::new(),
+            },
+        ];
+        app.libraries = vec![SpoLibrary {
+            id: "lib-1".to_string(),
+            title: "Documents".to_string(),
+            server_relative_url: "/sites/Sitio/Shared Documents".to_string(),
+            item_count: 1,
+            is_default_documents: true,
+            exclude_from_offline_client: false,
+            views_total: 1,
+            views_hiding_shortcut: 0,
+            views_hiding_sync: 0,
+            shortcut_button_hidden: false,
+        }];
+        app.site_role_definitions = vec![
+            SpoRoleDefinition {
+                id: 1073741826,
+                name: "Leer".to_string(),
+                description: String::new(),
+                role_type_kind: 2,
+                hidden: false,
+                order: 0,
+                base_permissions_high: 0,
+                base_permissions_low: 0,
+            },
+            SpoRoleDefinition {
+                id: 1073741827,
+                name: "Editar".to_string(),
+                description: String::new(),
+                role_type_kind: 6,
+                hidden: false,
+                order: 0,
+                base_permissions_high: 0,
+                base_permissions_low: 0,
+            },
+            SpoRoleDefinition {
+                id: 1073741829,
+                name: "Control total".to_string(),
+                description: String::new(),
+                role_type_kind: 5,
+                hidden: false,
+                order: 0,
+                base_permissions_high: 0,
+                base_permissions_low: 0,
+            },
+        ];
+        app.folders = vec![SpoFolder {
+            name: "Finance".to_string(),
+            relative_path: "Finance".to_string(),
+            server_relative_url: "/sites/Sitio/Shared Documents/Finance".to_string(),
+            item_count: 0,
+            item_id: Some(10),
+            has_unique_role_assignments: true,
+            role_assignments: vec![FolderPermissionEntry {
+                principal_id: 1,
+                principal_title: "Site Members".to_string(),
+                principal_login_name: "Site Members".to_string(),
+                principal_type: "SharePointGroup".to_string(),
+                roles: vec!["Control total".to_string(), "Leer".to_string()],
+            }],
+        }];
+
+        // Open modal -> 2 rows for Site Members (Control total, Leer)
+        handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
+        );
+
+        // 1) Virtual SCA group is excluded from add_picker
+        handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
+        );
+        if let Modal::ManageFolderPermissions {
+            add_picker: Some(ref picker),
+            ..
+        } = app.modal
+        {
+            assert!(!picker
+                .available_groups
+                .iter()
+                .any(|g| g.contains("(SCA)")));
+            assert_eq!(picker.available_groups, vec!["Group A", "Group B"]);
+        } else {
+            panic!("expected add_picker");
+        }
+
+        // Add Group A (idx 0 in picker) -> selected_idx moves to Group A (row 2)
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let entries_snapshot = match &app.modal {
+            Modal::ManageFolderPermissions {
+                selected_idx,
+                entries,
+                ..
+            } => {
+                assert_eq!(*selected_idx, 2);
+                entries.clone()
+            }
+            _ => panic!("expected ManageFolderPermissions"),
+        };
+
+        // Add Group B -> selected_idx moves to Group B (row 3)
+        handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
+        );
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        if let Modal::ManageFolderPermissions { selected_idx, .. } = app.modal {
+            assert_eq!(selected_idx, 3);
+        }
+
+        // 2) Navigate up to Group A (idx 2) and change its role twice with Right arrow.
+        // Group A must stay at idx 2 (in-place) and not jump below Group B.
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        let rows = app.folder_access_rows(
+            "https://contoso.sharepoint.com/sites/Sitio",
+            "Documents",
+            "Finance",
+            &entries_snapshot,
+        );
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[2].principal_name, "Group A");
+        assert_eq!(rows[2].effective_role, "Leer");
+        assert_eq!(rows[3].principal_name, "Group B");
+        assert_eq!(rows[3].effective_role, "Editar");
+        if let Modal::ManageFolderPermissions { selected_idx, .. } = app.modal {
+            assert_eq!(selected_idx, 2);
+        }
+
+        // 3) Multi-role isolation: move to row 0 ("Site Members", "Control total") and remove it ('d').
+        // Row 1 ("Site Members", "Leer") must remain Active.
+        handle_key_event(&mut app, KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
+        );
+        let rows_after_remove = app.folder_access_rows(
+            "https://contoso.sharepoint.com/sites/Sitio",
+            "Documents",
+            "Finance",
+            &entries_snapshot,
+        );
+        assert_eq!(rows_after_remove[0].status, FolderAccessStatus::Removed);
+        assert_eq!(
+            rows_after_remove[0].original_role.as_deref(),
+            Some("Control total")
+        );
+        assert_eq!(rows_after_remove[1].status, FolderAccessStatus::Active);
+        assert_eq!(
+            rows_after_remove[1].original_role.as_deref(),
+            Some("Leer")
+        );
     }
 
     #[test]

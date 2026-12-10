@@ -129,11 +129,14 @@ spoiberia clone --source-site "<ORIGEN>" --target-site "<DESTINO>" \
 ```
 Revisa en el JSON devuelto `total_duration_ms` y los campos `verified` y `verification_detail` de cada operación en `operations`.
 
-### 8. Control de sincronización SharePoint y accesos OneDrive
+### 8. Control de sincronización SharePoint, accesos OneDrive y compartir por miembros
 ```bash
 spoiberia sync status --site "<URL>" --include-subsites --json --non-interactive
 spoiberia sync sharepoint disable --site "<URL>" --include-subsites --note "<motivo>" --dry-run --json --non-interactive
 spoiberia sync onedrive disable --site "<URL>" --library "<LIB>" --note "<motivo>" --dry-run --json --non-interactive
+spoiberia sharing status --site "<URL>" --include-subsites --json --non-interactive
+spoiberia sharing disable --site "<URL>" --include-subsites --note "<motivo>" --dry-run --json --non-interactive
+spoiberia sharing enable --site "<URL>" --include-subsites --note "<motivo>" --dry-run --json --non-interactive
 ```
 
 ### 9. Auditoría y Rollback en SQLite

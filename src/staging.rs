@@ -167,6 +167,31 @@ impl StagingQueue {
                     }
                 }
             }
+            StagingOp::SetSiteMembersCanShare {
+                site_url,
+                members_can_share,
+                ..
+            } => {
+                let target_site = site_url.trim_end_matches('/');
+                if let Some(pos) = self.ops.iter().position(|existing| {
+                    matches!(
+                        existing,
+                        StagingOp::SetSiteMembersCanShare { site_url: s, .. }
+                            if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                    )
+                }) {
+                    if let StagingOp::SetSiteMembersCanShare {
+                        members_can_share: prev_share,
+                        ..
+                    } = &self.ops[pos]
+                    {
+                        if *prev_share != *members_can_share {
+                            self.ops.remove(pos);
+                        }
+                        return;
+                    }
+                }
+            }
             StagingOp::SetLibraryOfflineSync {
                 site_url,
                 library_id,
@@ -403,6 +428,24 @@ impl StagingQueue {
             {
                 if s.trim_end_matches('/').eq_ignore_ascii_case(target_site) {
                     return Some(*exclude_from_offline_client);
+                }
+            }
+        }
+        None
+    }
+
+    /// Return the staged `MembersCanShare` target for the site, if a site-level sharing change is pending.
+    pub fn site_sharing_staging_state(&self, site_url: &str) -> Option<bool> {
+        let target_site = site_url.trim_end_matches('/');
+        for op in &self.ops {
+            if let StagingOp::SetSiteMembersCanShare {
+                site_url: s,
+                members_can_share,
+                ..
+            } = op
+            {
+                if s.trim_end_matches('/').eq_ignore_ascii_case(target_site) {
+                    return Some(*members_can_share);
                 }
             }
         }
@@ -727,6 +770,7 @@ impl StagingQueue {
         let mut copies = 0usize;
         let mut sync_changes = 0usize;
         let mut shortcut_changes = 0usize;
+        let mut sharing_changes = 0usize;
         let mut deletes = 0usize;
 
         for op in &self.ops {
@@ -759,6 +803,7 @@ impl StagingQueue {
                     sync_changes += 1
                 }
                 StagingOp::SetLibraryOneDriveShortcuts { .. } => shortcut_changes += 1,
+                StagingOp::SetSiteMembersCanShare { .. } => sharing_changes += 1,
                 StagingOp::DeleteLibrary { .. }
                 | StagingOp::DeleteFolder { .. }
                 | StagingOp::DeleteFile { .. }
@@ -796,6 +841,9 @@ impl StagingQueue {
                 if shortcut_changes > 0 {
                     parts.push(format!("{} cambio(s) accesos OneDrive", shortcut_changes));
                 }
+                if sharing_changes > 0 {
+                    parts.push(format!("{} cambio(s) compartir", sharing_changes));
+                }
             }
             Lang::En => {
                 if deletes > 0 {
@@ -824,6 +872,9 @@ impl StagingQueue {
                 }
                 if shortcut_changes > 0 {
                     parts.push(format!("{} OneDrive shortcut change(s)", shortcut_changes));
+                }
+                if sharing_changes > 0 {
+                    parts.push(format!("{} sharing change(s)", sharing_changes));
                 }
             }
         }
@@ -931,7 +982,8 @@ pub(crate) fn queue_permission_requirements(queue: &StagingQueue) -> QueuePermis
             | StagingOp::CreateLibrary { .. }
             | StagingOp::SetSiteOfflineSync { .. }
             | StagingOp::SetLibraryOfflineSync { .. }
-            | StagingOp::SetLibraryOneDriveShortcuts { .. } => {
+            | StagingOp::SetLibraryOneDriveShortcuts { .. }
+            | StagingOp::SetSiteMembersCanShare { .. } => {
                 requires_manage_permissions = true;
             }
             StagingOp::AddUserToGroup { .. }
@@ -1952,6 +2004,28 @@ impl TransactionExecutor {
                     previous_exclude_from_offline_client: prev,
                 })
             }
+            StagingOp::SetSiteMembersCanShare {
+                site_url,
+                site_title,
+                members_can_share,
+            } => {
+                let (_, prev) = self.spo.get_web_members_can_share(site_url).await?;
+                if prev == *members_can_share {
+                    return Ok(ReversePayload::NoOp {
+                        reason: format!(
+                            "El sitio '{}' ya tenía MembersCanShare={}",
+                            site_title, prev
+                        ),
+                    });
+                }
+                self.spo
+                    .set_web_members_can_share(site_url, *members_can_share)
+                    .await?;
+                Ok(ReversePayload::RestoreSiteMembersCanShare {
+                    site_url: site_url.clone(),
+                    previous_members_can_share: prev,
+                })
+            }
             StagingOp::SetLibraryOfflineSync {
                 site_url,
                 library_id,
@@ -2464,6 +2538,14 @@ impl TransactionExecutor {
             } => {
                 self.spo
                     .set_web_offline_sync(site_url, *previous_exclude_from_offline_client)
+                    .await
+            }
+            ReversePayload::RestoreSiteMembersCanShare {
+                site_url,
+                previous_members_can_share,
+            } => {
+                self.spo
+                    .set_web_members_can_share(site_url, *previous_members_can_share)
                     .await
             }
             ReversePayload::RestoreLibraryOfflineSync {
@@ -3313,6 +3395,27 @@ impl TransactionExecutor {
                 }),
                 Err(e) => fail(e.to_string()),
             },
+            StagingOp::SetSiteMembersCanShare {
+                site_url,
+                site_title,
+                members_can_share,
+            } => match self.spo.get_web_members_can_share(site_url).await {
+                Ok((_, actual)) if actual == *members_can_share => ok(match lang {
+                    Lang::Es => format!("Sitio '{}': MembersCanShare={} verificado", site_title, actual),
+                    Lang::En => format!("Site '{}': MembersCanShare={} verified", site_title, actual),
+                }),
+                Ok((_, actual)) => fail(match lang {
+                    Lang::Es => format!(
+                        "Sitio '{}': se esperaba MembersCanShare={}, pero es {}",
+                        site_title, members_can_share, actual
+                    ),
+                    Lang::En => format!(
+                        "Site '{}': expected MembersCanShare={}, got {}",
+                        site_title, members_can_share, actual
+                    ),
+                }),
+                Err(e) => fail(e.to_string()),
+            },
             StagingOp::SetLibraryOfflineSync {
                 site_url,
                 library_id,
@@ -3674,6 +3777,61 @@ mod tests {
         });
         assert!(q.is_empty());
         assert_eq!(q.library_shortcut_staging_state(site, lib_id), None);
+    }
+
+    #[test]
+    fn test_staging_queue_members_can_share_neutralization_and_serde() {
+        let mut q = StagingQueue::new();
+        let site = "https://contoso.sharepoint.com/sites/Test";
+
+        let op_disable = StagingOp::SetSiteMembersCanShare {
+            site_url: site.to_string(),
+            site_title: "Test".to_string(),
+            members_can_share: false,
+        };
+        q.push(op_disable.clone());
+        assert_eq!(q.len(), 1);
+        assert_eq!(q.site_sharing_staging_state(site), Some(false));
+        assert!(q.build_summary().contains("1 cambio(s) compartir"));
+
+        // Duplicate toggle with trailing slash does not duplicate
+        q.push(StagingOp::SetSiteMembersCanShare {
+            site_url: format!("{}/", site),
+            site_title: "Test Site".to_string(),
+            members_can_share: false,
+        });
+        assert_eq!(q.len(), 1);
+
+        // Opposite toggle neutralizes the pending op
+        q.push(StagingOp::SetSiteMembersCanShare {
+            site_url: site.to_string(),
+            site_title: "Test".to_string(),
+            members_can_share: true,
+        });
+        assert_eq!(q.len(), 0);
+        assert_eq!(q.site_sharing_staging_state(site), None);
+
+        // Serde roundtrip for StagingOp & ReversePayload
+        let op_json = serde_json::to_string(&op_disable).unwrap();
+        let op_back: StagingOp = serde_json::from_str(&op_json).unwrap();
+        assert_eq!(op_back, op_disable);
+
+        let rev = ReversePayload::RestoreSiteMembersCanShare {
+            site_url: site.to_string(),
+            previous_members_can_share: true,
+        };
+        let rev_json = serde_json::to_string(&rev).unwrap();
+        let rev_back: ReversePayload = serde_json::from_str(&rev_json).unwrap();
+        match rev_back {
+            ReversePayload::RestoreSiteMembersCanShare {
+                site_url,
+                previous_members_can_share,
+            } => {
+                assert_eq!(site_url, site);
+                assert!(previous_members_can_share);
+            }
+            other => panic!("unexpected variant: {:?}", other),
+        }
     }
 
     #[test]

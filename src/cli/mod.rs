@@ -215,6 +215,13 @@ pub enum Commands {
         #[command(subcommand)]
         action: SyncCommand,
     },
+
+    /// Consultar, permitir o impedir que los miembros generen enlaces de compartición (`SP.Web.MembersCanShare`)
+    #[command(visible_alias = "share")]
+    Sharing {
+        #[command(subcommand)]
+        action: SharingCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -713,6 +720,42 @@ pub enum OneDriveShortcutsCommand {
         site: String,
         #[arg(long = "library", conflicts_with = "include_subsites")]
         library: Option<String>,
+        #[arg(long = "include-subsites")]
+        include_subsites: bool,
+        #[arg(long = "note")]
+        note: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SharingCommand {
+    /// Consulta si los miembros pueden compartir (`SP.Web.MembersCanShare`) en el sitio y sus subsitios
+    Status {
+        #[arg(long = "site")]
+        site: String,
+        /// Incluir subsitios de forma recursiva
+        #[arg(long = "include-subsites")]
+        include_subsites: bool,
+    },
+    /// Impide que los miembros compartan archivos/carpetas (`MembersCanShare = false`; solo propietarios y SCA)
+    Disable {
+        #[arg(long = "site")]
+        site: String,
+        /// Incluir subsitios de forma recursiva
+        #[arg(long = "include-subsites")]
+        include_subsites: bool,
+        #[arg(long = "note")]
+        note: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+    /// Permite que los miembros compartan archivos/carpetas (`MembersCanShare = true`)
+    Enable {
+        #[arg(long = "site")]
+        site: String,
+        /// Incluir subsitios de forma recursiva
         #[arg(long = "include-subsites")]
         include_subsites: bool,
         #[arg(long = "note")]
@@ -2196,6 +2239,55 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                 .await?;
             }
         },
+        Commands::Sharing { action } => match action {
+            SharingCommand::Status {
+                site,
+                include_subsites,
+            } => {
+                let status = spo.get_site_sharing_status(site, *include_subsites).await?;
+                print_output(&status, format, || {
+                    print_site_sharing_status_table(&status, 0);
+                })?;
+            }
+            SharingCommand::Disable {
+                site,
+                include_subsites,
+                note,
+                dry_run,
+            } => {
+                handle_sharing_toggle(
+                    &spo,
+                    &executor,
+                    &actor_upn,
+                    site,
+                    *include_subsites,
+                    note,
+                    *dry_run,
+                    false,
+                    format,
+                )
+                .await?;
+            }
+            SharingCommand::Enable {
+                site,
+                include_subsites,
+                note,
+                dry_run,
+            } => {
+                handle_sharing_toggle(
+                    &spo,
+                    &executor,
+                    &actor_upn,
+                    site,
+                    *include_subsites,
+                    note,
+                    *dry_run,
+                    true,
+                    format,
+                )
+                .await?;
+            }
+        },
     }
 
     Ok(())
@@ -2393,6 +2485,70 @@ mod tests {
             "--skip-view-formatting",
         ])
         .is_err());
+    }
+
+    #[test]
+    fn test_sharing_cli_parsing() {
+        let status = Cli::try_parse_from([
+            "spoiberia",
+            "sharing",
+            "status",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--include-subsites",
+        ])
+        .unwrap();
+        assert!(matches!(
+            status.command,
+            Some(Commands::Sharing {
+                action: SharingCommand::Status {
+                    include_subsites: true,
+                    ..
+                }
+            })
+        ));
+
+        let disable = Cli::try_parse_from([
+            "spoiberia",
+            "share",
+            "disable",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--note",
+            "Restringir enlaces",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            disable.command,
+            Some(Commands::Sharing {
+                action: SharingCommand::Disable {
+                    dry_run: true,
+                    include_subsites: false,
+                    ..
+                }
+            })
+        ));
+
+        let enable = Cli::try_parse_from([
+            "spoiberia",
+            "sharing",
+            "enable",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--include-subsites",
+        ])
+        .unwrap();
+        assert!(matches!(
+            enable.command,
+            Some(Commands::Sharing {
+                action: SharingCommand::Enable {
+                    include_subsites: true,
+                    dry_run: false,
+                    ..
+                }
+            })
+        ));
     }
 
     #[test]

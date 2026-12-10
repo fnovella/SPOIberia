@@ -185,6 +185,7 @@ impl App {
         let site_url = site.url.clone();
         self.current_site = Some(site);
         self.site_exclude_from_offline_client = None;
+        self.site_members_can_share = None;
         self.screen = Screen::SiteWorkspace;
         self.tab = WorkspaceTab::GroupsAndUsers;
         self.focus = PaneFocus::Left;
@@ -220,7 +221,7 @@ impl App {
             let (groups_res, libs_res, web_sync_res, role_defs_res) = tokio::join!(
                 spo.get_site_groups(&url),
                 spo.get_document_libraries(&url),
-                spo.get_web_offline_sync(&url),
+                spo.get_web_sync_and_sharing(&url),
                 spo.get_role_definitions(&url)
             );
             match groups_res {
@@ -272,7 +273,11 @@ impl App {
                             (String::new(), Vec::new(), Vec::new())
                         };
                     let transactions = db.list_transactions(Some(&url), 50).unwrap_or_default();
-                    let site_exclude_from_offline_client = web_sync_res.ok().map(|(_, ex)| ex);
+                    let (site_exclude_from_offline_client, site_members_can_share) =
+                        match web_sync_res.ok() {
+                            Some((_, ex, sh)) => (Some(ex), Some(sh)),
+                            None => (None, None),
+                        };
                     let _ = tx.send(AsyncEvent::SiteWorkspaceLoaded {
                         groups,
                         loaded_group_id: target_group_id,
@@ -284,6 +289,7 @@ impl App {
                         initial_folders,
                         transactions,
                         site_exclude_from_offline_client,
+                        site_members_can_share,
                         role_definitions,
                     });
                 }

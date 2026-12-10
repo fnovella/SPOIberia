@@ -1259,10 +1259,11 @@ fn handle_manage_folder_permissions_modal_key(app: &mut App, key: KeyEvent) {
                 let group_exists = app
                     .groups
                     .iter()
+                    .filter(|g| g.kind != crate::models::GroupKind::SiteCollectionAdmin)
                     .any(|g| g.title.eq_ignore_ascii_case(&chosen_group));
                 if !group_exists {
                     app.staging.push(StagingOp::CreateGroup {
-                        site_url,
+                        site_url: site_url.clone(),
                         group_title: chosen_group.clone(),
                         description: format!("Grupo para carpeta {}", relative_folder_path),
                     });
@@ -1274,8 +1275,35 @@ fn handle_manage_folder_permissions_modal_key(app: &mut App, key: KeyEvent) {
                     &chosen_group,
                     "SharePointGroup",
                     None,
+                    None,
                     &role_name,
                 );
+                let updated_rows = app.folder_access_rows(
+                    &site_url,
+                    &library_title,
+                    &relative_folder_path,
+                    &entries,
+                );
+                if let Some(new_idx) = updated_rows
+                    .iter()
+                    .position(|r| {
+                        r.principal_name.eq_ignore_ascii_case(&chosen_group)
+                            && r.original_role.is_none()
+                    })
+                    .or_else(|| {
+                        updated_rows
+                            .iter()
+                            .position(|r| r.principal_name.eq_ignore_ascii_case(&chosen_group))
+                    })
+                {
+                    if let Modal::ManageFolderPermissions {
+                        selected_idx: idx_ref,
+                        ..
+                    } = &mut app.modal
+                    {
+                        *idx_ref = new_idx;
+                    }
+                }
                 app.status_toast = Some((
                     match app.lang {
                         Lang::Es => format!(
@@ -1349,6 +1377,7 @@ fn handle_manage_folder_permissions_modal_key(app: &mut App, key: KeyEvent) {
                     &row.principal_name,
                     &row.principal_type,
                     row.original_role.as_deref(),
+                    Some(row.effective_role.as_str()),
                     &new_role,
                 );
                 app.status_toast = Some((
@@ -1412,6 +1441,7 @@ fn handle_manage_folder_permissions_modal_key(app: &mut App, key: KeyEvent) {
             let available_groups: Vec<String> = app
                 .groups
                 .iter()
+                .filter(|g| g.kind != crate::models::GroupKind::SiteCollectionAdmin)
                 .map(|g| g.title.clone())
                 .filter(|title| {
                     !rows
@@ -2009,26 +2039,36 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
         Modal::SyncControlMenu {
             scope,
             selected_idx,
-        } => match key.code {
-            KeyCode::Esc => app.modal = Modal::None,
-            KeyCode::Up | KeyCode::Char('k') => {
-                *selected_idx = selected_idx.checked_sub(1).unwrap_or(2);
+        } => {
+            let max_items = if *scope == SyncMenuScope::SiteAndLibraries {
+                4
+            } else {
+                3
+            };
+            match key.code {
+                KeyCode::Esc => app.modal = Modal::None,
+                KeyCode::Up | KeyCode::Char('k') => {
+                    *selected_idx = selected_idx.checked_sub(1).unwrap_or(max_items - 1);
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    *selected_idx = (*selected_idx + 1) % max_items;
+                }
+                KeyCode::Char(c @ '1'..='4') => {
+                    let choice = (c as usize) - ('1' as usize);
+                    if choice < max_items {
+                        let scope = *scope;
+                        app.modal = Modal::None;
+                        apply_sync_menu_choice(app, scope, choice);
+                    }
+                }
+                KeyCode::Enter => {
+                    let (scope, choice) = (*scope, *selected_idx);
+                    app.modal = Modal::None;
+                    apply_sync_menu_choice(app, scope, choice);
+                }
+                _ => {}
             }
-            KeyCode::Down | KeyCode::Char('j') => {
-                *selected_idx = (*selected_idx + 1) % 3;
-            }
-            KeyCode::Char(c @ '1'..='3') => {
-                let scope = *scope;
-                app.modal = Modal::None;
-                apply_sync_menu_choice(app, scope, (c as usize) - ('1' as usize));
-            }
-            KeyCode::Enter => {
-                let (scope, choice) = (*scope, *selected_idx);
-                app.modal = Modal::None;
-                apply_sync_menu_choice(app, scope, choice);
-            }
-            _ => {}
-        },
+        }
         Modal::ConfirmDestructiveClone { typed_confirm, .. } => match key.code {
             KeyCode::Esc => app.modal = Modal::None,
             KeyCode::Backspace => {
@@ -2371,6 +2411,7 @@ fn apply_sync_menu_choice(app: &mut App, scope: SyncMenuScope, choice: usize) {
         (SyncMenuScope::SelectedLibrary, _) => app.toggle_selected_library_sync_and_shortcuts(),
         (SyncMenuScope::SiteAndLibraries, 0) => app.toggle_site_and_libraries_offline_sync(),
         (SyncMenuScope::SiteAndLibraries, 1) => app.toggle_site_and_libraries_onedrive_shortcuts(),
-        (SyncMenuScope::SiteAndLibraries, _) => app.toggle_site_and_libraries_sync_and_shortcuts(),
+        (SyncMenuScope::SiteAndLibraries, 2) => app.toggle_site_members_can_share(),
+        (SyncMenuScope::SiteAndLibraries, _) => app.toggle_site_all_controls(),
     }
 }

@@ -226,6 +226,7 @@ pub enum AsyncEvent {
         initial_folders: Vec<SpoFolder>,
         transactions: Vec<TransactionRecord>,
         site_exclude_from_offline_client: Option<bool>,
+        site_members_can_share: Option<bool>,
         role_definitions: Vec<SpoRoleDefinition>,
     },
     GroupMembersLoaded {
@@ -320,6 +321,7 @@ pub struct App {
     pub selected_site_idx: usize,
     pub current_site: Option<SpoSite>,
     pub site_exclude_from_offline_client: Option<bool>,
+    pub site_members_can_share: Option<bool>,
 
     // Tab 1: Groups & Users state
     pub groups: Vec<SpoGroup>,
@@ -453,6 +455,7 @@ impl App {
             selected_site_idx: 0,
             current_site: None,
             site_exclude_from_offline_client: None,
+            site_members_can_share: None,
             groups: Vec::new(),
             selected_group_idx: 0,
             group_members: Vec::new(),
@@ -673,8 +676,12 @@ impl App {
         target_current_roles: Vec<FolderPermissionEntry>,
         inheritance: FolderInheritanceSummary,
     ) {
-        let available_groups: Vec<String> =
-            self.groups.iter().map(|g| g.title.clone()).collect();
+        let available_groups: Vec<String> = self
+            .groups
+            .iter()
+            .filter(|g| g.kind != crate::models::GroupKind::SiteCollectionAdmin)
+            .map(|g| g.title.clone())
+            .collect();
         let available_roles = self.available_folder_role_names();
         let role_idx = available_roles
             .iter()
@@ -770,26 +777,40 @@ impl App {
         let target_path = relative_folder_path.trim_matches('/');
         let mut rows = Vec::new();
 
-        for (principal, ptype, orig_role) in entries {
-            let mut staged_assign: Option<String> = None;
-            let mut staged_remove = false;
+        let assign_ops: Vec<(usize, &str, &str, &str)> = self
+            .staging
+            .ops
+            .iter()
+            .enumerate()
+            .filter_map(|(op_idx, op)| match op {
+                StagingOp::AssignFolderRole {
+                    site_url: s,
+                    library_title: l,
+                    relative_folder_path: p,
+                    principal_name,
+                    principal_type,
+                    role_name,
+                    ..
+                } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                    && l.eq_ignore_ascii_case(library_title)
+                    && p.trim_matches('/').eq_ignore_ascii_case(target_path) =>
+                {
+                    Some((
+                        op_idx,
+                        principal_name.as_str(),
+                        principal_type.as_str(),
+                        role_name.as_str(),
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut consumed_assign_indices: HashSet<usize> = HashSet::new();
 
-            for op in &self.staging.ops {
-                match op {
-                    StagingOp::AssignFolderRole {
-                        site_url: s,
-                        library_title: l,
-                        relative_folder_path: p,
-                        principal_name: pr,
-                        role_name: r,
-                        ..
-                    } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
-                        && l.eq_ignore_ascii_case(library_title)
-                        && p.trim_matches('/').eq_ignore_ascii_case(target_path)
-                        && pr.eq_ignore_ascii_case(principal) =>
-                    {
-                        staged_assign = Some(r.clone());
-                    }
+        for (principal, ptype, orig_role) in entries {
+            let staged_remove = self.staging.ops.iter().any(|op| {
+                matches!(
+                    op,
                     StagingOp::RemoveFolderRole {
                         site_url: s,
                         library_title: l,
@@ -801,13 +822,24 @@ impl App {
                         && l.eq_ignore_ascii_case(library_title)
                         && p.trim_matches('/').eq_ignore_ascii_case(target_path)
                         && pr.eq_ignore_ascii_case(principal)
-                        && r.eq_ignore_ascii_case(orig_role) =>
-                    {
-                        staged_remove = true;
-                    }
-                    _ => {}
-                }
-            }
+                        && r.eq_ignore_ascii_case(orig_role)
+                )
+            });
+
+            let staged_assign = if staged_remove {
+                assign_ops
+                    .iter()
+                    .find(|(op_idx, pr, _, _)| {
+                        !consumed_assign_indices.contains(op_idx)
+                            && pr.eq_ignore_ascii_case(principal)
+                    })
+                    .map(|(op_idx, _, _, r)| {
+                        consumed_assign_indices.insert(*op_idx);
+                        (*r).to_string()
+                    })
+            } else {
+                None
+            };
 
             let (status, effective_role) = if let Some(new_role) = staged_assign {
                 (FolderAccessStatus::Changed, new_role)
@@ -826,19 +858,18 @@ impl App {
             });
         }
 
-        for (principal, ptype, role_name) in
-            self.staging
-                .pending_folder_role_additions(site_url, library_title, relative_folder_path)
-        {
-            if !entries
-                .iter()
-                .any(|(p, _, _)| p.eq_ignore_ascii_case(&principal))
-            {
+        for (op_idx, principal, ptype, role_name) in assign_ops {
+            if consumed_assign_indices.contains(&op_idx) {
+                continue;
+            }
+            if !entries.iter().any(|(p, _, r)| {
+                p.eq_ignore_ascii_case(principal) && r.eq_ignore_ascii_case(role_name)
+            }) {
                 rows.push(FolderAccessRow {
-                    principal_name: principal,
-                    principal_type: ptype,
+                    principal_name: principal.to_string(),
+                    principal_type: ptype.to_string(),
                     original_role: None,
-                    effective_role: role_name,
+                    effective_role: role_name.to_string(),
                     status: FolderAccessStatus::Added,
                 });
             }
@@ -864,6 +895,7 @@ impl App {
         };
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn clear_staged_folder_principal_ops(
         &mut self,
         site_url: &str,
@@ -871,29 +903,54 @@ impl App {
         relative_folder_path: &str,
         principal_name: &str,
         clear_assign: bool,
+        only_assign_role: Option<&str>,
         clear_remove: bool,
+        only_remove_role: Option<&str>,
     ) {
         let target_site = site_url.trim_end_matches('/');
         let target_path = relative_folder_path.trim_matches('/');
         self.staging.ops.retain(|op| {
-            let (is_assign, is_remove, s, l, p, pr) = match op {
+            let (is_assign, is_remove, s, l, p, pr, r) = match op {
                 StagingOp::AssignFolderRole {
                     site_url,
                     library_title,
                     relative_folder_path,
                     principal_name,
+                    role_name,
                     ..
-                } => (true, false, site_url, library_title, relative_folder_path, principal_name),
+                } => (
+                    true,
+                    false,
+                    site_url,
+                    library_title,
+                    relative_folder_path,
+                    principal_name,
+                    role_name,
+                ),
                 StagingOp::RemoveFolderRole {
                     site_url,
                     library_title,
                     relative_folder_path,
                     principal_name,
+                    role_name,
                     ..
-                } => (false, true, site_url, library_title, relative_folder_path, principal_name),
+                } => (
+                    false,
+                    true,
+                    site_url,
+                    library_title,
+                    relative_folder_path,
+                    principal_name,
+                    role_name,
+                ),
                 _ => return true,
             };
-            let kind_matches = (clear_assign && is_assign) || (clear_remove && is_remove);
+            let kind_matches = (clear_assign
+                && is_assign
+                && only_assign_role.is_none_or(|role| r.eq_ignore_ascii_case(role)))
+                || (clear_remove
+                    && is_remove
+                    && only_remove_role.is_none_or(|role| r.eq_ignore_ascii_case(role)));
             !(kind_matches
                 && s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
                 && l.eq_ignore_ascii_case(library_title)
@@ -929,22 +986,87 @@ impl App {
         principal_name: &str,
         principal_type: &str,
         original_role: Option<&str>,
+        previous_effective_role: Option<&str>,
         new_role: &str,
     ) {
         let Some(site_url) = self.current_site.as_ref().map(|s| s.url.clone()) else {
             return;
         };
 
-        self.clear_staged_folder_principal_ops(
-            &site_url,
-            library_title,
-            relative_folder_path,
-            principal_name,
-            true,
-            true,
-        );
+        if original_role.is_none() {
+            let target_site = site_url.trim_end_matches('/');
+            let target_path = relative_folder_path.trim_matches('/');
+            for op in &mut self.staging.ops {
+                if let StagingOp::AssignFolderRole {
+                    site_url: s,
+                    library_title: l,
+                    relative_folder_path: p,
+                    principal_name: pr,
+                    role_name,
+                    ..
+                } = op
+                {
+                    if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                        && l.eq_ignore_ascii_case(library_title)
+                        && p.trim_matches('/').eq_ignore_ascii_case(target_path)
+                        && pr.eq_ignore_ascii_case(principal_name)
+                        && previous_effective_role.is_none_or(|prev| role_name.eq_ignore_ascii_case(prev))
+                    {
+                        *role_name = new_role.to_string();
+                        return;
+                    }
+                }
+            }
+            self.ensure_folder_inheritance_broken(
+                &site_url,
+                library_title,
+                relative_folder_path,
+                target_has_unique_roles,
+            );
+            let group_exists = self
+                .groups
+                .iter()
+                .filter(|g| g.kind != crate::models::GroupKind::SiteCollectionAdmin)
+                .any(|g| g.title.eq_ignore_ascii_case(principal_name));
+            self.staging.push(StagingOp::AssignFolderRole {
+                site_url,
+                library_title: library_title.to_string(),
+                relative_folder_path: relative_folder_path.to_string(),
+                principal_name: principal_name.to_string(),
+                principal_type: principal_type.to_string(),
+                role_name: new_role.to_string(),
+                create_group_if_missing: !group_exists,
+            });
+            return;
+        }
 
-        if original_role.is_some_and(|orig| orig.eq_ignore_ascii_case(new_role)) {
+        let orig = original_role.expect("checked Some above");
+        let prev_assign = previous_effective_role.filter(|prev| !prev.eq_ignore_ascii_case(orig));
+        if let Some(prev) = prev_assign {
+            self.clear_staged_folder_principal_ops(
+                &site_url,
+                library_title,
+                relative_folder_path,
+                principal_name,
+                true,
+                Some(prev),
+                true,
+                Some(orig),
+            );
+        } else {
+            self.clear_staged_folder_principal_ops(
+                &site_url,
+                library_title,
+                relative_folder_path,
+                principal_name,
+                false,
+                None,
+                true,
+                Some(orig),
+            );
+        }
+
+        if orig.eq_ignore_ascii_case(new_role) {
             return;
         }
 
@@ -954,20 +1076,14 @@ impl App {
             relative_folder_path,
             target_has_unique_roles,
         );
-        if let Some(orig) = original_role {
-            self.staging.push(StagingOp::RemoveFolderRole {
-                site_url: site_url.clone(),
-                library_title: library_title.to_string(),
-                relative_folder_path: relative_folder_path.to_string(),
-                principal_name: principal_name.to_string(),
-                principal_type: principal_type.to_string(),
-                role_name: orig.to_string(),
-            });
-        }
-        let group_exists = self
-            .groups
-            .iter()
-            .any(|g| g.title.eq_ignore_ascii_case(principal_name));
+        self.staging.push(StagingOp::RemoveFolderRole {
+            site_url: site_url.clone(),
+            library_title: library_title.to_string(),
+            relative_folder_path: relative_folder_path.to_string(),
+            principal_name: principal_name.to_string(),
+            principal_type: principal_type.to_string(),
+            role_name: orig.to_string(),
+        });
         self.staging.push(StagingOp::AssignFolderRole {
             site_url,
             library_title: library_title.to_string(),
@@ -975,7 +1091,7 @@ impl App {
             principal_name: principal_name.to_string(),
             principal_type: principal_type.to_string(),
             role_name: new_role.to_string(),
-            create_group_if_missing: original_role.is_none() && !group_exists,
+            create_group_if_missing: false,
         });
     }
 
@@ -997,7 +1113,9 @@ impl App {
                 relative_folder_path,
                 &row.principal_name,
                 true,
+                Some(row.effective_role.as_str()),
                 false,
+                None,
             );
             return;
         }
@@ -1009,18 +1127,28 @@ impl App {
                 relative_folder_path,
                 &row.principal_name,
                 false,
+                None,
                 true,
+                row.original_role.as_deref(),
             );
             return;
         }
 
+        let clear_assign = row.status == FolderAccessStatus::Changed;
+        let assign_role = if clear_assign {
+            Some(row.effective_role.as_str())
+        } else {
+            None
+        };
         self.clear_staged_folder_principal_ops(
             &site_url,
             library_title,
             relative_folder_path,
             &row.principal_name,
+            clear_assign,
+            assign_role,
             true,
-            true,
+            row.original_role.as_deref(),
         );
 
         self.ensure_folder_inheritance_broken(
@@ -1251,6 +1379,7 @@ impl App {
                 initial_folders,
                 transactions,
                 site_exclude_from_offline_client,
+                site_members_can_share,
                 role_definitions,
             } => {
                 self.busy_message = None;
@@ -1281,6 +1410,7 @@ impl App {
                 }
                 self.transactions = transactions;
                 self.site_exclude_from_offline_client = site_exclude_from_offline_client;
+                self.site_members_can_share = site_members_can_share;
                 self.info_storage_metrics = None;
                 self.info_storage_selected_idx = 0;
                 self.info_storage_library = None;
@@ -1701,6 +1831,7 @@ mod tests {
             initial_folders: Vec::new(),
             transactions: Vec::new(),
             site_exclude_from_offline_client: None,
+            site_members_can_share: None,
             role_definitions: Vec::new(),
         });
 
@@ -1723,6 +1854,7 @@ mod tests {
             initial_folders: Vec::new(),
             transactions: Vec::new(),
             site_exclude_from_offline_client: None,
+            site_members_can_share: None,
             role_definitions: Vec::new(),
         });
 

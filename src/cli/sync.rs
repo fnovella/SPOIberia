@@ -1,6 +1,6 @@
 use crate::api::spo::SpoClient;
 use crate::models::{
-    SiteSyncStatus, StagingOp,
+    SiteSharingStatus, SiteSyncStatus, StagingOp,
 };
 use crate::staging::{ExecutionReport, StagingQueue, TransactionExecutor};
 use anyhow::Result;
@@ -219,6 +219,12 @@ pub(super) fn print_site_sync_status_table(status: &SiteSyncStatus, depth: usize
         indent, status.site_title, status.site_url
     );
     println!("{}  Estado Sitio (SP.Web): {}", indent, web_state);
+    let share_state = if status.members_can_share {
+        "ACTIVO    (MembersCanShare=true)"
+    } else {
+        "BLOQUEADO (MembersCanShare=false)"
+    };
+    println!("{}  Compartir por miembros: {}", indent, share_state);
     if status.libraries.is_empty() {
         println!("{}  (Sin bibliotecas de documentos)", indent);
     } else {
@@ -255,6 +261,93 @@ pub(super) fn print_site_sync_status_table(status: &SiteSyncStatus, depth: usize
     for sub in &status.subsites {
         println!();
         print_site_sync_status_table(sub, depth + 1);
+    }
+}
+
+pub(super) fn enqueue_sharing_from_status(
+    node: &SiteSharingStatus,
+    target_members_can_share: bool,
+    q: &mut StagingQueue,
+) {
+    if node.members_can_share != target_members_can_share {
+        q.push(StagingOp::SetSiteMembersCanShare {
+            site_url: node.site_url.clone(),
+            site_title: node.site_title.clone(),
+            members_can_share: target_members_can_share,
+        });
+    }
+    for sub in &node.subsites {
+        enqueue_sharing_from_status(sub, target_members_can_share, q);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn handle_sharing_toggle(
+    spo: &SpoClient,
+    executor: &TransactionExecutor,
+    actor_upn: &str,
+    site: &str,
+    include_subsites: bool,
+    note: &Option<String>,
+    dry_run: bool,
+    target_members_can_share: bool,
+    format: OutputFormat,
+) -> Result<()> {
+    let status = spo.get_site_sharing_status(site, include_subsites).await?;
+    let site_title = status.site_title.clone();
+    let mut q = StagingQueue::new();
+    enqueue_sharing_from_status(&status, target_members_can_share, &mut q);
+
+    if q.is_empty() {
+        let desired = if target_members_can_share {
+            "compartir por miembros permitido (MembersCanShare=true)"
+        } else {
+            "compartir por miembros bloqueado (MembersCanShare=false)"
+        };
+        let report = ExecutionReport {
+            status: "NO_CHANGES".to_string(),
+            dry_run,
+            transaction_id: None,
+            site_url: site.to_string(),
+            summary: format!("Sin cambios: el sitio ya tenía {}", desired),
+            total_duration_ms: None,
+            operations: Vec::new(),
+        };
+        return print_execution_report(&report, format);
+    }
+
+    let report = executor
+        .apply_queue(
+            &q,
+            actor_upn,
+            site,
+            &site_title,
+            "CLI",
+            note.as_deref(),
+            dry_run,
+        )
+        .await?;
+    print_execution_report(&report, format)
+}
+
+pub(super) fn print_site_sharing_status_table(status: &SiteSharingStatus, depth: usize) {
+    let indent = "  ".repeat(depth);
+    let share_state = if status.members_can_share {
+        "ACTIVO    (MembersCanShare=true)"
+    } else {
+        "BLOQUEADO (MembersCanShare=false)"
+    };
+    println!(
+        "{}Sitio: {} ({})",
+        indent, status.site_title, status.site_url
+    );
+    println!(
+        "{}  Compartir por miembros (SP.Web.MembersCanShare): {}",
+        indent, share_state
+    );
+    for sub in &status.subsites {
+        println!();
+        print_site_sharing_status_table(sub, depth + 1);
     }
 }
 

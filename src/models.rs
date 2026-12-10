@@ -181,9 +181,21 @@ pub struct SiteSyncStatus {
     pub site_title: String,
     pub exclude_from_offline_client: bool,
     pub sync_enabled: bool,
+    #[serde(default)]
+    pub members_can_share: bool,
     pub libraries: Vec<LibrarySyncStatus>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subsites: Vec<SiteSyncStatus>,
+}
+
+/// Member sharing status (`SP.Web.MembersCanShare`) for a site and optionally its subsites.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SiteSharingStatus {
+    pub site_url: String,
+    pub site_title: String,
+    pub members_can_share: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subsites: Vec<SiteSharingStatus>,
 }
 
 /// Offline client synchronization status for a single SharePoint Document Library.
@@ -513,6 +525,12 @@ pub enum StagingOp {
         library_title: String,
         hide_shortcut_button: bool,
     },
+    // Member sharing control (`SP.Web.MembersCanShare`)
+    SetSiteMembersCanShare {
+        site_url: String,
+        site_title: String,
+        members_can_share: bool,
+    },
     // Destructive clone cleanup operations (non-reversible)
     DeleteLibrary {
         site_url: String,
@@ -573,6 +591,7 @@ impl StagingOp {
             StagingOp::SetSiteOfflineSync { .. } => "SET_SITE_OFFLINE_SYNC",
             StagingOp::SetLibraryOfflineSync { .. } => "SET_LIBRARY_OFFLINE_SYNC",
             StagingOp::SetLibraryOneDriveShortcuts { .. } => "SET_LIBRARY_ONEDRIVE_SHORTCUTS",
+            StagingOp::SetSiteMembersCanShare { .. } => "SET_SITE_MEMBERS_CAN_SHARE",
             StagingOp::DeleteLibrary { .. } => "DELETE_LIBRARY",
             StagingOp::DeleteFolder { .. } => "DELETE_FOLDER",
             StagingOp::DeleteFile { .. } => "DELETE_FILE",
@@ -602,6 +621,7 @@ impl StagingOp {
             | StagingOp::SetSiteOfflineSync { site_url, .. }
             | StagingOp::SetLibraryOfflineSync { site_url, .. }
             | StagingOp::SetLibraryOneDriveShortcuts { site_url, .. }
+            | StagingOp::SetSiteMembersCanShare { site_url, .. }
             | StagingOp::DeleteLibrary { site_url, .. }
             | StagingOp::DeleteFolder { site_url, .. }
             | StagingOp::DeleteFile { site_url, .. }
@@ -1041,6 +1061,46 @@ impl StagingOp {
                 }
             }
             (
+                StagingOp::SetSiteMembersCanShare {
+                    site_title,
+                    members_can_share,
+                    ..
+                },
+                Lang::Es,
+            ) => {
+                if *members_can_share {
+                    format!(
+                        "[+Share] Permitir compartir por miembros en el sitio '{}'",
+                        site_title
+                    )
+                } else {
+                    format!(
+                        "[-Share] Bloquear compartir por miembros en el sitio '{}'",
+                        site_title
+                    )
+                }
+            }
+            (
+                StagingOp::SetSiteMembersCanShare {
+                    site_title,
+                    members_can_share,
+                    ..
+                },
+                Lang::En,
+            ) => {
+                if *members_can_share {
+                    format!(
+                        "[+Share] Allow member sharing on site '{}'",
+                        site_title
+                    )
+                } else {
+                    format!(
+                        "[-Share] Block member sharing on site '{}'",
+                        site_title
+                    )
+                }
+            }
+            (
                 StagingOp::SetLibraryOfflineSync {
                     library_title,
                     exclude_from_offline_client,
@@ -1273,6 +1333,10 @@ pub enum ReversePayload {
     RestoreSiteOfflineSync {
         site_url: String,
         previous_exclude_from_offline_client: bool,
+    },
+    RestoreSiteMembersCanShare {
+        site_url: String,
+        previous_members_can_share: bool,
     },
     RestoreLibraryOfflineSync {
         site_url: String,
