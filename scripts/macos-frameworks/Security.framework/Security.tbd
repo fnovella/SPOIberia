@@ -1,0 +1,21 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos ]
+install-name:    '/System/Library/Frameworks/Security.framework/Versions/A/Security'
+exports:
+  - targets:         [ x86_64-macos, arm64-macos ]
+    symbols:         [ _SecKeychainFindGenericPassword, _SecKeychainAddGenericPassword,
+                       _SecKeychainItemModifyAttributesAndData, _SecKeychainItemDelete,
+                       _SecKeychainItemFreeContent, _SecKeychainOpen, _SecKeychainCopyDefault,
+                       _SecKeychainCopyDomainDefault, _SecKeychainCopyDomainSearchList,
+                       _SecKeychainSetUserInteractionAllowed, _SecKeychainGetUserInteractionAllowed,
+                       _SecCopyErrorMessageString, _SecItemCopyMatching, _SecItemAdd,
+                       _SecItemUpdate, _SecItemDelete, _SecRandomCopyBytes, _kSecRandomDefault,
+                       _kSecClass, _kSecClassGenericPassword, _kSecClassInternetPassword,
+                       _kSecAttrService, _kSecAttrAccount, _kSecAttrLabel, _kSecAttrDescription,
+                       _kSecAttrComment, _kSecAttrGeneric, _kSecAttrAccessGroup,
+                       _kSecAttrSynchronizable, _kSecAttrAccessible, _kSecValueData,
+                       _kSecReturnData, _kSecReturnAttributes, _kSecReturnRef,
+                       _kSecMatchLimit, _kSecMatchLimitOne, _kSecMatchLimitAll,
+                       _kSecUseKeychain, _kSecMatchSearchList, _kSecUseDataProtectionKeychain ]
+...
