@@ -39,6 +39,16 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - name: Run Clippy lints
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Security audit (RustSec)
+        if: matrix.os == 'ubuntu-latest'
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Run unit tests
         if: matrix.os == 'ubuntu-latest'
         run: cargo test --locked

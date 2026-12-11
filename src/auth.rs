@@ -19,6 +19,8 @@ use url::Url;
 pub const LEGACY_AZURE_CLI_CLIENT_ID: &str = "04b07795-8ddb-461a-bbee-02f9e1bf7b46";
 /// Default Public Client ID (admin-consented in the tenant for Microsoft Graph + SharePoint Online `AllSites.FullControl`).
 pub const DEFAULT_CLIENT_ID: &str = "6cdea627-9710-4946-9544-afa7d24fd12f";
+const KEYRING_SERVICE: &str = "spoiberia";
+const KEYRING_SENTINEL: &str = "__KEYRING__";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct CachedAccessToken {
@@ -119,6 +121,7 @@ pub struct AuthManager {
     http: reqwest::Client,
     session_path: PathBuf,
     refresh_lock: Arc<Mutex<()>>,
+    use_keyring: bool,
 }
 
 impl AuthManager {
@@ -136,6 +139,7 @@ impl AuthManager {
             http,
             session_path,
             refresh_lock: Arc::new(Mutex::new(())),
+            use_keyring: true,
         })
     }
 
@@ -145,7 +149,12 @@ impl AuthManager {
             http: reqwest::Client::new(),
             session_path,
             refresh_lock: Arc::new(Mutex::new(())),
+            use_keyring: false,
         }
+    }
+
+    fn keyring_account(tenant_id: &str, client_id: &str) -> String {
+        format!("refresh_token:{}:{}", tenant_id, client_id)
     }
 
     pub fn config_dir() -> Result<PathBuf> {
@@ -364,23 +373,42 @@ impl AuthManager {
             return Err(anyhow!(
                 "No se encontró un tenant de Microsoft 365 válido para '{}': {}",
                 domain_or_tenant,
-                body
+                crate::api::truncate_error_body(&body)
             ));
         }
 
         Ok((domain_or_tenant, login_hint))
     }
 
-    pub fn load_session(&self) -> Result<Option<AuthSession>> {
+    fn load_session_raw(&self) -> Result<Option<AuthSession>> {
         if !self.session_path.exists() {
             return Ok(None);
         }
         let raw = fs::read_to_string(&self.session_path)?;
-        let session: AuthSession = serde_json
-            ::from_str(&raw)
+        let session: AuthSession = serde_json::from_str(&raw)
             .context("Formato inválido en session.json")?;
         if session.client_id.eq_ignore_ascii_case(LEGACY_AZURE_CLI_CLIENT_ID) {
             return Ok(None);
+        }
+        Ok(Some(session))
+    }
+
+    pub fn load_session(&self) -> Result<Option<AuthSession>> {
+        let Some(mut session) = self.load_session_raw()? else {
+            return Ok(None);
+        };
+        if session.refresh_token == KEYRING_SENTINEL {
+            if !self.use_keyring {
+                return Ok(None);
+            }
+            let account = Self::keyring_account(&session.tenant_id, &session.client_id);
+            let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &account) else {
+                return Ok(None);
+            };
+            match entry.get_password() {
+                Ok(secret) if !secret.is_empty() => session.refresh_token = secret,
+                _ => return Ok(None),
+            }
         }
         Ok(Some(session))
     }
@@ -394,7 +422,21 @@ impl AuthManager {
                 fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
             }
         }
-        let json = serde_json::to_string_pretty(session)?;
+
+        let mut to_store = session.clone();
+        if self.use_keyring
+            && !session.refresh_token.is_empty()
+            && session.refresh_token != KEYRING_SENTINEL
+        {
+            let account = Self::keyring_account(&session.tenant_id, &session.client_id);
+            if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &account) {
+                if entry.set_password(&session.refresh_token).is_ok() {
+                    to_store.refresh_token = KEYRING_SENTINEL.to_string();
+                }
+            }
+        }
+
+        let json = serde_json::to_string_pretty(&to_store)?;
         let rand_suffix: u64 = rand::thread_rng().gen();
         let tmp_name = format!(
             "{}.tmp.{}.{:016x}",
@@ -407,24 +449,33 @@ impl AuthManager {
         );
         let tmp_path = self.session_path.with_file_name(tmp_name);
 
-        let mut opts = fs::OpenOptions::new();
-        opts.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
+        let write_result = (|| -> Result<()> {
+            let mut opts = fs::OpenOptions::new();
+            opts.create_new(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            {
+                let mut f = opts.open(&tmp_path)?;
+                f.write_all(json.as_bytes())?;
+                f.sync_all()?;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
+            }
+            fs::rename(&tmp_path, &self.session_path)?;
+            Ok(())
+        })();
+
+        if let Err(err) = write_result {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err);
         }
-        {
-            let mut f = opts.open(&tmp_path)?;
-            f.write_all(json.as_bytes())?;
-            f.sync_all()?;
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
-        }
-        fs::rename(&tmp_path, &self.session_path)?;
+
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -434,6 +485,14 @@ impl AuthManager {
     }
 
     pub fn logout(&self) -> Result<()> {
+        if self.use_keyring {
+            if let Ok(Some(session)) = self.load_session_raw() {
+                let account = Self::keyring_account(&session.tenant_id, &session.client_id);
+                if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &account) {
+                    let _ = entry.delete_credential();
+                }
+            }
+        }
         if self.session_path.exists() {
             fs::remove_file(&self.session_path)?;
         }
@@ -499,73 +558,8 @@ impl AuthManager {
 
         let _ = open::that(auth_url.as_str());
 
-        let (mut stream, _) = tokio::time
-            ::timeout(std::time::Duration::from_secs(180), listener.accept()).await
-            .context("Tiempo de espera agotado esperando la autenticación en el navegador")??;
-
-        let mut buf = vec![0u8; 8192];
-        let n = stream.read(&mut buf).await?;
-        let request_str = String::from_utf8_lossy(&buf[..n]);
-
-        let first_line = request_str.lines().next().unwrap_or("");
-        let path = first_line.split_whitespace().nth(1).unwrap_or("/");
-        let full_redirect = format!("http://localhost:{}{}", port, path);
-        let parsed = Url::parse(&full_redirect)?;
-
-        let mut code: Option<String> = None;
-        let mut returned_state: Option<String> = None;
-        let mut error_msg: Option<String> = None;
-
-        for (k, v) in parsed.query_pairs() {
-            match k.as_ref() {
-                "code" => {
-                    code = Some(v.to_string());
-                }
-                "state" => {
-                    returned_state = Some(v.to_string());
-                }
-                "error_description" | "error" => {
-                    error_msg = Some(v.to_string());
-                }
-                _ => {}
-            }
-        }
-
-        let state_ok = error_msg.is_none()
-            && returned_state.as_deref() == Some(state.as_str())
-            && code.is_some();
-
-        let html_body = if state_ok {
-            "<html><head><meta charset='utf-8'><title>SPOIberia - Autenticación Completada</title></head>\
-            <body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;'>\
-            <div style='background:#1e293b;padding:32px;border-radius:12px;border:1px solid #334155;text-align:center;'>\
-            <h2 style='color:#4ade80;margin-top:0;'>✓ Autenticación completada en SPOIberia</h2>\
-            <p>Ya puedes cerrar esta pestaña y volver a la terminal.</p></div></body></html>"
-        } else {
-            "<html><head><meta charset='utf-8'><title>SPOIberia - Error</title></head>\
-            <body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;'>\
-            <h2 style='color:#f87171;'>✗ Error en la autenticación</h2><p>Vuelve a la terminal para más detalles.</p></body></html>"
-        };
-
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            html_body.len(),
-            html_body
-        );
-        let _ = stream.write_all(response.as_bytes()).await;
-        let _ = stream.flush().await;
-
-        if let Some(err) = error_msg {
-            return Err(anyhow!("Error devuelto por Entra ID: {}", err));
-        }
-
-        if returned_state.as_deref() != Some(state.as_str()) {
-            return Err(anyhow!("El parámetro OAuth2 'state' no coincide"));
-        }
-
-        let auth_code = code.ok_or_else(||
-            anyhow!("No se recibió código de autorización OAuth2")
-        )?;
+        let auth_code =
+            accept_oauth_callback(&listener, &state, std::time::Duration::from_secs(180)).await?;
 
         let token_url = format!("https://login.microsoftonline.com/{}/oauth2/v2.0/token", tenant_id);
         let params = [
@@ -580,7 +574,10 @@ impl AuthManager {
         let resp = self.http.post(&token_url).form(&params).send().await?;
         if !resp.status().is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(anyhow!("Error canjeando el código OAuth2: {}", body));
+            return Err(anyhow!(
+                "Error canjeando el código OAuth2: {}",
+                crate::api::truncate_error_body(&body)
+            ));
         }
 
         let tok: TokenEndpointResponse = resp.json().await?;
@@ -626,7 +623,10 @@ impl AuthManager {
         let resp = self.http.post(&url).form(&params).send().await?;
         if !resp.status().is_success() {
             let err_txt = resp.text().await.unwrap_or_default();
-            return Err(anyhow!("Error solicitando Device Code: {}", err_txt));
+            return Err(anyhow!(
+                "Error solicitando Device Code: {}",
+                crate::api::truncate_error_body(&err_txt)
+            ));
         }
         let prompt: DeviceCodePrompt = resp.json().await?;
         Ok((prompt, tenant_id, client_id))
@@ -744,7 +744,7 @@ impl AuthManager {
                 anyhow!(
                     "Error al renovar token para '{}': {}. Vuelve a iniciar sesión con `spoiberia auth login`.",
                     normalized,
-                    body
+                    crate::api::truncate_error_body(&body)
                 )
             );
         }
@@ -809,6 +809,111 @@ impl AuthManager {
         }
         Ok(())
     }
+}
+
+pub(crate) async fn accept_oauth_callback(
+    listener: &TcpListener,
+    expected_state: &str,
+    timeout: std::time::Duration,
+) -> Result<String> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let port = listener.local_addr()?.port();
+
+    for _ in 0..16 {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(anyhow!(
+                "Tiempo de espera agotado esperando la autenticación en el navegador"
+            ));
+        }
+
+        let (mut stream, _) = tokio::time::timeout(remaining, listener.accept())
+            .await
+            .context("Tiempo de espera agotado esperando la autenticación en el navegador")??;
+
+        let mut buf = vec![0u8; 8192];
+        let n = stream.read(&mut buf).await?;
+        let request_str = String::from_utf8_lossy(&buf[..n]);
+        let first_line = request_str.lines().next().unwrap_or("");
+        let path = first_line.split_whitespace().nth(1).unwrap_or("/");
+        let full_redirect = format!("http://localhost:{}{}", port, path);
+        let Ok(parsed) = Url::parse(&full_redirect) else {
+            let _ = stream
+                .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            let _ = stream.flush().await;
+            continue;
+        };
+
+        let mut code: Option<String> = None;
+        let mut returned_state: Option<String> = None;
+        let mut error_msg: Option<String> = None;
+        let mut has_oauth_param = false;
+
+        for (k, v) in parsed.query_pairs() {
+            match k.as_ref() {
+                "code" => {
+                    code = Some(v.to_string());
+                    has_oauth_param = true;
+                }
+                "state" => {
+                    returned_state = Some(v.to_string());
+                    has_oauth_param = true;
+                }
+                "error_description" | "error" => {
+                    error_msg = Some(v.to_string());
+                    has_oauth_param = true;
+                }
+                _ => {}
+            }
+        }
+
+        if parsed.path() == "/favicon.ico" || !has_oauth_param {
+            let _ = stream
+                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            let _ = stream.flush().await;
+            continue;
+        }
+
+        let state_ok = error_msg.is_none()
+            && returned_state.as_deref() == Some(expected_state)
+            && code.is_some();
+
+        let html_body = if state_ok {
+            "<html><head><meta charset='utf-8'><title>SPOIberia - Autenticación Completada</title></head>\
+            <body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;'>\
+            <div style='background:#1e293b;padding:32px;border-radius:12px;border:1px solid #334155;text-align:center;'>\
+            <h2 style='color:#4ade80;margin-top:0;'>✓ Autenticación completada en SPOIberia</h2>\
+            <p>Ya puedes cerrar esta pestaña y volver a la terminal.</p></div></body></html>"
+        } else {
+            "<html><head><meta charset='utf-8'><title>SPOIberia - Error</title></head>\
+            <body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;'>\
+            <h2 style='color:#f87171;'>✗ Error en la autenticación</h2><p>Vuelve a la terminal para más detalles.</p></body></html>"
+        };
+
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            html_body.len(),
+            html_body
+        );
+        let _ = stream.write_all(response.as_bytes()).await;
+        let _ = stream.flush().await;
+
+        if let Some(err) = error_msg {
+            return Err(anyhow!("Error devuelto por Entra ID: {}", err));
+        }
+
+        if returned_state.as_deref() != Some(expected_state) {
+            return Err(anyhow!("El parámetro OAuth2 'state' no coincide"));
+        }
+
+        return code.ok_or_else(|| anyhow!("No se recibió código de autorización OAuth2"));
+    }
+
+    Err(anyhow!(
+        "Demasiadas conexiones sin respuesta OAuth2 válida en el callback local"
+    ))
 }
 
 #[cfg(test)]
@@ -996,5 +1101,56 @@ mod tests {
         let mode = std::fs::metadata(&session_path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_oauth_callback_ignores_favicon_and_validates_state() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let client_task = tokio::spawn(async move {
+            let mut s1 = tokio::net::TcpStream::connect(addr).await.unwrap();
+            s1.write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
+            let mut buf1 = [0u8; 1024];
+            let n1 = s1.read(&mut buf1).await.unwrap();
+            let resp1 = String::from_utf8_lossy(&buf1[..n1]);
+            assert!(resp1.starts_with("HTTP/1.1 404"));
+
+            let mut s2 = tokio::net::TcpStream::connect(addr).await.unwrap();
+            s2.write_all(b"GET /?code=test_code&state=good_state HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
+            let mut buf2 = [0u8; 2048];
+            let n2 = s2.read(&mut buf2).await.unwrap();
+            let resp2 = String::from_utf8_lossy(&buf2[..n2]);
+            assert!(resp2.starts_with("HTTP/1.1 200"));
+        });
+
+        let code = accept_oauth_callback(&listener, "good_state", std::time::Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(code, "test_code");
+        client_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_oauth_callback_rejects_mismatched_state() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let client_task = tokio::spawn(async move {
+            let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+            s.write_all(b"GET /?code=test_code&state=bad_state HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf).await;
+        });
+
+        let res = accept_oauth_callback(&listener, "good_state", std::time::Duration::from_secs(5)).await;
+        assert!(res.is_err());
+        client_task.await.unwrap();
     }
 }

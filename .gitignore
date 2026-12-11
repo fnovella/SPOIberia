@@ -5,3 +5,6 @@
 *.db-wal
 *.o
 .DS_Store
+exported-*.csv
+exported-*.json
+*.log
