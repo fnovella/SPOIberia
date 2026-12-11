@@ -89,9 +89,13 @@ spoiberia groups members --site "<URL>" --group "<NOMBRE_O_ID>" --json --non-int
 spoiberia members add --site "<URL>" --group "<GRUPO>" --users "a@dom.com,b@dom.com" --note "<motivo>" --dry-run --json --non-interactive
 ```
 
-### 4. Carpetas, herencia y permisos únicos
+### 4. Bibliotecas, carpetas, herencia y permisos únicos
 ```bash
 spoiberia libraries list --site "<URL>" --json --non-interactive
+spoiberia libraries permissions --site "<URL>" --library "<LIB>" --json --non-interactive
+spoiberia libraries grant --site "<URL>" --library "<LIB>" --group "<GRUPO>" --role "<ROL>" --copy-parent-roles --dry-run --json --non-interactive
+spoiberia libraries revoke --site "<URL>" --library "<LIB>" --group "<GRUPO>" --dry-run --json --non-interactive
+spoiberia libraries reset-inheritance --site "<URL>" --library "<LIB>" --dry-run --json --non-interactive
 spoiberia folders list --site "<URL>" --library "<LIB>" [--path "<RUTA>"] --json --non-interactive
 spoiberia folders permissions --site "<URL>" --library "<LIB>" --path "<RUTA>" --json --non-interactive
 

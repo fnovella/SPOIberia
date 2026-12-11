@@ -691,15 +691,27 @@ fn draw_grant_permission_modal(
         }
     };
 
+    let target_display = if relative_folder_path.trim_matches('/').is_empty() {
+        match lang {
+            Lang::Es => format!("Biblioteca raíz '{}'", library_title),
+            Lang::En => format!("Library root '{}'", library_title),
+        }
+    } else {
+        format!("{}/{}", library_title, relative_folder_path)
+    };
     let mut lines = vec![
         Line::from(""),
         Line::from(vec![
             Span::styled(
-                lang.tr("  Carpeta destino: ", "  Target folder: "),
+                if relative_folder_path.trim_matches('/').is_empty() {
+                    lang.tr("  Biblioteca:      ", "  Target library: ")
+                } else {
+                    lang.tr("  Carpeta destino: ", "  Target folder: ")
+                },
                 Style::default().fg(Color::Gray),
             ),
             Span::styled(
-                format!("{}/{}", library_title, relative_folder_path),
+                target_display,
                 Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
             ),
         ]),
@@ -937,17 +949,31 @@ fn draw_manage_folder_permissions_modal(
         ))
     };
 
+    let is_library_root = relative_folder_path.trim_matches('/').is_empty();
+    let header_target = if is_library_root {
+        match lang {
+            Lang::Es => format!("  Biblioteca raíz: {}", library_title),
+            Lang::En => format!("  Library root: {}", library_title),
+        }
+    } else {
+        format!("  {}/{}", library_title, relative_folder_path)
+    };
+    let modal_title = if is_library_root {
+        lang.tr(
+            " Gestionar Permisos de Biblioteca Raíz ",
+            " Manage Root Library Permissions ",
+        )
+    } else {
+        lang.tr(" Gestionar Permisos de Carpeta ", " Manage Folder Permissions ")
+    };
     let header = Paragraph::new(vec![
         Line::from(Span::styled(
-            format!("  {}/{}", library_title, relative_folder_path),
+            header_target,
             Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
         )),
         note_line,
     ])
-    .block(modal_block(
-        lang.tr(" Gestionar Permisos de Carpeta ", " Manage Folder Permissions "),
-        Color::Yellow,
-    ));
+    .block(modal_block(modal_title, Color::Yellow));
     f.render_widget(header, chunks[0]);
 
     if let Some(picker) = add_picker {
@@ -1238,12 +1264,20 @@ fn draw_confirm_reset_inheritance_modal(
             .collect::<Vec<_>>()
             .join(" | ")
     };
+    let is_library_root = relative_folder_path.trim_matches('/').is_empty();
     let lines = vec![
         Line::from(""),
         Line::from(Span::styled(
-            match lang {
-                Lang::Es => format!("  Carpeta: {}/{}", library_title, relative_folder_path),
-                Lang::En => format!("  Folder:  {}/{}", library_title, relative_folder_path),
+            if is_library_root {
+                match lang {
+                    Lang::Es => format!("  Biblioteca raíz: {}", library_title),
+                    Lang::En => format!("  Library root:    {}", library_title),
+                }
+            } else {
+                match lang {
+                    Lang::Es => format!("  Carpeta: {}/{}", library_title, relative_folder_path),
+                    Lang::En => format!("  Folder:  {}/{}", library_title, relative_folder_path),
+                }
             },
             Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
         )),

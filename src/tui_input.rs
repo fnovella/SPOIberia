@@ -519,15 +519,28 @@ fn handle_tab_folders_keys(app: &mut App, key: KeyEvent) {
             };
             if !target_has_unique_roles {
                 app.status_toast = Some((
-                    match app.lang {
-                        Lang::Es => format!(
-                            "La carpeta '{}' ya hereda permisos de {}",
-                            rel_path, inheritance.inherited_from_label
-                        ),
-                        Lang::En => format!(
-                            "Folder '{}' already inherits permissions from {}",
-                            rel_path, inheritance.inherited_from_label
-                        ),
+                    if rel_path.is_empty() {
+                        match app.lang {
+                            Lang::Es => format!(
+                                "La biblioteca '{}' ya hereda permisos de {}",
+                                lib_title, inheritance.inherited_from_label
+                            ),
+                            Lang::En => format!(
+                                "Library '{}' already inherits permissions from {}",
+                                lib_title, inheritance.inherited_from_label
+                            ),
+                        }
+                    } else {
+                        match app.lang {
+                            Lang::Es => format!(
+                                "La carpeta '{}' ya hereda permisos de {}",
+                                rel_path, inheritance.inherited_from_label
+                            ),
+                            Lang::En => format!(
+                                "Folder '{}' already inherits permissions from {}",
+                                rel_path, inheritance.inherited_from_label
+                            ),
+                        }
                     },
                     false,
                 ));
@@ -2088,52 +2101,88 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
                 .unwrap_or_else(|| "SharePointGroup".to_string());
 
                 if let Some(ref site) = app.current_site {
+                    let is_library_root = relative_folder_path.trim_matches('/').is_empty();
+                    let target_label = if is_library_root {
+                        format!("{} (raíz)", library_title)
+                    } else {
+                        relative_folder_path.clone()
+                    };
                     if should_create_group {
                         app.staging.push(StagingOp::CreateGroup {
                             site_url: site.url.clone(),
                             group_title: grp.clone(),
-                            description: format!("Grupo para carpeta {}", relative_folder_path),
+                            description: format!("Grupo para {}", target_label),
                         });
                     }
-                    if !target_has_unique_roles || clear_subscopes {
-                        app.staging.push(StagingOp::BreakFolderInheritance {
+                    if is_library_root {
+                        if !target_has_unique_roles || clear_subscopes {
+                            app.staging.push(StagingOp::BreakLibraryInheritance {
+                                site_url: site.url.clone(),
+                                library_title: library_title.clone(),
+                                copy_parent_roles,
+                                clear_subscopes,
+                            });
+                        }
+                        if replace_inherited_roles {
+                            for old_role in &impact.conflicting_roles {
+                                app.staging.push(StagingOp::RemoveLibraryRole {
+                                    site_url: site.url.clone(),
+                                    library_title: library_title.clone(),
+                                    principal_name: grp.clone(),
+                                    principal_type: matched_principal_type.clone(),
+                                    role_name: old_role.clone(),
+                                });
+                            }
+                        }
+                        app.staging.push(StagingOp::AssignLibraryRole {
                             site_url: site.url.clone(),
-                            library_title: library_title.clone(),
-                            relative_folder_path: relative_folder_path.clone(),
-                            copy_parent_roles,
-                            clear_subscopes,
+                            library_title,
+                            principal_name: grp.clone(),
+                            principal_type: matched_principal_type,
+                            role_name: role_name.clone(),
+                            create_group_if_missing: should_create_group,
                         });
-                    }
-                    if replace_inherited_roles {
-                        for old_role in &impact.conflicting_roles {
-                            app.staging.push(StagingOp::RemoveFolderRole {
+                    } else {
+                        if !target_has_unique_roles || clear_subscopes {
+                            app.staging.push(StagingOp::BreakFolderInheritance {
                                 site_url: site.url.clone(),
                                 library_title: library_title.clone(),
                                 relative_folder_path: relative_folder_path.clone(),
-                                principal_name: grp.clone(),
-                                principal_type: matched_principal_type.clone(),
-                                role_name: old_role.clone(),
+                                copy_parent_roles,
+                                clear_subscopes,
                             });
                         }
+                        if replace_inherited_roles {
+                            for old_role in &impact.conflicting_roles {
+                                app.staging.push(StagingOp::RemoveFolderRole {
+                                    site_url: site.url.clone(),
+                                    library_title: library_title.clone(),
+                                    relative_folder_path: relative_folder_path.clone(),
+                                    principal_name: grp.clone(),
+                                    principal_type: matched_principal_type.clone(),
+                                    role_name: old_role.clone(),
+                                });
+                            }
+                        }
+                        app.staging.push(StagingOp::AssignFolderRole {
+                            site_url: site.url.clone(),
+                            library_title,
+                            relative_folder_path: relative_folder_path.clone(),
+                            principal_name: grp.clone(),
+                            principal_type: matched_principal_type,
+                            role_name: role_name.clone(),
+                            create_group_if_missing: should_create_group,
+                        });
                     }
-                    app.staging.push(StagingOp::AssignFolderRole {
-                        site_url: site.url.clone(),
-                        library_title,
-                        relative_folder_path: relative_folder_path.clone(),
-                        principal_name: grp.clone(),
-                        principal_type: matched_principal_type,
-                        role_name: role_name.clone(),
-                        create_group_if_missing: should_create_group,
-                    });
                     app.status_toast = Some((
                         match app.lang {
                             Lang::Es => format!(
                                 "✓ Permiso [{}] para '{}' en '{}' encolado en Staging. Pulsa 'A' para Aplicar.",
-                                role_name, grp, relative_folder_path
+                                role_name, grp, target_label
                             ),
                             Lang::En => format!(
                                 "✓ Permission [{}] for '{}' on '{}' queued in Staging. Press 'A' to Apply.",
-                                role_name, grp, relative_folder_path
+                                role_name, grp, target_label
                             ),
                         },
                         false,
@@ -2354,20 +2403,33 @@ fn queue_reset_folder_inheritance(
     relative_folder_path: String,
 ) {
     if let Some(ref site) = app.current_site {
-        app.staging.push(StagingOp::ResetFolderInheritance {
-            site_url: site.url.clone(),
-            library_title,
-            relative_folder_path: relative_folder_path.clone(),
-        });
+        let is_library_root = relative_folder_path.trim_matches('/').is_empty();
+        let target_label = if is_library_root {
+            library_title.clone()
+        } else {
+            relative_folder_path.clone()
+        };
+        if is_library_root {
+            app.staging.push(StagingOp::ResetLibraryInheritance {
+                site_url: site.url.clone(),
+                library_title,
+            });
+        } else {
+            app.staging.push(StagingOp::ResetFolderInheritance {
+                site_url: site.url.clone(),
+                library_title,
+                relative_folder_path: relative_folder_path.clone(),
+            });
+        }
         app.status_toast = Some((
             match app.lang {
                 Lang::Es => format!(
                     "✓ Encolada restauración de herencia en '{}'. Pulsa 'A' para Aplicar.",
-                    relative_folder_path
+                    target_label
                 ),
                 Lang::En => format!(
                     "✓ Queued inheritance reset on '{}'. Press 'A' to Apply.",
-                    relative_folder_path
+                    target_label
                 ),
             },
             false,

@@ -799,6 +799,7 @@ impl App {
     ) -> Vec<FolderAccessRow> {
         let target_site = site_url.trim_end_matches('/');
         let target_path = relative_folder_path.trim_matches('/');
+        let is_library_root = target_path.is_empty();
         let mut rows = Vec::new();
 
         let assign_ops: Vec<(usize, &str, &str, &str)> = self
@@ -815,9 +816,28 @@ impl App {
                     principal_type,
                     role_name,
                     ..
-                } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                } if !is_library_root
+                    && s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
                     && l.eq_ignore_ascii_case(library_title)
                     && p.trim_matches('/').eq_ignore_ascii_case(target_path) =>
+                {
+                    Some((
+                        op_idx,
+                        principal_name.as_str(),
+                        principal_type.as_str(),
+                        role_name.as_str(),
+                    ))
+                }
+                StagingOp::AssignLibraryRole {
+                    site_url: s,
+                    library_title: l,
+                    principal_name,
+                    principal_type,
+                    role_name,
+                    ..
+                } if is_library_root
+                    && s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                    && l.eq_ignore_ascii_case(library_title) =>
                 {
                     Some((
                         op_idx,
@@ -833,21 +853,37 @@ impl App {
 
         for (principal, ptype, orig_role) in entries {
             let staged_remove = self.staging.ops.iter().any(|op| {
-                matches!(
-                    op,
-                    StagingOp::RemoveFolderRole {
-                        site_url: s,
-                        library_title: l,
-                        relative_folder_path: p,
-                        principal_name: pr,
-                        role_name: r,
-                        ..
-                    } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
-                        && l.eq_ignore_ascii_case(library_title)
-                        && p.trim_matches('/').eq_ignore_ascii_case(target_path)
-                        && pr.eq_ignore_ascii_case(principal)
-                        && r.eq_ignore_ascii_case(orig_role)
-                )
+                if is_library_root {
+                    matches!(
+                        op,
+                        StagingOp::RemoveLibraryRole {
+                            site_url: s,
+                            library_title: l,
+                            principal_name: pr,
+                            role_name: r,
+                            ..
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                            && l.eq_ignore_ascii_case(library_title)
+                            && pr.eq_ignore_ascii_case(principal)
+                            && r.eq_ignore_ascii_case(orig_role)
+                    )
+                } else {
+                    matches!(
+                        op,
+                        StagingOp::RemoveFolderRole {
+                            site_url: s,
+                            library_title: l,
+                            relative_folder_path: p,
+                            principal_name: pr,
+                            role_name: r,
+                            ..
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                            && l.eq_ignore_ascii_case(library_title)
+                            && p.trim_matches('/').eq_ignore_ascii_case(target_path)
+                            && pr.eq_ignore_ascii_case(principal)
+                            && r.eq_ignore_ascii_case(orig_role)
+                    )
+                }
             });
 
             let staged_assign = if staged_remove {
@@ -933,8 +969,9 @@ impl App {
     ) {
         let target_site = site_url.trim_end_matches('/');
         let target_path = relative_folder_path.trim_matches('/');
+        let is_library_root = target_path.is_empty();
         self.staging.ops.retain(|op| {
-            let (is_assign, is_remove, s, l, p, pr, r) = match op {
+            let (is_assign, is_remove, s, l, matches_path, pr, r) = match op {
                 StagingOp::AssignFolderRole {
                     site_url,
                     library_title,
@@ -942,12 +979,14 @@ impl App {
                     principal_name,
                     role_name,
                     ..
-                } => (
+                } if !is_library_root => (
                     true,
                     false,
                     site_url,
                     library_title,
-                    relative_folder_path,
+                    relative_folder_path
+                        .trim_matches('/')
+                        .eq_ignore_ascii_case(target_path),
                     principal_name,
                     role_name,
                 ),
@@ -958,12 +997,44 @@ impl App {
                     principal_name,
                     role_name,
                     ..
-                } => (
+                } if !is_library_root => (
                     false,
                     true,
                     site_url,
                     library_title,
-                    relative_folder_path,
+                    relative_folder_path
+                        .trim_matches('/')
+                        .eq_ignore_ascii_case(target_path),
+                    principal_name,
+                    role_name,
+                ),
+                StagingOp::AssignLibraryRole {
+                    site_url,
+                    library_title,
+                    principal_name,
+                    role_name,
+                    ..
+                } if is_library_root => (
+                    true,
+                    false,
+                    site_url,
+                    library_title,
+                    true,
+                    principal_name,
+                    role_name,
+                ),
+                StagingOp::RemoveLibraryRole {
+                    site_url,
+                    library_title,
+                    principal_name,
+                    role_name,
+                    ..
+                } if is_library_root => (
+                    false,
+                    true,
+                    site_url,
+                    library_title,
+                    true,
                     principal_name,
                     role_name,
                 ),
@@ -978,7 +1049,7 @@ impl App {
             !(kind_matches
                 && s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
                 && l.eq_ignore_ascii_case(library_title)
-                && p.trim_matches('/').eq_ignore_ascii_case(target_path)
+                && matches_path
                 && pr.eq_ignore_ascii_case(principal_name))
         });
     }
@@ -991,13 +1062,22 @@ impl App {
         target_has_unique_roles: bool,
     ) {
         if !target_has_unique_roles {
-            self.staging.push(StagingOp::BreakFolderInheritance {
-                site_url: site_url.to_string(),
-                library_title: library_title.to_string(),
-                relative_folder_path: relative_folder_path.to_string(),
-                copy_parent_roles: true,
-                clear_subscopes: false,
-            });
+            if relative_folder_path.trim_matches('/').is_empty() {
+                self.staging.push(StagingOp::BreakLibraryInheritance {
+                    site_url: site_url.to_string(),
+                    library_title: library_title.to_string(),
+                    copy_parent_roles: true,
+                    clear_subscopes: false,
+                });
+            } else {
+                self.staging.push(StagingOp::BreakFolderInheritance {
+                    site_url: site_url.to_string(),
+                    library_title: library_title.to_string(),
+                    relative_folder_path: relative_folder_path.to_string(),
+                    copy_parent_roles: true,
+                    clear_subscopes: false,
+                });
+            }
         }
     }
 
@@ -1017,28 +1097,47 @@ impl App {
             return;
         };
 
+        let is_library_root = relative_folder_path.trim_matches('/').is_empty();
         if original_role.is_none() {
             let target_site = site_url.trim_end_matches('/');
             let target_path = relative_folder_path.trim_matches('/');
             for op in &mut self.staging.ops {
-                if let StagingOp::AssignFolderRole {
-                    site_url: s,
-                    library_title: l,
-                    relative_folder_path: p,
-                    principal_name: pr,
-                    role_name,
-                    ..
-                } = op
-                {
-                    if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                match op {
+                    StagingOp::AssignFolderRole {
+                        site_url: s,
+                        library_title: l,
+                        relative_folder_path: p,
+                        principal_name: pr,
+                        role_name,
+                        ..
+                    } if !is_library_root
+                        && s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
                         && l.eq_ignore_ascii_case(library_title)
                         && p.trim_matches('/').eq_ignore_ascii_case(target_path)
                         && pr.eq_ignore_ascii_case(principal_name)
-                        && previous_effective_role.is_none_or(|prev| role_name.eq_ignore_ascii_case(prev))
+                        && previous_effective_role
+                            .is_none_or(|prev| role_name.eq_ignore_ascii_case(prev)) =>
                     {
                         *role_name = new_role.to_string();
                         return;
                     }
+                    StagingOp::AssignLibraryRole {
+                        site_url: s,
+                        library_title: l,
+                        principal_name: pr,
+                        role_name,
+                        ..
+                    } if is_library_root
+                        && s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                        && l.eq_ignore_ascii_case(library_title)
+                        && pr.eq_ignore_ascii_case(principal_name)
+                        && previous_effective_role
+                            .is_none_or(|prev| role_name.eq_ignore_ascii_case(prev)) =>
+                    {
+                        *role_name = new_role.to_string();
+                        return;
+                    }
+                    _ => {}
                 }
             }
             self.ensure_folder_inheritance_broken(
@@ -1052,15 +1151,26 @@ impl App {
                 .iter()
                 .filter(|g| g.kind != crate::models::GroupKind::SiteCollectionAdmin)
                 .any(|g| g.title.eq_ignore_ascii_case(principal_name));
-            self.staging.push(StagingOp::AssignFolderRole {
-                site_url,
-                library_title: library_title.to_string(),
-                relative_folder_path: relative_folder_path.to_string(),
-                principal_name: principal_name.to_string(),
-                principal_type: principal_type.to_string(),
-                role_name: new_role.to_string(),
-                create_group_if_missing: !group_exists,
-            });
+            if is_library_root {
+                self.staging.push(StagingOp::AssignLibraryRole {
+                    site_url,
+                    library_title: library_title.to_string(),
+                    principal_name: principal_name.to_string(),
+                    principal_type: principal_type.to_string(),
+                    role_name: new_role.to_string(),
+                    create_group_if_missing: !group_exists,
+                });
+            } else {
+                self.staging.push(StagingOp::AssignFolderRole {
+                    site_url,
+                    library_title: library_title.to_string(),
+                    relative_folder_path: relative_folder_path.to_string(),
+                    principal_name: principal_name.to_string(),
+                    principal_type: principal_type.to_string(),
+                    role_name: new_role.to_string(),
+                    create_group_if_missing: !group_exists,
+                });
+            }
             return;
         }
 
@@ -1100,23 +1210,41 @@ impl App {
             relative_folder_path,
             target_has_unique_roles,
         );
-        self.staging.push(StagingOp::RemoveFolderRole {
-            site_url: site_url.clone(),
-            library_title: library_title.to_string(),
-            relative_folder_path: relative_folder_path.to_string(),
-            principal_name: principal_name.to_string(),
-            principal_type: principal_type.to_string(),
-            role_name: orig.to_string(),
-        });
-        self.staging.push(StagingOp::AssignFolderRole {
-            site_url,
-            library_title: library_title.to_string(),
-            relative_folder_path: relative_folder_path.to_string(),
-            principal_name: principal_name.to_string(),
-            principal_type: principal_type.to_string(),
-            role_name: new_role.to_string(),
-            create_group_if_missing: false,
-        });
+        if is_library_root {
+            self.staging.push(StagingOp::RemoveLibraryRole {
+                site_url: site_url.clone(),
+                library_title: library_title.to_string(),
+                principal_name: principal_name.to_string(),
+                principal_type: principal_type.to_string(),
+                role_name: orig.to_string(),
+            });
+            self.staging.push(StagingOp::AssignLibraryRole {
+                site_url,
+                library_title: library_title.to_string(),
+                principal_name: principal_name.to_string(),
+                principal_type: principal_type.to_string(),
+                role_name: new_role.to_string(),
+                create_group_if_missing: false,
+            });
+        } else {
+            self.staging.push(StagingOp::RemoveFolderRole {
+                site_url: site_url.clone(),
+                library_title: library_title.to_string(),
+                relative_folder_path: relative_folder_path.to_string(),
+                principal_name: principal_name.to_string(),
+                principal_type: principal_type.to_string(),
+                role_name: orig.to_string(),
+            });
+            self.staging.push(StagingOp::AssignFolderRole {
+                site_url,
+                library_title: library_title.to_string(),
+                relative_folder_path: relative_folder_path.to_string(),
+                principal_name: principal_name.to_string(),
+                principal_type: principal_type.to_string(),
+                role_name: new_role.to_string(),
+                create_group_if_missing: false,
+            });
+        }
     }
 
     pub fn stage_folder_group_toggle_remove(
@@ -1182,14 +1310,24 @@ impl App {
             target_has_unique_roles,
         );
         if let Some(ref orig_role) = row.original_role {
-            self.staging.push(StagingOp::RemoveFolderRole {
-                site_url,
-                library_title: library_title.to_string(),
-                relative_folder_path: relative_folder_path.to_string(),
-                principal_name: row.principal_name.clone(),
-                principal_type: row.principal_type.clone(),
-                role_name: orig_role.clone(),
-            });
+            if relative_folder_path.trim_matches('/').is_empty() {
+                self.staging.push(StagingOp::RemoveLibraryRole {
+                    site_url,
+                    library_title: library_title.to_string(),
+                    principal_name: row.principal_name.clone(),
+                    principal_type: row.principal_type.clone(),
+                    role_name: orig_role.clone(),
+                });
+            } else {
+                self.staging.push(StagingOp::RemoveFolderRole {
+                    site_url,
+                    library_title: library_title.to_string(),
+                    relative_folder_path: relative_folder_path.to_string(),
+                    principal_name: row.principal_name.clone(),
+                    principal_type: row.principal_type.clone(),
+                    role_name: orig_role.clone(),
+                });
+            }
         }
     }
 
@@ -1241,6 +1379,28 @@ impl App {
             .selected_library()
             .map(|l| l.title.clone())
             .unwrap_or_else(|| "Documents".to_string());
+
+        if self.focus == PaneFocus::Left {
+            if let Some(lib_root) = self.folder_ancestors.first() {
+                let inh = FolderInheritanceSummary {
+                    inherited_from_label: self
+                        .lang
+                        .tr("Sitio raíz (SP.Web)", "Root Site (SP.Web)")
+                        .to_string(),
+                    inherited_from_path: String::new(),
+                    source_has_unique_roles: true,
+                    inherited_roles: lib_root.role_assignments.clone(),
+                };
+                return Some((
+                    lib_title,
+                    String::new(),
+                    lib_root.has_unique_role_assignments,
+                    lib_root.role_assignments.clone(),
+                    inh,
+                ));
+            }
+            return None;
+        }
 
         if let Some(folder) = self.selected_folder() {
             let inheritance = self.current_level_inheritance();

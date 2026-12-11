@@ -353,6 +353,60 @@ impl StagingQueue {
                     return;
                 }
             }
+            StagingOp::AssignLibraryRole {
+                site_url,
+                library_title,
+                principal_name,
+                role_name,
+                ..
+            } => {
+                let target_site = site_url.trim_end_matches('/');
+                if let Some(pos) = self.ops.iter().position(|existing| {
+                    matches!(
+                        existing,
+                        StagingOp::RemoveLibraryRole {
+                            site_url: s,
+                            library_title: l,
+                            principal_name: pr,
+                            role_name: r,
+                            ..
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                            && l.eq_ignore_ascii_case(library_title)
+                            && pr.eq_ignore_ascii_case(principal_name)
+                            && r.eq_ignore_ascii_case(role_name)
+                    )
+                }) {
+                    self.ops.remove(pos);
+                    return;
+                }
+            }
+            StagingOp::RemoveLibraryRole {
+                site_url,
+                library_title,
+                principal_name,
+                role_name,
+                ..
+            } => {
+                let target_site = site_url.trim_end_matches('/');
+                if let Some(pos) = self.ops.iter().position(|existing| {
+                    matches!(
+                        existing,
+                        StagingOp::AssignLibraryRole {
+                            site_url: s,
+                            library_title: l,
+                            principal_name: pr,
+                            role_name: r,
+                            ..
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                            && l.eq_ignore_ascii_case(library_title)
+                            && pr.eq_ignore_ascii_case(principal_name)
+                            && r.eq_ignore_ascii_case(role_name)
+                    )
+                }) {
+                    self.ops.remove(pos);
+                    return;
+                }
+            }
             StagingOp::AssignSiteRole {
                 site_url,
                 group_title,

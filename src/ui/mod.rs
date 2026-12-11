@@ -434,12 +434,13 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
             ],
             (WorkspaceTab::LibrariesAndFolders, PaneFocus::Left) => vec![
                 ("Tab", "Carpetas"),
+                ("p/P", "Permisos"),
+                ("x", "Herencia"),
                 ("o/O", "Sync"),
                 ("b", "Nueva Bib"),
                 ("i/e", "CSV/JSON"),
                 ("A", "APLICAR"),
                 ("?", "Ayuda"),
-                ("Esc", "Sitios"),
             ],
             (WorkspaceTab::LibrariesAndFolders, PaneFocus::Right) => vec![
                 ("Tab", "Bibs"),
@@ -556,12 +557,13 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
             ],
             (WorkspaceTab::LibrariesAndFolders, PaneFocus::Left) => vec![
                 ("Tab", "Folders"),
+                ("p/P", "Perms"),
+                ("x", "Inherit"),
                 ("o/O", "Sync"),
                 ("b", "New Lib"),
                 ("i/e", "CSV/JSON"),
                 ("A", "APPLY"),
                 ("?", "Help"),
-                ("Esc", "Sites"),
             ],
             (WorkspaceTab::LibrariesAndFolders, PaneFocus::Right) => vec![
                 ("Tab", "Libs"),
@@ -2306,5 +2308,95 @@ mod tests {
         let modal_text = buffer_text(terminal.backend().buffer());
         assert!(modal_text.contains("Mi Rol"));
         assert!(modal_text.contains("[x] ViewListItems"));
+    }
+
+    #[test]
+    fn test_library_root_permissions_modal_and_staging() {
+        use crate::models::{FolderAncestorInfo, FolderPermissionEntry, SpoLibrary, StagingOp};
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::LibrariesAndFolders;
+        app.focus = PaneFocus::Left;
+        app.current_site = Some(SpoSite {
+            title: "Sitio Libs".to_string(),
+            url: "https://contoso.sharepoint.com/sites/Libs".to_string(),
+            description: None,
+            role: SiteRole::SiteAdmin,
+            is_site_admin: true,
+        });
+        app.libraries = vec![SpoLibrary {
+            id: "11111111-1111-1111-1111-111111111111".to_string(),
+            title: "Documentos".to_string(),
+            server_relative_url: "/sites/Libs/Shared Documents".to_string(),
+            item_count: 10,
+            is_default_documents: true,
+            exclude_from_offline_client: false,
+            views_total: 1,
+            views_hiding_shortcut: 0,
+            views_hiding_sync: 0,
+            shortcut_button_hidden: false,
+        }];
+        app.folder_ancestors = vec![FolderAncestorInfo {
+            name: "Documentos".to_string(),
+            relative_path: String::new(),
+            server_relative_url: "/sites/Libs/Shared Documents".to_string(),
+            has_unique_role_assignments: false,
+            role_assignments: vec![FolderPermissionEntry {
+                principal_id: 5,
+                principal_title: "Sitio Libs Members".to_string(),
+                principal_login_name: "Sitio Libs Members".to_string(),
+                principal_type: "SharePointGroup".to_string(),
+                roles: vec!["Edit".to_string()],
+            }],
+        }];
+
+        app.open_manage_folder_permissions_modal();
+        assert!(matches!(
+            app.modal,
+            Modal::ManageFolderPermissions {
+                ref library_title,
+                ref relative_folder_path,
+                target_has_unique_roles: false,
+                ..
+            } if library_title == "Documentos" && relative_folder_path.is_empty()
+        ));
+
+        let rows = app.folder_access_rows(
+            "https://contoso.sharepoint.com/sites/Libs",
+            "Documentos",
+            "",
+            &[(
+                "Sitio Libs Members".to_string(),
+                "SharePointGroup".to_string(),
+                "Edit".to_string(),
+            )],
+        );
+        assert_eq!(rows.len(), 1);
+        app.stage_folder_group_role_change(
+            "Documentos",
+            "",
+            false,
+            "Sitio Libs Members",
+            "SharePointGroup",
+            Some("Edit"),
+            None,
+            "Read",
+        );
+        assert!(app
+            .staging
+            .ops
+            .iter()
+            .any(|op| matches!(op, StagingOp::BreakLibraryInheritance { library_title, .. } if library_title == "Documentos")));
+        assert!(app
+            .staging
+            .ops
+            .iter()
+            .any(|op| matches!(op, StagingOp::RemoveLibraryRole { library_title, role_name, .. } if library_title == "Documentos" && role_name == "Edit")));
+        assert!(app
+            .staging
+            .ops
+            .iter()
+            .any(|op| matches!(op, StagingOp::AssignLibraryRole { library_title, role_name, .. } if library_title == "Documentos" && role_name == "Read")));
     }
 }

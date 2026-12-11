@@ -449,6 +449,76 @@ pub enum LibrariesCommand {
         #[arg(long = "dry-run")]
         dry_run: bool,
     },
+    /// Consulta los permisos actuales (y si hereda del sitio o tiene herencia rota) de una biblioteca raíz
+    Permissions {
+        #[arg(long = "site")]
+        site: String,
+        #[arg(long = "library", default_value = "Documents")]
+        library: String,
+    },
+    /// Asigna permisos únicos a nivel de biblioteca raíz (rompe herencia si heredaba del sitio)
+    Grant {
+        #[arg(long = "site")]
+        site: String,
+        #[arg(long = "library", default_value = "Documents")]
+        library: String,
+        /// Nombre(s) de grupo de SharePoint
+        #[arg(long = "group")]
+        group: Vec<String>,
+        /// Email/UPN o LoginName de usuario(s) directo(s)
+        #[arg(long = "user")]
+        user: Vec<String>,
+        /// Nivel de permiso (Read, Contribute, Edit, Full Control o nivel personalizado)
+        #[arg(long = "role")]
+        role: String,
+        /// Al romper herencia por primera vez, copiar los permisos actuales del sitio (por defecto: false)
+        #[arg(long = "copy-parent-roles")]
+        copy_parent_roles: bool,
+        /// Limpiar permisos únicos en subcarpetas/archivos hijos al romper herencia
+        #[arg(long = "clear-subscopes")]
+        clear_subscopes: bool,
+        /// Si ya tiene roles copiados del sitio, reemplazar roles anteriores de los grupos/usuarios indicados
+        #[arg(long = "replace-inherited")]
+        replace_inherited: bool,
+        /// No crear automáticamente el grupo de SharePoint si aún no existe
+        #[arg(long = "no-create-group")]
+        no_create_group: bool,
+        #[arg(long = "note")]
+        note: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+    /// Revoca permisos a nivel de biblioteca raíz (rompe herencia si es necesario para aislarla del sitio)
+    Revoke {
+        #[arg(long = "site")]
+        site: String,
+        #[arg(long = "library", default_value = "Documents")]
+        library: String,
+        /// Nombre(s) de grupo de SharePoint
+        #[arg(long = "group")]
+        group: Vec<String>,
+        /// Email/UPN o LoginName de usuario(s) directo(s)
+        #[arg(long = "user")]
+        user: Vec<String>,
+        /// Nivel de permiso específico a revocar (si se omite, revoca todos sus roles en la biblioteca)
+        #[arg(long = "role")]
+        role: Option<String>,
+        #[arg(long = "note")]
+        note: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+    /// Restaura la herencia de permisos de la biblioteca raíz desde el sitio (`ResetRoleInheritance`)
+    ResetInheritance {
+        #[arg(long = "site")]
+        site: String,
+        #[arg(long = "library", default_value = "Documents")]
+        library: String,
+        #[arg(long = "note")]
+        note: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1481,6 +1551,264 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                     &actor_upn,
                     site,
                     "CLI",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
+            }
+            LibrariesCommand::Permissions { site, library } => {
+                let libs = spo.get_document_libraries(site).await?;
+                let lib = libs
+                    .into_iter()
+                    .find(|l| {
+                        l.title.eq_ignore_ascii_case(library)
+                            || (library.eq_ignore_ascii_case("Documents") && l.is_default_documents)
+                    })
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("No se encontró la biblioteca '{}' en '{}'", library, site)
+                    })?;
+                let info = spo
+                    .get_library_inheritance_info(site, &lib.id, &lib.title, &lib.server_relative_url)
+                    .await?;
+                let payload = json!({
+                    "site_url": site,
+                    "library_id": lib.id,
+                    "library_title": lib.title,
+                    "server_relative_url": lib.server_relative_url,
+                    "has_unique_role_assignments": info.has_unique_role_assignments,
+                    "role_assignments": info.role_assignments,
+                });
+                print_output(&payload, format, || {
+                    println!(
+                        "Biblioteca: {} ({})",
+                        lib.title, lib.server_relative_url
+                    );
+                    println!(
+                        "Herencia:   {}",
+                        if info.has_unique_role_assignments {
+                            "Permisos únicos (herencia rota)"
+                        } else {
+                            "Heredando del sitio raíz (SP.Web)"
+                        }
+                    );
+                    println!("{:<32} | {:<16} | ROLES", "PRINCIPAL", "TIPO");
+                    println!("{}", "-".repeat(76));
+                    for entry in &info.role_assignments {
+                        println!(
+                            "{:<32} | {:<16} | {}",
+                            truncate(&entry.principal_title, 32),
+                            entry.principal_type,
+                            entry.roles.join(", ")
+                        );
+                    }
+                })?;
+            }
+            LibrariesCommand::Grant {
+                site,
+                library,
+                group,
+                user,
+                role,
+                copy_parent_roles,
+                clear_subscopes,
+                replace_inherited,
+                no_create_group,
+                note,
+                dry_run,
+            } => {
+                if group.is_empty() && user.is_empty() {
+                    anyhow::bail!(
+                        "Debes especificar al menos un `--group` o `--user` para asignar permisos."
+                    );
+                }
+                let libs = spo.get_document_libraries(site).await?;
+                let lib = libs
+                    .into_iter()
+                    .find(|l| {
+                        l.title.eq_ignore_ascii_case(library)
+                            || (library.eq_ignore_ascii_case("Documents") && l.is_default_documents)
+                    })
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("No se encontró la biblioteca '{}' en '{}'", library, site)
+                    })?;
+                let info = spo
+                    .get_library_inheritance_info(site, &lib.id, &lib.title, &lib.server_relative_url)
+                    .await?;
+                let mut q = StagingQueue::new();
+                if !info.has_unique_role_assignments {
+                    q.push(StagingOp::BreakLibraryInheritance {
+                        site_url: site.clone(),
+                        library_title: lib.title.clone(),
+                        copy_parent_roles: *copy_parent_roles,
+                        clear_subscopes: *clear_subscopes,
+                    });
+                }
+                if *replace_inherited && (info.has_unique_role_assignments || *copy_parent_roles) {
+                    let targets: Vec<(&String, &str)> = group
+                        .iter()
+                        .map(|g| (g, "SharePointGroup"))
+                        .chain(user.iter().map(|u| (u, "User")))
+                        .collect();
+                    for (principal, ptype) in targets {
+                        for existing in &info.role_assignments {
+                            if existing.principal_title.eq_ignore_ascii_case(principal)
+                                || existing.principal_login_name.eq_ignore_ascii_case(principal)
+                            {
+                                for old_role in &existing.roles {
+                                    if !old_role.eq_ignore_ascii_case(role) {
+                                        q.push(StagingOp::RemoveLibraryRole {
+                                            site_url: site.clone(),
+                                            library_title: lib.title.clone(),
+                                            principal_name: existing.principal_title.clone(),
+                                            principal_type: ptype.to_string(),
+                                            role_name: old_role.clone(),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                for g in group {
+                    q.push(StagingOp::AssignLibraryRole {
+                        site_url: site.clone(),
+                        library_title: lib.title.clone(),
+                        principal_name: g.clone(),
+                        principal_type: "SharePointGroup".to_string(),
+                        role_name: role.clone(),
+                        create_group_if_missing: !*no_create_group,
+                    });
+                }
+                for u in user {
+                    q.push(StagingOp::AssignLibraryRole {
+                        site_url: site.clone(),
+                        library_title: lib.title.clone(),
+                        principal_name: u.clone(),
+                        principal_type: "User".to_string(),
+                        role_name: role.clone(),
+                        create_group_if_missing: false,
+                    });
+                }
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI_LIBRARY_GRANT",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
+            }
+            LibrariesCommand::Revoke {
+                site,
+                library,
+                group,
+                user,
+                role,
+                note,
+                dry_run,
+            } => {
+                if group.is_empty() && user.is_empty() {
+                    anyhow::bail!(
+                        "Debes especificar al menos un `--group` o `--user` para revocar permisos."
+                    );
+                }
+                let libs = spo.get_document_libraries(site).await?;
+                let lib = libs
+                    .into_iter()
+                    .find(|l| {
+                        l.title.eq_ignore_ascii_case(library)
+                            || (library.eq_ignore_ascii_case("Documents") && l.is_default_documents)
+                    })
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("No se encontró la biblioteca '{}' en '{}'", library, site)
+                    })?;
+                let info = spo
+                    .get_library_inheritance_info(site, &lib.id, &lib.title, &lib.server_relative_url)
+                    .await?;
+                let mut q = StagingQueue::new();
+                if !info.has_unique_role_assignments {
+                    q.push(StagingOp::BreakLibraryInheritance {
+                        site_url: site.clone(),
+                        library_title: lib.title.clone(),
+                        copy_parent_roles: true,
+                        clear_subscopes: false,
+                    });
+                }
+                let targets: Vec<(&String, &str)> = group
+                    .iter()
+                    .map(|g| (g, "SharePointGroup"))
+                    .chain(user.iter().map(|u| (u, "User")))
+                    .collect();
+                for (principal, ptype) in targets {
+                    if let Some(ref specific_role) = role {
+                        q.push(StagingOp::RemoveLibraryRole {
+                            site_url: site.clone(),
+                            library_title: lib.title.clone(),
+                            principal_name: principal.clone(),
+                            principal_type: ptype.to_string(),
+                            role_name: specific_role.clone(),
+                        });
+                    } else {
+                        for existing in &info.role_assignments {
+                            if existing.principal_title.eq_ignore_ascii_case(principal)
+                                || existing.principal_login_name.eq_ignore_ascii_case(principal)
+                            {
+                                for r in &existing.roles {
+                                    q.push(StagingOp::RemoveLibraryRole {
+                                        site_url: site.clone(),
+                                        library_title: lib.title.clone(),
+                                        principal_name: existing.principal_title.clone(),
+                                        principal_type: ptype.to_string(),
+                                        role_name: r.clone(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI_LIBRARY_REVOKE",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
+            }
+            LibrariesCommand::ResetInheritance {
+                site,
+                library,
+                note,
+                dry_run,
+            } => {
+                let libs = spo.get_document_libraries(site).await?;
+                let lib = libs
+                    .into_iter()
+                    .find(|l| {
+                        l.title.eq_ignore_ascii_case(library)
+                            || (library.eq_ignore_ascii_case("Documents") && l.is_default_documents)
+                    })
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("No se encontró la biblioteca '{}' en '{}'", library, site)
+                    })?;
+                let mut q = StagingQueue::new();
+                q.push(StagingOp::ResetLibraryInheritance {
+                    site_url: site.clone(),
+                    library_title: lib.title,
+                });
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI_LIBRARY_RESET_INHERITANCE",
                     note.as_deref(),
                     *dry_run,
                     format,
@@ -2948,6 +3276,71 @@ mod tests {
                     ..
                 }
             }) if user == "ana@contoso.com" && lib == "Documentos" && p == "01_Dir"
+        ));
+    }
+
+    #[test]
+    fn test_libraries_permissions_cli_parsing() {
+        let perms = Cli::try_parse_from([
+            "spoiberia",
+            "libraries",
+            "permissions",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--library",
+            "Documentos",
+        ])
+        .unwrap();
+        assert!(matches!(
+            perms.command,
+            Some(Commands::Libraries {
+                action: LibrariesCommand::Permissions { ref library, .. }
+            }) if library == "Documentos"
+        ));
+
+        let grant = Cli::try_parse_from([
+            "spoiberia",
+            "libraries",
+            "grant",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--library",
+            "Documentos",
+            "--group",
+            "MiGrupo",
+            "--role",
+            "Read",
+            "--copy-parent-roles",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            grant.command,
+            Some(Commands::Libraries {
+                action: LibrariesCommand::Grant {
+                    copy_parent_roles: true,
+                    dry_run: true,
+                    ..
+                }
+            })
+        ));
+
+        let reset = Cli::try_parse_from([
+            "spoiberia",
+            "libraries",
+            "reset-inheritance",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--library",
+            "Documentos",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            reset.command,
+            Some(Commands::Libraries {
+                action: LibrariesCommand::ResetInheritance { dry_run: true, .. }
+            })
         ));
     }
 }

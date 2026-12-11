@@ -71,7 +71,7 @@ spoiberia
 - **Global**: `q` (Salir), `?` (Ayuda), `A` (**Aplicar cambios en Staging**), `1`/`2`/`3`/`4`/`5` (Cambiar entre pestañas del sitio), `O` (Menú Sync SharePoint / Accesos OneDrive / Compartir por miembros `MembersCanShare` en el sitio y sus bibliotecas).
 - **Selector de Sitios**: `↑`/`↓` (Navegar), `Enter` (Abrir sitio), `/` (Filtrar local), `s` (Buscar en el tenant), `u` (Abrir URL manual), `c` (Fijar como sitio Origen para Clonado).
 - **Pestaña 1 (Grupos y Usuarios)**: `Tab`/`←`/`→` (Cambiar panel), `a` (Buscar usuario en directorio M365 y asignar al grupo o a `[SCA]`), `d` (Remover usuario del grupo o de `[SCA]`), `g` (Crear grupo), `p` (Editar niveles de permiso del grupo en el sitio).
-- **Pestaña 2 (Bibliotecas y Carpetas)**: `Enter` (Entrar en carpeta / subir si `..`), `Backspace`/`u` (Subir nivel), `o` (Menú Sync SharePoint / Accesos OneDrive en biblioteca seleccionada), `O` (Menú en sitio y todas sus bibliotecas, incluyendo `MembersCanShare`), `n` (Nueva carpeta en nivel actual), `b` (Nueva biblioteca), `p`/`d` (Gestionar permisos de carpeta: tabla de grupos, `←`/`→` cambiar nivel, `a` añadir grupo, `d` quitar grupo), `P` (Permisos avanzados de herencia), `x` (Restaurar herencia del padre), `i` (Importar matriz CSV/JSON), `e` (Exportar matriz CSV/JSON).
+- **Pestaña 2 (Bibliotecas y Carpetas)**: `Enter` (Entrar en carpeta / subir si `..`), `Backspace`/`u` (Subir nivel), `o` (Menú Sync SharePoint / Accesos OneDrive en biblioteca seleccionada), `O` (Menú en sitio y todas sus bibliotecas, incluyendo `MembersCanShare`), `n` (Nueva carpeta en nivel actual), `b` (Nueva biblioteca), `p`/`d` (Gestionar permisos de carpeta o de biblioteca raíz si el foco está en Bibliotecas: tabla de grupos, `←`/`→` cambiar nivel, `a` añadir grupo, `d` quitar grupo), `P` (Permisos avanzados de herencia en carpeta o biblioteca raíz), `x` (Restaurar herencia del padre / sitio en biblioteca raíz), `i` (Importar matriz CSV/JSON), `e` (Exportar matriz CSV/JSON).
 - **Pestaña 3 (Clonar Sitio)**: `Espacio` (Marcar/desmarcar opciones), `s` (URL Sitio Origen), `Enter` (Generar plan de clonado en Staging), `L` (Abrir log de ejecución y verificación; `f` auto-scroll, `e` exportar `.log`).
 - **Pestaña 4 (Otros)**: `↑`/`↓` (Cambiar entre *Métrica de almacenamiento*, *Comprobar permisos de usuario*, *Papelera de reciclaje* y *Niveles de permiso (Roles)*), `Enter` (Entrar en biblioteca/carpeta, elegir usuario, restaurar en papelera o editar rol), `Backspace` (Subir nivel), `u` (Buscar usuario), `s` (Cambiar ámbito o etapa), `t` (Filtrar carpetas/ficheros), `/` (Filtrar texto), `o`/`d` (Ordenar papelera por fecha/nombre/tamaño/ubicación y sentido), `Espacio` (Marcar en papelera / alternar permiso en editor de rol), `n`/`e`/`d`/`x`/`i` (Nuevo/Editar/Eliminar/Exportar JSON/Importar JSON en Roles), `R` (Restaurar), `r` (Actualizar/recomprobar).
 - **Pestaña 5 (Staging e Historial SQLite)**: `A` (Aplicar cola Staging), `R` (**Revertir transacción completa**), `r` (**Revertir operación individual**), `d` (Descartar ítem de Staging), `X` (Vaciar Staging), `L` (Reabrir último log de ejecución de clonado).
@@ -114,7 +114,32 @@ spoiberia tx list --json
 spoiberia tx show 1 --json
 spoiberia tx revert 1 --json
 
-# 6. Bibliotecas, Carpetas (multinivel), Herencia y Matriz Externa (CSV / JSON)
+# 6. Bibliotecas (incluyendo permisos únicos a nivel de biblioteca raíz), Carpetas (multinivel), Herencia y Matriz Externa (CSV / JSON)
+spoiberia libraries permissions \
+  --site "https://contoso.sharepoint.com/sites/MiSitio" \
+  --library "Documentos" \
+  --json
+
+spoiberia libraries grant \
+  --site "https://contoso.sharepoint.com/sites/MiSitio" \
+  --library "Documentos" \
+  --group "SPO_Comite_Ejecutivo" \
+  --role "Read" \
+  --copy-parent-roles \
+  --replace-inherited \
+  --dry-run --json
+
+spoiberia libraries revoke \
+  --site "https://contoso.sharepoint.com/sites/MiSitio" \
+  --library "Documentos" \
+  --group "MiSitio Members" \
+  --dry-run --json
+
+spoiberia libraries reset-inheritance \
+  --site "https://contoso.sharepoint.com/sites/MiSitio" \
+  --library "Documentos" \
+  --dry-run --json
+
 spoiberia folders roles \
   --site "https://contoso.sharepoint.com/sites/MiSitio" \
   --json

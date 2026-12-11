@@ -71,7 +71,7 @@ spoiberia
 - **Global**: `q` (Quit), `?` (Help), `A` (**Apply Staging queue**), `1`/`2`/`3`/`4`/`5` (Switch site tabs), `O` (Open SharePoint Sync / OneDrive Shortcuts / Member Sharing `MembersCanShare` menu for site + all libraries).
 - **Site Selector**: `↑`/`↓` (Navigate), `Enter` (Open site), `/` (Local filter), `s` (Search tenant), `u` (Open manual URL), `c` (Set as Clone Source).
 - **Tab 1 (Groups & Users)**: `Tab`/`←`/`→` (Switch pane), `a` (Search M365 user & queue add to group or `[SCA]`), `d` (Remove user from group or `[SCA]`), `g` (Create group), `p` (Edit site permission levels for selected group).
-- **Tab 2 (Libraries & Folders)**: `Enter` (Open folder / go up if `..`), `Backspace`/`u` (Go up one level), `o` (Open SharePoint Sync / OneDrive Shortcuts menu for selected library), `O` (Site + all libraries, including `MembersCanShare`), `n` (New folder at current level), `b` (New library), `p`/`d` (Manage folder permissions: group table, `←`/`→` change access level, `a` add group, `d` remove group), `P` (Advanced inheritance options), `x` (Reset parent inheritance), `i` (Import CSV/JSON matrix), `e` (Export CSV/JSON matrix).
+- **Tab 2 (Libraries & Folders)**: `Enter` (Open folder / go up if `..`), `Backspace`/`u` (Go up one level), `o` (Open SharePoint Sync / OneDrive Shortcuts menu for selected library), `O` (Site + all libraries, including `MembersCanShare`), `n` (New folder at current level), `b` (New library), `p`/`d` (Manage folder permissions, or root library permissions when focused on Libraries pane: group table, `←`/`→` change access level, `a` add group, `d` remove group), `P` (Advanced inheritance options on folder or root library), `x` (Reset parent / site inheritance), `i` (Import CSV/JSON matrix), `e` (Export CSV/JSON matrix).
 - **Tab 3 (Clone Site)**: `Space` (Toggle options, including Additive vs Destructive mode), `s` (Set Source URL), `Enter` (Generate Clone Plan in Staging), `L` (Open clone execution & verification log; `f` auto-scroll, `e` export `.log`).
 - **Tab 4 (Other)**: `↑`/`↓` (Switch between *Storage Metrics*, *Check User Permissions*, *Recycle Bin*, and *Permission Levels (Roles)*), `Enter` (Drill into library/folder, pick user, restore from Recycle Bin, or edit role), `Backspace` (Go up), `u` (Search user), `s` (Cycle scope or stage), `t` (Filter folders/files), `/` (Text filter), `o`/`d` (Sort Recycle Bin by date/name/size/location and direction), `Space` (Mark in Recycle Bin / toggle permission bit in role editor), `n`/`e`/`d`/`x`/`i` (New/Edit/Delete/Export JSON/Import JSON in Roles), `R` (Restore), `r` (Refresh/recheck).
 - **Tab 5 (Staging & SQLite History)**: `A` (Apply Staging queue), `R` (**Revert full transaction**), `r` (**Revert single operation**), `d` (Remove item from Staging), `X` (Clear Staging), `L` (Reopen last clone execution log).
@@ -114,7 +114,32 @@ spoiberia tx list --json
 spoiberia tx show 1 --json
 spoiberia tx revert 1 --json
 
-# 6. Libraries, Multi-level Folders, Inheritance & External Matrix (CSV / JSON)
+# 6. Libraries (including root library unique permissions), Multi-level Folders, Inheritance & External Matrix (CSV / JSON)
+spoiberia libraries permissions \
+  --site "https://contoso.sharepoint.com/sites/MySite" \
+  --library "Documents" \
+  --json
+
+spoiberia libraries grant \
+  --site "https://contoso.sharepoint.com/sites/MySite" \
+  --library "Documents" \
+  --group "SPO_Exec_Committee" \
+  --role "Read" \
+  --copy-parent-roles \
+  --replace-inherited \
+  --dry-run --json
+
+spoiberia libraries revoke \
+  --site "https://contoso.sharepoint.com/sites/MySite" \
+  --library "Documents" \
+  --group "MySite Members" \
+  --dry-run --json
+
+spoiberia libraries reset-inheritance \
+  --site "https://contoso.sharepoint.com/sites/MySite" \
+  --library "Documents" \
+  --dry-run --json
+
 spoiberia folders roles \
   --site "https://contoso.sharepoint.com/sites/MySite" \
   --json
