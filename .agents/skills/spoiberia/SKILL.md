@@ -139,7 +139,18 @@ spoiberia sharing disable --site "<URL>" --include-subsites --note "<motivo>" --
 spoiberia sharing enable --site "<URL>" --include-subsites --note "<motivo>" --dry-run --json --non-interactive
 ```
 
-### 9. Auditoría y Rollback en SQLite
+### 9. Niveles de permiso personalizados (`RoleDefinitions`; alias: `role`)
+```bash
+spoiberia roles list --site "<URL>" --custom-only --json --non-interactive
+spoiberia roles show --site "<URL>" --name "Colaborar sin borrar" --json --non-interactive
+spoiberia roles create --site "<URL>" --name "Colaborar sin borrar" --copy-from "Contribute" --remove-perm "DeleteListItems,DeleteVersions" --dry-run --json --non-interactive
+spoiberia roles update --site "<URL>" --name "Colaborar sin borrar" --add-perm "ApproveItems" --dry-run --json --non-interactive
+spoiberia roles delete --site "<URL>" --name "Colaborar sin borrar" --dry-run --json --non-interactive
+spoiberia roles export --site "<URL>" --out ./roles-export.json --json --non-interactive
+spoiberia roles import --site "<URL>" --file ./roles-export.json --update-existing --dry-run --json --non-interactive
+```
+
+### 10. Auditoría y Rollback en SQLite
 ```bash
 spoiberia tx list --site "<URL>" --limit 20 --json --non-interactive
 spoiberia tx show <TX_ID> --json --non-interactive

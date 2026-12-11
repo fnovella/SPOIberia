@@ -301,6 +301,33 @@ impl App {
     }
 
 
+    pub fn trigger_load_role_definitions(&mut self) {
+        let Some(ref site) = self.current_site else {
+            return;
+        };
+        let site_url = site.url.clone();
+        self.busy_message = Some(
+            self.lang
+                .tr(
+                    "Cargando niveles de permiso (roles)...",
+                    "Loading permission levels (roles)...",
+                )
+                .to_string(),
+        );
+        let spo = self.spo.clone();
+        let tx = self.tx_sender.clone();
+        tokio::spawn(async move {
+            match spo.get_role_definitions(&site_url).await {
+                Ok(defs) => {
+                    let _ = tx.send(AsyncEvent::RoleDefinitionsLoaded(defs));
+                }
+                Err(e) => {
+                    let _ = tx.send(AsyncEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
     pub fn trigger_load_group_members(&mut self, group_id: i64) {
         let Some(ref site) = self.current_site else {
             return;

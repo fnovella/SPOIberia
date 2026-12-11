@@ -147,6 +147,48 @@ impl TransactionExecutor {
                     .delete_role_definition(site_url, *role_def_id)
                     .await
             }
+            ReversePayload::RestoreRoleDefinition {
+                site_url,
+                role_def_id,
+                previous_name,
+                previous_description,
+                previous_order,
+                previous_high,
+                previous_low,
+            } => {
+                self.spo
+                    .update_role_definition(
+                        site_url,
+                        *role_def_id,
+                        previous_name,
+                        previous_description,
+                        *previous_order,
+                        *previous_high,
+                        *previous_low,
+                    )
+                    .await
+            }
+            ReversePayload::RecreateRoleDefinition {
+                site_url,
+                role_name,
+                description,
+                order,
+                base_permissions_high,
+                base_permissions_low,
+            } => {
+                let _ = self
+                    .spo
+                    .create_role_definition(
+                        site_url,
+                        role_name,
+                        description,
+                        *order,
+                        *base_permissions_high,
+                        *base_permissions_low,
+                    )
+                    .await?;
+                Ok(())
+            }
             ReversePayload::DeleteCreatedLibrary {
                 site_url,
                 library_id,

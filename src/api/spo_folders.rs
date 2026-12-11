@@ -1092,6 +1092,53 @@ impl SpoClient {
         Ok(())
     }
 
+    /// Update a custom SharePoint Role Definition (Permission Level) by ID (`X-HTTP-Method: MERGE`).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_role_definition(
+        &self,
+        site_url: &str,
+        role_def_id: i64,
+        name: &str,
+        description: &str,
+        order: i32,
+        base_permissions_high: u64,
+        base_permissions_low: u64,
+    ) -> Result<()> {
+        let base = site_url.trim_end_matches('/');
+        let token = self.token(base).await?;
+        let url = format!("{}/_api/web/roledefinitions({})", base, role_def_id);
+        let body = build_create_role_definition_payload(
+            name,
+            description,
+            order,
+            base_permissions_high,
+            base_permissions_low,
+        );
+
+        let resp = send_with_retry(|| {
+            self.http
+                .post(&url)
+                .bearer_auth(&token)
+                .header("Accept", SPO_JSON_ACCEPT)
+                .header("Content-Type", SPO_JSON_VERBOSE)
+                .header("X-HTTP-Method", "MERGE")
+                .header("If-Match", "*")
+                .json(&body)
+        })
+        .await?;
+
+        if !resp.status().is_success() {
+            let err_txt = resp.text().await.unwrap_or_default();
+            return Err(anyhow!(
+                "Error actualizando nivel de permiso {} ('{}'): {}",
+                role_def_id,
+                name,
+                crate::api::truncate_error_body(&err_txt)
+            ));
+        }
+        Ok(())
+    }
+
     /// Language-independent Role Definition resolver: matches exact name, `RoleTypeKind`, or cross-language built-in names.
     pub async fn resolve_role_definition(
         &self,

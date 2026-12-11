@@ -87,6 +87,8 @@ pub(crate) fn queue_permission_requirements(queue: &StagingQueue) -> QueuePermis
             | StagingOp::DeleteFile { .. }
             | StagingOp::CreateGroup { .. }
             | StagingOp::CreateRoleDefinition { .. }
+            | StagingOp::UpdateRoleDefinition { .. }
+            | StagingOp::DeleteRoleDefinition { .. }
             | StagingOp::AssignSiteRole { .. }
             | StagingOp::RemoveSiteRole { .. }
             | StagingOp::ResetLibraryInheritance { .. }

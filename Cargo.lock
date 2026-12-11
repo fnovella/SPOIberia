@@ -2191,7 +2191,7 @@ dependencies = [
 
 [[package]]
 name = "spoiberia"
-version = "0.9.10"
+version = "0.9.11"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -1283,6 +1283,10 @@ fn draw_tab_site_info(f: &mut Frame<'_>, app: &App, area: Rect) {
             InfoSection::RecycleBin,
             lang.tr("3. Papelera de reciclaje", "3. Recycle Bin"),
         ),
+        (
+            InfoSection::RoleDefinitions,
+            lang.tr("4. Niveles de permiso (Roles)", "4. Permission Levels (Roles)"),
+        ),
     ];
     let items: Vec<ListItem<'_>> = options
         .iter()
@@ -1366,6 +1370,9 @@ fn draw_tab_site_info(f: &mut Frame<'_>, app: &App, area: Rect) {
         }
         InfoSection::RecycleBin => {
             draw_info_recycle_bin_pane(f, app, panes[1], right_focused);
+        }
+        InfoSection::RoleDefinitions => {
+            draw_info_role_definitions_pane(f, app, panes[1], right_focused);
         }
     }
 }
@@ -2137,6 +2144,161 @@ fn draw_info_recycle_bin_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused:
 
     let detail_block = Block::default()
         .title(lang.tr(" Detalle del Elemento ", " Item Details "))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::DarkGray));
+    f.render_widget(
+        Paragraph::new(detail_lines)
+            .block(detail_block)
+            .wrap(Wrap { trim: true }),
+        split[2],
+    );
+}
+
+fn draw_info_role_definitions_pane(f: &mut Frame<'_>, app: &App, area: Rect, focused: bool) {
+    let lang = app.lang;
+    let split = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(8),
+            Constraint::Length(7),
+        ])
+        .split(area);
+
+    let custom_count = app
+        .site_role_definitions
+        .iter()
+        .filter(|r| r.role_type_kind == 0 && !r.hidden)
+        .count();
+    let header_line = Line::from(vec![
+        Span::styled(
+            lang.tr("Niveles de permiso del sitio: ", "Site Permission Levels: "),
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!(
+                "{} ({} {})",
+                app.site_role_definitions.len(),
+                custom_count,
+                lang.tr("personalizado(s)", "custom")
+            ),
+            Style::default().fg(Color::White),
+        ),
+    ]);
+    let header_block = pane_block(
+        lang.tr(
+            " Niveles de Permiso [n: Nuevo | e: Editar | d: Eliminar | x: Exportar JSON | i: Importar JSON | r: Recargar] ",
+            " Permission Levels [n: New | e: Edit | d: Delete | x: Export JSON | i: Import JSON | r: Reload] ",
+        ),
+        focused,
+    );
+    f.render_widget(Paragraph::new(header_line).block(header_block), split[0]);
+
+    let mut list_state = ratatui::widgets::ListState::default();
+    if !app.site_role_definitions.is_empty() {
+        let clamped = app
+            .selected_role_def_idx
+            .min(app.site_role_definitions.len().saturating_sub(1));
+        list_state.select(Some(clamped));
+    }
+
+    let items: Vec<ListItem<'_>> = app
+        .site_role_definitions
+        .iter()
+        .enumerate()
+        .map(|(idx, rd)| {
+            let is_sel = idx == app.selected_role_def_idx;
+            let is_custom = rd.role_type_kind == 0;
+            let badge = if is_custom { "[Custom]" } else { "[Built-in]" };
+            let badge_color = if is_custom {
+                Color::LightGreen
+            } else {
+                Color::DarkGray
+            };
+            let name_style = if is_sel && focused {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
+            } else if is_sel {
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::White)
+            };
+            ListItem::new(Line::from(vec![
+                Span::styled(format!("{:<11}", badge), Style::default().fg(badge_color)),
+                Span::styled(format!("{} ", rd.name), name_style),
+                Span::styled(
+                    format!("(Id {}, High={}, Low={})", rd.id, rd.base_permissions_high, rd.base_permissions_low),
+                    Style::default().fg(Color::DarkGray),
+                ),
+            ]))
+        })
+        .collect();
+
+    let list_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(if focused { Color::Cyan } else { Color::DarkGray }));
+    f.render_stateful_widget(
+        List::new(items).block(list_block),
+        split[1],
+        &mut list_state,
+    );
+
+    let detail_lines = if let Some(rd) = app.site_role_definitions.get(app.selected_role_def_idx) {
+        let perms = crate::roles::decode_permission_bits(
+            rd.base_permissions_high,
+            rd.base_permissions_low,
+        );
+        let perms_text = if perms.is_empty() {
+            lang.tr("(ninguno)", "(none)").to_string()
+        } else {
+            perms.join(", ")
+        };
+        vec![
+            Line::from(vec![
+                Span::styled(
+                    format!("{} ", rd.name),
+                    Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    if rd.role_type_kind == 0 {
+                        lang.tr("(Personalizado — editable)", "(Custom — editable)")
+                    } else {
+                        lang.tr("(Integrado — solo lectura)", "(Built-in — read-only)")
+                    },
+                    Style::default().fg(Color::DarkGray),
+                ),
+            ]),
+            Line::from(Span::styled(
+                if rd.description.trim().is_empty() {
+                    lang.tr("Sin descripción", "No description").to_string()
+                } else {
+                    rd.description.clone()
+                },
+                Style::default().fg(Color::White),
+            )),
+            Line::from(Span::styled(
+                format!("{}: {}", lang.tr("Permisos", "Permissions"), perms_text),
+                Style::default().fg(Color::Gray),
+            )),
+        ]
+    } else {
+        vec![Line::from(Span::styled(
+            lang.tr(
+                "No hay niveles de permiso cargados. Pulsa 'r' para recargar.",
+                "No permission levels loaded. Press 'r' to reload.",
+            ),
+            Style::default().fg(Color::DarkGray),
+        ))]
+    };
+
+    let detail_block = Block::default()
+        .title(lang.tr(" Detalle del Nivel de Permiso ", " Permission Level Details "))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(Color::DarkGray));

@@ -46,6 +46,7 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
 - **Métrica de almacenamiento** (`/_api/site/usage`, papelera de reciclaje y `StorageMetrics` por biblioteca/carpeta): muestra uso y cuota del sitio, espacio en papelera y desglose ordenado por tamaño (tamaño total con versiones, sobrecarga de versiones, número de archivos, `%` del ámbito y última modificación), con navegación *drill-down* por bibliotecas y subcarpetas.
 - **Comprobar permisos de usuario** (`getusereffectivepermissions`): consulta los permisos efectivos de cualquier usuario M365/SharePoint a nivel de **sitio**, **biblioteca** o **carpeta**, decodifica la máscara `BasePermissionsMask` e identifica el origen de acceso (*Site Collection Admin*, asignación directa o grupos de SharePoint), mostrando también los grupos adicionales del usuario sin rol directo en ese ámbito.
 - **Papelera de reciclaje** (`/_api/site/RecycleBin` y `/restore()`): explora los ficheros y carpetas eliminados (1ª y 2ª etapa) con filtros por etapa, tipo y texto, selección múltiple y restauración a su ubicación original.
+- **Niveles de permiso (Roles personalizados)**: inspecciona los bits `SP.PermissionKind`, crea roles personalizados (desde cero o copiando uno existente), edítalos (`X-HTTP-Method: MERGE`), elimínalos con rollback LIFO en SQLite, expórtalos/impórtalos en JSON y sincroniza automáticamente tanto los faltantes como los divergentes al clonar sitios.
 
 ---
 
@@ -72,7 +73,7 @@ spoiberia
 - **Pestaña 1 (Grupos y Usuarios)**: `Tab`/`←`/`→` (Cambiar panel), `a` (Buscar usuario en directorio M365 y asignar al grupo o a `[SCA]`), `d` (Remover usuario del grupo o de `[SCA]`), `g` (Crear grupo), `p` (Editar niveles de permiso del grupo en el sitio).
 - **Pestaña 2 (Bibliotecas y Carpetas)**: `Enter` (Entrar en carpeta / subir si `..`), `Backspace`/`u` (Subir nivel), `o` (Menú Sync SharePoint / Accesos OneDrive en biblioteca seleccionada), `O` (Menú en sitio y todas sus bibliotecas, incluyendo `MembersCanShare`), `n` (Nueva carpeta en nivel actual), `b` (Nueva biblioteca), `p`/`d` (Gestionar permisos de carpeta: tabla de grupos, `←`/`→` cambiar nivel, `a` añadir grupo, `d` quitar grupo), `P` (Permisos avanzados de herencia), `x` (Restaurar herencia del padre), `i` (Importar matriz CSV/JSON), `e` (Exportar matriz CSV/JSON).
 - **Pestaña 3 (Clonar Sitio)**: `Espacio` (Marcar/desmarcar opciones), `s` (URL Sitio Origen), `Enter` (Generar plan de clonado en Staging), `L` (Abrir log de ejecución y verificación; `f` auto-scroll, `e` exportar `.log`).
-- **Pestaña 4 (Otros)**: `↑`/`↓` (Cambiar entre *Métrica de almacenamiento*, *Comprobar permisos de usuario* y *Papelera de reciclaje*), `Enter` (Entrar en biblioteca/carpeta, elegir usuario o restaurar en papelera), `Backspace` (Subir nivel), `u` (Buscar usuario), `s` (Cambiar ámbito o etapa), `t` (Filtrar carpetas/ficheros), `/` (Filtrar texto), `o`/`d` (Ordenar papelera por fecha/nombre/tamaño/ubicación y sentido), `Espacio` (Marcar en papelera), `R` (Restaurar), `r` (Actualizar/recomprobar).
+- **Pestaña 4 (Otros)**: `↑`/`↓` (Cambiar entre *Métrica de almacenamiento*, *Comprobar permisos de usuario*, *Papelera de reciclaje* y *Niveles de permiso (Roles)*), `Enter` (Entrar en biblioteca/carpeta, elegir usuario, restaurar en papelera o editar rol), `Backspace` (Subir nivel), `u` (Buscar usuario), `s` (Cambiar ámbito o etapa), `t` (Filtrar carpetas/ficheros), `/` (Filtrar texto), `o`/`d` (Ordenar papelera por fecha/nombre/tamaño/ubicación y sentido), `Espacio` (Marcar en papelera / alternar permiso en editor de rol), `n`/`e`/`d`/`x`/`i` (Nuevo/Editar/Eliminar/Exportar JSON/Importar JSON en Roles), `R` (Restaurar), `r` (Actualizar/recomprobar).
 - **Pestaña 5 (Staging e Historial SQLite)**: `A` (Aplicar cola Staging), `R` (**Revertir transacción completa**), `r` (**Revertir operación individual**), `d` (Descartar ítem de Staging), `X` (Vaciar Staging), `L` (Reabrir último log de ejecución de clonado).
 
 ---
@@ -227,6 +228,38 @@ spoiberia sharing disable \
 spoiberia sharing enable \
   --site "https://contoso.sharepoint.com/sites/MiSitio" \
   --include-subsites \
+  --dry-run --json
+
+# 10. Gestión de Niveles de Permiso (Roles personalizados; alias: `role`)
+spoiberia roles list --site "https://contoso.sharepoint.com/sites/MiSitio" --custom-only --json
+spoiberia roles show --site "https://contoso.sharepoint.com/sites/MiSitio" --name "Colaborar sin borrar" --json
+
+spoiberia roles create \
+  --site "https://contoso.sharepoint.com/sites/MiSitio" \
+  --name "Colaborar sin borrar" \
+  --copy-from "Contribute" \
+  --remove-perm "DeleteListItems,DeleteVersions" \
+  --dry-run --json
+
+spoiberia roles update \
+  --site "https://contoso.sharepoint.com/sites/MiSitio" \
+  --name "Colaborar sin borrar" \
+  --add-perm "ApproveItems" \
+  --dry-run --json
+
+spoiberia roles delete \
+  --site "https://contoso.sharepoint.com/sites/MiSitio" \
+  --name "Colaborar sin borrar" \
+  --dry-run --json
+
+spoiberia roles export \
+  --site "https://contoso.sharepoint.com/sites/MiSitio" \
+  --out ./roles-export.json --json
+
+spoiberia roles import \
+  --site "https://contoso.sharepoint.com/sites/OtroSitio" \
+  --file ./roles-export.json \
+  --update-existing \
   --dry-run --json
 ```
 

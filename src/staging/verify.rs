@@ -219,6 +219,80 @@ impl TransactionExecutor {
                 },
                 Err(e) => fail(e.to_string()),
             },
+            StagingOp::UpdateRoleDefinition {
+                site_url,
+                role_name,
+                new_name,
+                base_permissions_high,
+                base_permissions_low,
+                ..
+            } => {
+                let expected_name = new_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(role_name.trim());
+                match self.spo.get_role_definitions(site_url).await {
+                    Ok(defs) => match defs
+                        .iter()
+                        .find(|d| d.name.trim().eq_ignore_ascii_case(expected_name))
+                    {
+                        Some(found)
+                            if found.base_permissions_high == *base_permissions_high
+                                && found.base_permissions_low == *base_permissions_low =>
+                        {
+                            ok(match lang {
+                                Lang::Es => format!(
+                                    "Nivel de permiso '{}' actualizado y verificado (High={}, Low={})",
+                                    found.name, found.base_permissions_high, found.base_permissions_low
+                                ),
+                                Lang::En => format!(
+                                    "Permission level '{}' updated and verified (High={}, Low={})",
+                                    found.name, found.base_permissions_high, found.base_permissions_low
+                                ),
+                            })
+                        }
+                        Some(found) => fail(match lang {
+                            Lang::Es => format!(
+                                "Nivel '{}' actualizado pero su máscara difiere (High={}, Low={})",
+                                found.name, found.base_permissions_high, found.base_permissions_low
+                            ),
+                            Lang::En => format!(
+                                "Permission level '{}' updated but mask differs (High={}, Low={})",
+                                found.name, found.base_permissions_high, found.base_permissions_low
+                            ),
+                        }),
+                        None => fail(match lang {
+                            Lang::Es => format!("Nivel de permiso '{}' no encontrado", expected_name),
+                            Lang::En => format!("Permission level '{}' not found", expected_name),
+                        }),
+                    },
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            StagingOp::DeleteRoleDefinition {
+                site_url,
+                role_name,
+                ..
+            } => match self.spo.get_role_definitions(site_url).await {
+                Ok(defs) => {
+                    if defs
+                        .iter()
+                        .any(|d| d.name.trim().eq_ignore_ascii_case(role_name.trim()))
+                    {
+                        fail(match lang {
+                            Lang::Es => format!("Nivel de permiso '{}' sigue existiendo", role_name),
+                            Lang::En => format!("Permission level '{}' still exists", role_name),
+                        })
+                    } else {
+                        ok(match lang {
+                            Lang::Es => format!("Nivel de permiso '{}' eliminado y verificado", role_name),
+                            Lang::En => format!("Permission level '{}' deleted and verified", role_name),
+                        })
+                    }
+                }
+                Err(e) => fail(e.to_string()),
+            },
             StagingOp::DeleteGroup {
                 site_url,
                 group_id,

@@ -574,6 +574,97 @@ impl TransactionExecutor {
                     role_def_id: created.id,
                 })
             }
+            StagingOp::UpdateRoleDefinition {
+                site_url,
+                role_def_id,
+                role_name,
+                new_name,
+                description,
+                order,
+                base_permissions_high,
+                base_permissions_low,
+            } => {
+                let existing = self.spo.get_role_definitions(site_url).await?;
+                let found = existing
+                    .iter()
+                    .find(|d| {
+                        role_def_id.is_some_and(|id| d.id == id)
+                            || d.name.trim().eq_ignore_ascii_case(role_name.trim())
+                    })
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "No se encontró el nivel de permiso '{}' en '{}'",
+                            role_name,
+                            site_url
+                        )
+                    })?;
+                if found.role_type_kind != 0 {
+                    return Err(anyhow!(
+                        "No se puede modificar el nivel de permiso integrado '{}'",
+                        found.name
+                    ));
+                }
+                let target_name = new_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&found.name);
+                self.spo
+                    .update_role_definition(
+                        site_url,
+                        found.id,
+                        target_name,
+                        description,
+                        *order,
+                        *base_permissions_high,
+                        *base_permissions_low,
+                    )
+                    .await?;
+                cache.invalidate_role_defs_for_site(site_url);
+                Ok(ReversePayload::RestoreRoleDefinition {
+                    site_url: site_url.clone(),
+                    role_def_id: found.id,
+                    previous_name: found.name.clone(),
+                    previous_description: found.description.clone(),
+                    previous_order: found.order,
+                    previous_high: found.base_permissions_high,
+                    previous_low: found.base_permissions_low,
+                })
+            }
+            StagingOp::DeleteRoleDefinition {
+                site_url,
+                role_def_id,
+                role_name,
+            } => {
+                let existing = self.spo.get_role_definitions(site_url).await?;
+                let Some(found) = existing.iter().find(|d| {
+                    role_def_id.is_some_and(|id| d.id == id)
+                        || d.name.trim().eq_ignore_ascii_case(role_name.trim())
+                }) else {
+                    return Ok(ReversePayload::NoOp {
+                        reason: format!(
+                            "El nivel de permiso '{}' ya no existía en '{}'",
+                            role_name, site_url
+                        ),
+                    });
+                };
+                if found.role_type_kind != 0 {
+                    return Err(anyhow!(
+                        "No se puede eliminar el nivel de permiso integrado '{}'",
+                        found.name
+                    ));
+                }
+                self.spo.delete_role_definition(site_url, found.id).await?;
+                cache.invalidate_role_defs_for_site(site_url);
+                Ok(ReversePayload::RecreateRoleDefinition {
+                    site_url: site_url.clone(),
+                    role_name: found.name.clone(),
+                    description: found.description.clone(),
+                    order: found.order,
+                    base_permissions_high: found.base_permissions_high,
+                    base_permissions_low: found.base_permissions_low,
+                })
+            }
             StagingOp::CreateFolder {
                 site_url,
                 library_title,

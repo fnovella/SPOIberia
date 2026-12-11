@@ -8,6 +8,7 @@ pub mod db;
 pub mod i18n;
 pub mod importer;
 pub mod models;
+pub mod roles;
 pub mod staging;
 pub mod tui_input;
 pub mod ui;

@@ -427,6 +427,21 @@ pub enum StagingOp {
         base_permissions_high: u64,
         base_permissions_low: u64,
     },
+    UpdateRoleDefinition {
+        site_url: String,
+        role_def_id: Option<i64>,
+        role_name: String,
+        new_name: Option<String>,
+        description: String,
+        order: i32,
+        base_permissions_high: u64,
+        base_permissions_low: u64,
+    },
+    DeleteRoleDefinition {
+        site_url: String,
+        role_def_id: Option<i64>,
+        role_name: String,
+    },
     CreateFolder {
         site_url: String,
         library_title: String,
@@ -566,6 +581,7 @@ impl StagingOp {
                 | StagingOp::DeleteFolder { .. }
                 | StagingOp::DeleteFile { .. }
                 | StagingOp::DeleteGroup { .. }
+                | StagingOp::DeleteRoleDefinition { .. }
         )
     }
 
@@ -576,6 +592,8 @@ impl StagingOp {
             StagingOp::CreateLibrary { .. } => "CREATE_LIBRARY",
             StagingOp::CreateGroup { .. } => "CREATE_GROUP",
             StagingOp::CreateRoleDefinition { .. } => "CREATE_ROLE_DEFINITION",
+            StagingOp::UpdateRoleDefinition { .. } => "UPDATE_ROLE_DEFINITION",
+            StagingOp::DeleteRoleDefinition { .. } => "DELETE_ROLE_DEFINITION",
             StagingOp::CreateFolder { .. } => "CREATE_FOLDER",
             StagingOp::BreakFolderInheritance { .. } => "BREAK_INHERITANCE",
             StagingOp::AssignFolderRole { .. } => "ASSIGN_FOLDER_ROLE",
@@ -607,6 +625,8 @@ impl StagingOp {
             | StagingOp::CreateLibrary { site_url, .. }
             | StagingOp::CreateGroup { site_url, .. }
             | StagingOp::CreateRoleDefinition { site_url, .. }
+            | StagingOp::UpdateRoleDefinition { site_url, .. }
+            | StagingOp::DeleteRoleDefinition { site_url, .. }
             | StagingOp::CreateFolder { site_url, .. }
             | StagingOp::BreakFolderInheritance { site_url, .. }
             | StagingOp::AssignFolderRole { site_url, .. }
@@ -705,6 +725,38 @@ impl StagingOp {
             }
             (StagingOp::CreateRoleDefinition { role_name, .. }, Lang::En) => {
                 format!("[+PermLvl] Create permission level '{}'", role_name)
+            }
+            (
+                StagingOp::UpdateRoleDefinition {
+                    role_name,
+                    new_name,
+                    ..
+                },
+                Lang::Es,
+            ) => match new_name {
+                Some(nn) if !nn.eq_ignore_ascii_case(role_name) => {
+                    format!("[~NivelPerm] Actualizar nivel '{}' -> '{}'", role_name, nn)
+                }
+                _ => format!("[~NivelPerm] Actualizar nivel de permiso '{}'", role_name),
+            },
+            (
+                StagingOp::UpdateRoleDefinition {
+                    role_name,
+                    new_name,
+                    ..
+                },
+                Lang::En,
+            ) => match new_name {
+                Some(nn) if !nn.eq_ignore_ascii_case(role_name) => {
+                    format!("[~PermLvl] Update permission level '{}' -> '{}'", role_name, nn)
+                }
+                _ => format!("[~PermLvl] Update permission level '{}'", role_name),
+            },
+            (StagingOp::DeleteRoleDefinition { role_name, .. }, Lang::Es) => {
+                format!("[-DEL NivelPerm] Eliminar nivel de permiso '{}'", role_name)
+            }
+            (StagingOp::DeleteRoleDefinition { role_name, .. }, Lang::En) => {
+                format!("[-DEL PermLvl] Delete permission level '{}'", role_name)
             }
             (
                 StagingOp::CreateFolder {
@@ -1258,6 +1310,23 @@ pub enum ReversePayload {
     DeleteCreatedRoleDefinition {
         site_url: String,
         role_def_id: i64,
+    },
+    RestoreRoleDefinition {
+        site_url: String,
+        role_def_id: i64,
+        previous_name: String,
+        previous_description: String,
+        previous_order: i32,
+        previous_high: u64,
+        previous_low: u64,
+    },
+    RecreateRoleDefinition {
+        site_url: String,
+        role_name: String,
+        description: String,
+        order: i32,
+        base_permissions_high: u64,
+        base_permissions_low: u64,
     },
     DeleteCreatedLibrary {
         site_url: String,

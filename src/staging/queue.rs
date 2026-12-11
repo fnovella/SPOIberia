@@ -123,6 +123,78 @@ impl StagingQueue {
                     }
                 }
             }
+            StagingOp::CreateRoleDefinition {
+                site_url,
+                role_name,
+                ..
+            } => {
+                let target_site = site_url.trim_end_matches('/');
+                self.ops.retain(|existing| {
+                    !matches!(
+                        existing,
+                        StagingOp::CreateRoleDefinition {
+                            site_url: s,
+                            role_name: r,
+                            ..
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                            && r.trim().eq_ignore_ascii_case(role_name.trim())
+                    )
+                });
+            }
+            StagingOp::UpdateRoleDefinition {
+                site_url,
+                role_name,
+                ..
+            } => {
+                let target_site = site_url.trim_end_matches('/');
+                self.ops.retain(|existing| {
+                    !matches!(
+                        existing,
+                        StagingOp::UpdateRoleDefinition {
+                            site_url: s,
+                            role_name: r,
+                            ..
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                            && r.trim().eq_ignore_ascii_case(role_name.trim())
+                    )
+                });
+            }
+            StagingOp::DeleteRoleDefinition {
+                site_url,
+                role_name,
+                ..
+            } => {
+                let target_site = site_url.trim_end_matches('/');
+                if let Some(pos) = self.ops.iter().position(|existing| {
+                    matches!(
+                        existing,
+                        StagingOp::CreateRoleDefinition {
+                            site_url: s,
+                            role_name: r,
+                            ..
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                            && r.trim().eq_ignore_ascii_case(role_name.trim())
+                    )
+                }) {
+                    self.ops.remove(pos);
+                    return;
+                }
+                self.ops.retain(|existing| {
+                    !matches!(
+                        existing,
+                        StagingOp::DeleteRoleDefinition {
+                            site_url: s,
+                            role_name: r,
+                            ..
+                        } | StagingOp::UpdateRoleDefinition {
+                            site_url: s,
+                            role_name: r,
+                            ..
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                            && r.trim().eq_ignore_ascii_case(role_name.trim())
+                    )
+                });
+            }
             StagingOp::SetSiteMembersCanShare {
                 site_url,
                 members_can_share,
@@ -753,7 +825,8 @@ impl StagingQueue {
                 | StagingOp::RemoveLibraryRole { .. }
                 | StagingOp::AssignSiteRole { .. }
                 | StagingOp::RemoveSiteRole { .. }
-                | StagingOp::CreateRoleDefinition { .. } => perms += 1,
+                | StagingOp::CreateRoleDefinition { .. }
+                | StagingOp::UpdateRoleDefinition { .. } => perms += 1,
                 StagingOp::ServerSideCopy { .. } => copies += 1,
                 StagingOp::SetSiteOfflineSync { .. } | StagingOp::SetLibraryOfflineSync { .. } => {
                     sync_changes += 1
@@ -763,7 +836,8 @@ impl StagingQueue {
                 StagingOp::DeleteLibrary { .. }
                 | StagingOp::DeleteFolder { .. }
                 | StagingOp::DeleteFile { .. }
-                | StagingOp::DeleteGroup { .. } => deletes += 1,
+                | StagingOp::DeleteGroup { .. }
+                | StagingOp::DeleteRoleDefinition { .. } => deletes += 1,
             }
         }
 

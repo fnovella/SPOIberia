@@ -216,6 +216,26 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
         Modal::ConfirmRestoreRecycleBin { items } => {
             draw_confirm_restore_recycle_bin_modal(f, lang, items)
         }
+        Modal::EditRoleDefinition {
+            is_new,
+            name,
+            description,
+            high,
+            low,
+            cursor,
+            editing_field,
+            ..
+        } => draw_edit_role_definition_modal(
+            f,
+            lang,
+            *is_new,
+            name,
+            description,
+            *high,
+            *low,
+            *cursor,
+            *editing_field,
+        ),
         Modal::CloneExecutionLog => draw_clone_execution_modal(f, app),
     }
 }
@@ -2297,5 +2317,148 @@ fn draw_clone_execution_modal(f: &mut Frame<'_>, app: &App) {
     f.render_widget(
         Paragraph::new(Line::from(Span::styled(controls_text, controls_style))).block(controls_block),
         chunks[4],
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_edit_role_definition_modal(
+    f: &mut Frame<'_>,
+    lang: Lang,
+    is_new: bool,
+    name: &str,
+    description: &str,
+    high: u64,
+    low: u64,
+    cursor: usize,
+    editing_field: Option<crate::app::RoleEditField>,
+) {
+    let area = centered_rect(82, 82, f.area());
+    f.render_widget(Clear, area);
+
+    let title = if is_new {
+        lang.tr(
+            " Nuevo Nivel de Permiso Personalizado ",
+            " New Custom Permission Level ",
+        )
+    } else {
+        lang.tr(
+            " Editar Nivel de Permiso Personalizado ",
+            " Edit Custom Permission Level ",
+        )
+    };
+    let block = modal_block(title, Color::Cyan);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(4),
+            Constraint::Min(8),
+            Constraint::Length(2),
+        ])
+        .split(inner);
+
+    let name_marker = if editing_field == Some(crate::app::RoleEditField::Name) {
+        "▌"
+    } else {
+        ""
+    };
+    let desc_marker = if editing_field == Some(crate::app::RoleEditField::Description) {
+        "▌"
+    } else {
+        ""
+    };
+    let header_lines = vec![
+        Line::from(vec![
+            Span::styled(
+                lang.tr(" Nombre [n]: ", " Name [n]: "),
+                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("{}{}", name, name_marker),
+                Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                lang.tr(" Descripción [d]: ", " Description [d]: "),
+                Style::default().fg(Color::Yellow),
+            ),
+            Span::styled(
+                format!("{}{}", description, desc_marker),
+                Style::default().fg(Color::White),
+            ),
+        ]),
+        Line::from(Span::styled(
+            format!(" High={} | Low={}", high, low),
+            Style::default().fg(Color::DarkGray),
+        )),
+    ];
+    f.render_widget(Paragraph::new(header_lines), chunks[0]);
+
+    let bits = crate::roles::PERMISSION_BITS;
+    let visible_rows = chunks[1].height.saturating_sub(2) as usize;
+    let total = bits.len();
+    let clamped = cursor.min(total.saturating_sub(1));
+    let start = if visible_rows == 0 || total <= visible_rows {
+        0
+    } else {
+        clamped
+            .saturating_sub(visible_rows / 2)
+            .min(total.saturating_sub(visible_rows))
+    };
+
+    let items: Vec<ListItem<'_>> = bits
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible_rows.max(1))
+        .map(|(idx, def)| {
+            let checked = crate::roles::has_permission_bit(high, low, def);
+            let box_str = if checked { "[x]" } else { "[ ]" };
+            let label = match lang {
+                Lang::Es => def.label_es,
+                Lang::En => def.label_en,
+            };
+            let style = if idx == clamped && editing_field.is_none() {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
+            } else if checked {
+                Style::default().fg(Color::LightGreen)
+            } else {
+                Style::default().fg(Color::White)
+            };
+            ListItem::new(Line::from(Span::styled(
+                format!(" {} {:<24} — {}", box_str, def.name, label),
+                style,
+            )))
+        })
+        .collect();
+
+    let list_block = Block::default()
+        .title(lang.tr(" Permisos (SP.PermissionKind) ", " Permissions (SP.PermissionKind) "))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::DarkGray));
+    f.render_widget(List::new(items).block(list_block), chunks[1]);
+
+    let hint = if editing_field.is_some() {
+        lang.tr(
+            " Escribiendo texto | [Enter/Esc] Terminar edición de campo",
+            " Typing text | [Enter/Esc] Finish editing field",
+        )
+    } else {
+        lang.tr(
+            " [↑/↓] Mover | [Espacio] Marcar/Desmarcar | [n] Nombre | [d] Descripción | [Enter] Encolar en Staging | [Esc] Cancelar",
+            " [↑/↓] Move | [Space] Toggle | [n] Name | [d] Description | [Enter] Queue in Staging | [Esc] Cancel",
+        )
+    };
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(hint, Style::default().fg(Color::Gray))))
+            .wrap(Wrap { trim: true }),
+        chunks[2],
     );
 }

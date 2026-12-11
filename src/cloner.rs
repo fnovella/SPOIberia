@@ -773,6 +773,30 @@ pub(crate) fn find_missing_role_definitions<'a>(
         .collect()
 }
 
+pub(crate) fn find_divergent_custom_role_definitions<'a>(
+    src_defs: &'a [SpoRoleDefinition],
+    tgt_defs: &[SpoRoleDefinition],
+) -> Vec<(&'a SpoRoleDefinition, i64)> {
+    src_defs
+        .iter()
+        .filter(|src| src.role_type_kind == 0 && !src.hidden)
+        .filter_map(|src| {
+            let clean = src.name.trim();
+            let tgt = tgt_defs.iter().find(|t| {
+                t.role_type_kind == 0 && t.name.trim().eq_ignore_ascii_case(clean)
+            })?;
+            if tgt.base_permissions_high != src.base_permissions_high
+                || tgt.base_permissions_low != src.base_permissions_low
+                || tgt.description != src.description
+            {
+                Some((src, tgt.id))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 pub struct SiteClonerEngine {
     spo: SpoClient,
 }
@@ -949,6 +973,18 @@ impl SiteClonerEngine {
                 queue.push(StagingOp::CreateRoleDefinition {
                     site_url: tgt_url.to_string(),
                     role_name: rd.name.clone(),
+                    description: rd.description.clone(),
+                    order: rd.order,
+                    base_permissions_high: rd.base_permissions_high,
+                    base_permissions_low: rd.base_permissions_low,
+                });
+            }
+            for (rd, tgt_id) in find_divergent_custom_role_definitions(&src_role_defs, &tgt_role_defs) {
+                queue.push(StagingOp::UpdateRoleDefinition {
+                    site_url: tgt_url.to_string(),
+                    role_def_id: Some(tgt_id),
+                    role_name: rd.name.clone(),
+                    new_name: None,
                     description: rd.description.clone(),
                     order: rd.order,
                     base_permissions_high: rd.base_permissions_high,
@@ -1357,6 +1393,13 @@ mod tests {
             missing_names,
             vec!["Vista restringida", "Lectura Sin Descarga"]
         );
+
+        let mut tgt_div = tgt.clone();
+        tgt_div[5].base_permissions_low = 999;
+        let divergent = find_divergent_custom_role_definitions(&src, &tgt_div);
+        assert_eq!(divergent.len(), 1);
+        assert_eq!(divergent[0].0.name, "YaExisteCustom");
+        assert_eq!(divergent[0].1, 106);
     }
 
     fn make_group(id: i64, title: &str, kind: GroupKind) -> SpoGroup {

@@ -516,6 +516,17 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                     ("?", "Ayuda"),
                     ("Esc", "Sitios"),
                 ],
+                InfoSection::RoleDefinitions => vec![
+                    ("Tab", "Secciones"),
+                    ("n", "Nuevo"),
+                    ("e", "Editar"),
+                    ("d", "Eliminar"),
+                    ("x", "Exportar"),
+                    ("i", "Importar"),
+                    ("r", "Recargar"),
+                    ("?", "Ayuda"),
+                    ("Esc", "Sitios"),
+                ],
             },
         },
         (Screen::SiteWorkspace, Lang::En) => match (app.tab, app.focus) {
@@ -624,6 +635,17 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                     ("t", "Type"),
                     ("o/d", "Sort"),
                     ("r", "Refresh"),
+                    ("?", "Help"),
+                    ("Esc", "Sites"),
+                ],
+                InfoSection::RoleDefinitions => vec![
+                    ("Tab", "Sections"),
+                    ("n", "New"),
+                    ("e", "Edit"),
+                    ("d", "Delete"),
+                    ("x", "Export"),
+                    ("i", "Import"),
+                    ("r", "Reload"),
                     ("?", "Help"),
                     ("Esc", "Sites"),
                 ],
@@ -2231,5 +2253,58 @@ mod tests {
         assert_eq!(corner.fg, Color::Yellow);
         assert!(corner.modifier.contains(Modifier::BOLD));
         assert!(!corner.modifier.contains(Modifier::DIM));
+    }
+
+    #[test]
+    fn test_tab_otros_role_definitions_and_edit_modal() {
+        use crate::models::SpoRoleDefinition;
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::SiteInfo;
+        app.focus = PaneFocus::Right;
+        app.info_section = InfoSection::RoleDefinitions;
+        app.current_site = Some(SpoSite {
+            title: "Sitio Roles".to_string(),
+            url: "https://contoso.sharepoint.com/sites/Roles".to_string(),
+            description: None,
+            role: SiteRole::SiteAdmin,
+            is_site_admin: true,
+        });
+        app.site_role_definitions = vec![SpoRoleDefinition {
+            id: 2001,
+            name: "Colaborar sin borrar".to_string(),
+            description: "Sin borrado".to_string(),
+            role_type_kind: 0,
+            hidden: false,
+            order: 128,
+            base_permissions_high: 0,
+            base_permissions_low: 7,
+        }];
+
+        let backend = TestBackend::new(120, 32);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("Colaborar sin borrar"));
+        assert!(text.contains("[Custom]"));
+        assert!(text.contains("ViewListItems"));
+
+        app.modal = Modal::EditRoleDefinition {
+            is_new: true,
+            role_def_id: None,
+            original_name: String::new(),
+            name: "Mi Rol".to_string(),
+            description: "Desc".to_string(),
+            order: 128,
+            high: 0,
+            low: 1,
+            cursor: 0,
+            editing_field: None,
+        };
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let modal_text = buffer_text(terminal.backend().buffer());
+        assert!(modal_text.contains("Mi Rol"));
+        assert!(modal_text.contains("[x] ViewListItems"));
     }
 }

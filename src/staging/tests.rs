@@ -662,3 +662,52 @@ use super::*;
         let reqs_s3 = queue_permission_requirements(&q_sca);
         assert!(evaluate_preflight_access(reqs_s3, Some(&site_admin), site_url, actor, Lang::Es).is_ok());
     }
+
+    #[test]
+    fn test_role_definition_staging_neutralization_and_serde() {
+        let mut q = StagingQueue::new();
+        let site = "https://contoso.sharepoint.com/sites/Roles";
+
+        q.push(StagingOp::CreateRoleDefinition {
+            site_url: site.into(),
+            role_name: "Solo Subir".into(),
+            description: "Custom".into(),
+            order: 128,
+            base_permissions_high: 0,
+            base_permissions_low: 3,
+        });
+        assert_eq!(q.len(), 1);
+
+        // Deleting a newly staged creation neutralizes it
+        q.push(StagingOp::DeleteRoleDefinition {
+            site_url: site.into(),
+            role_def_id: None,
+            role_name: "Solo Subir".into(),
+        });
+        assert!(q.is_empty());
+
+        q.push(StagingOp::UpdateRoleDefinition {
+            site_url: site.into(),
+            role_def_id: Some(9001),
+            role_name: "Solo Subir".into(),
+            new_name: None,
+            description: "Updated".into(),
+            order: 128,
+            base_permissions_high: 0,
+            base_permissions_low: 7,
+        });
+        assert_eq!(q.len(), 1);
+
+        let rev = ReversePayload::RestoreRoleDefinition {
+            site_url: site.into(),
+            role_def_id: 9001,
+            previous_name: "Solo Subir".into(),
+            previous_description: "Custom".into(),
+            previous_order: 128,
+            previous_high: 0,
+            previous_low: 3,
+        };
+        let json = serde_json::to_string(&rev).unwrap();
+        let back: ReversePayload = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back, ReversePayload::RestoreRoleDefinition { role_def_id: 9001, .. }));
+    }

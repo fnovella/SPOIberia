@@ -1,7 +1,7 @@
 use crate::app::{
     App, FolderAccessStatus, FolderAddGroupPicker, InfoSection, Modal, PaneFocus,
-    RecycleBinSortBy, RecycleBinStageFilter, RecycleBinTypeFilter, Screen, SyncMenuScope,
-    TextInputKind, WorkspaceTab, STANDARD_ROLES,
+    RecycleBinSortBy, RecycleBinStageFilter, RecycleBinTypeFilter, RoleEditField, Screen,
+    SyncMenuScope, TextInputKind, WorkspaceTab, STANDARD_ROLES,
 };
 use crate::i18n::Lang;
 use crate::models::{analyze_permission_change_impact, StagingOp};
@@ -780,7 +780,8 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
                 app.info_section = match app.info_section {
                     InfoSection::StorageMetrics => InfoSection::CheckPermissions,
                     InfoSection::CheckPermissions => InfoSection::RecycleBin,
-                    InfoSection::RecycleBin => InfoSection::StorageMetrics,
+                    InfoSection::RecycleBin => InfoSection::RoleDefinitions,
+                    InfoSection::RoleDefinitions => InfoSection::StorageMetrics,
                 };
                 if app.info_section == InfoSection::StorageMetrics
                     && app.info_storage_metrics.is_none()
@@ -790,13 +791,18 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
                     && app.info_recycle_bin.is_none()
                 {
                     app.trigger_load_recycle_bin();
+                } else if app.info_section == InfoSection::RoleDefinitions
+                    && app.site_role_definitions.is_empty()
+                {
+                    app.trigger_load_role_definitions();
                 }
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 app.info_section = match app.info_section {
-                    InfoSection::StorageMetrics => InfoSection::RecycleBin,
+                    InfoSection::StorageMetrics => InfoSection::RoleDefinitions,
                     InfoSection::CheckPermissions => InfoSection::StorageMetrics,
                     InfoSection::RecycleBin => InfoSection::CheckPermissions,
+                    InfoSection::RoleDefinitions => InfoSection::RecycleBin,
                 };
                 if app.info_section == InfoSection::StorageMetrics
                     && app.info_storage_metrics.is_none()
@@ -806,6 +812,10 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
                     && app.info_recycle_bin.is_none()
                 {
                     app.trigger_load_recycle_bin();
+                } else if app.info_section == InfoSection::RoleDefinitions
+                    && app.site_role_definitions.is_empty()
+                {
+                    app.trigger_load_role_definitions();
                 }
             }
             KeyCode::Enter => {
@@ -827,6 +837,10 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
                     && app.info_recycle_bin.is_none()
                 {
                     app.trigger_load_recycle_bin();
+                } else if app.info_section == InfoSection::RoleDefinitions
+                    && app.site_role_definitions.is_empty()
+                {
+                    app.trigger_load_role_definitions();
                 }
             }
             KeyCode::Char('r') if app.info_section == InfoSection::StorageMetrics => {
@@ -842,6 +856,9 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
             }
             KeyCode::Char('r') if app.info_section == InfoSection::RecycleBin => {
                 app.trigger_load_recycle_bin();
+            }
+            KeyCode::Char('r') if app.info_section == InfoSection::RoleDefinitions => {
+                app.trigger_load_role_definitions();
             }
             _ => {}
         }
@@ -1114,6 +1131,142 @@ fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
             }
             KeyCode::Char('r') => {
                 app.trigger_load_recycle_bin();
+            }
+            _ => {}
+        },
+        InfoSection::RoleDefinitions => match key.code {
+            KeyCode::Down | KeyCode::Char('j') => {
+                if !app.site_role_definitions.is_empty() {
+                    app.selected_role_def_idx = (app.selected_role_def_idx + 1)
+                        .min(app.site_role_definitions.len().saturating_sub(1));
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                app.selected_role_def_idx = app.selected_role_def_idx.saturating_sub(1);
+            }
+            KeyCode::Char('r') => {
+                app.trigger_load_role_definitions();
+            }
+            KeyCode::Char('n') => {
+                let (base_h, base_l, base_desc) = app
+                    .site_role_definitions
+                    .get(app.selected_role_def_idx)
+                    .map(|r| (r.base_permissions_high, r.base_permissions_low, r.description.clone()))
+                    .unwrap_or((0, 1, String::new()));
+                app.modal = Modal::EditRoleDefinition {
+                    is_new: true,
+                    role_def_id: None,
+                    original_name: String::new(),
+                    name: String::new(),
+                    description: base_desc,
+                    order: 128,
+                    high: base_h,
+                    low: base_l,
+                    cursor: 0,
+                    editing_field: Some(RoleEditField::Name),
+                };
+            }
+            KeyCode::Char('e') | KeyCode::Enter => {
+                if let Some(rd) = app.site_role_definitions.get(app.selected_role_def_idx).cloned() {
+                    if rd.role_type_kind != 0 {
+                        app.status_toast = Some((
+                            app.lang
+                                .tr(
+                                    "Los niveles integrados (Built-in) no se pueden editar; pulsa 'n' para crear uno nuevo copiando sus permisos",
+                                    "Built-in permission levels cannot be edited; press 'n' to create a new one copying its permissions",
+                                )
+                                .to_string(),
+                            true,
+                        ));
+                    } else {
+                        app.modal = Modal::EditRoleDefinition {
+                            is_new: false,
+                            role_def_id: Some(rd.id),
+                            original_name: rd.name.clone(),
+                            name: rd.name,
+                            description: rd.description,
+                            order: rd.order,
+                            high: rd.base_permissions_high,
+                            low: rd.base_permissions_low,
+                            cursor: 0,
+                            editing_field: None,
+                        };
+                    }
+                }
+            }
+            KeyCode::Char('d') | KeyCode::Delete => {
+                if let Some(rd) = app.site_role_definitions.get(app.selected_role_def_idx).cloned() {
+                    if rd.role_type_kind != 0 {
+                        app.status_toast = Some((
+                            app.lang
+                                .tr(
+                                    "No se puede eliminar un nivel de permiso integrado (Built-in)",
+                                    "Cannot delete a built-in permission level",
+                                )
+                                .to_string(),
+                            true,
+                        ));
+                    } else if let Some(ref site) = app.current_site {
+                        app.staging.push(StagingOp::DeleteRoleDefinition {
+                            site_url: site.url.clone(),
+                            role_def_id: Some(rd.id),
+                            role_name: rd.name.clone(),
+                        });
+                        app.status_toast = Some((
+                            match app.lang {
+                                Lang::Es => format!(
+                                    "Encolada eliminación de rol '{}' en Staging (pulsa A para aplicar)",
+                                    rd.name
+                                ),
+                                Lang::En => format!(
+                                    "Queued deletion of role '{}' in Staging (press A to apply)",
+                                    rd.name
+                                ),
+                            },
+                            false,
+                        ));
+                    }
+                }
+            }
+            KeyCode::Char('x') => {
+                app.modal = Modal::TextInput {
+                    title: app
+                        .lang
+                        .tr(
+                            "Exportar Niveles de Permiso (JSON)",
+                            "Export Permission Levels (JSON)",
+                        )
+                        .to_string(),
+                    prompt: app
+                        .lang
+                        .tr(
+                            "Ruta del fichero .json a exportar (ej. ./roles.json):",
+                            "Output .json file path (e.g. ./roles.json):",
+                        )
+                        .to_string(),
+                    value: "./roles-export.json".to_string(),
+                    kind: TextInputKind::ExportRoleDefinitions,
+                };
+            }
+            KeyCode::Char('i') => {
+                app.modal = Modal::TextInput {
+                    title: app
+                        .lang
+                        .tr(
+                            "Importar Niveles de Permiso (JSON)",
+                            "Import Permission Levels (JSON)",
+                        )
+                        .to_string(),
+                    prompt: app
+                        .lang
+                        .tr(
+                            "Ruta del fichero .json a importar en Staging:",
+                            "Path to .json file to import into Staging:",
+                        )
+                        .to_string(),
+                    value: "./roles-export.json".to_string(),
+                    kind: TextInputKind::ImportRoleDefinitions,
+                };
             }
             _ => {}
         },
@@ -2110,6 +2263,7 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
                 app.trigger_restore_recycle_bin_items(to_restore);
             }
         }
+        Modal::EditRoleDefinition { .. } => handle_edit_role_definition_modal_key(app, key),
         Modal::CloneExecutionLog => {}
     }
 }
@@ -2401,6 +2555,208 @@ fn submit_text_input_modal(app: &mut App, trimmed: String, kind: TextInputKind) 
                 app.modal = Modal::CloneExecutionLog;
             }
         }
+        TextInputKind::ExportRoleDefinitions => {
+            if !trimmed.is_empty() {
+                let site_url = app
+                    .current_site
+                    .as_ref()
+                    .map(|s| s.url.clone())
+                    .unwrap_or_default();
+                match crate::roles::export_role_definitions_to_file(
+                    std::path::Path::new(&trimmed),
+                    &site_url,
+                    &app.site_role_definitions,
+                    false,
+                ) {
+                    Ok(count) => {
+                        app.status_toast = Some((
+                            match app.lang {
+                                Lang::Es => format!(
+                                    "✓ Exportado(s) {} nivel(es) personalizado(s) a '{}'",
+                                    count, trimmed
+                                ),
+                                Lang::En => format!(
+                                    "✓ Exported {} custom permission level(s) to '{}'",
+                                    count, trimmed
+                                ),
+                            },
+                            false,
+                        ));
+                    }
+                    Err(e) => {
+                        app.status_toast = Some((format!("✗ {}", e), true));
+                    }
+                }
+            }
+        }
+        TextInputKind::ImportRoleDefinitions => {
+            if !trimmed.is_empty() {
+                if let Some(ref site) = app.current_site {
+                    match crate::roles::load_role_definitions_from_file(std::path::Path::new(
+                        &trimmed,
+                    ))
+                    .and_then(|specs| {
+                        crate::roles::plan_role_definitions_import(
+                            &site.url,
+                            &specs,
+                            &app.site_role_definitions,
+                            true,
+                        )
+                    }) {
+                        Ok((ops, warnings)) => {
+                            let count = ops.len();
+                            for op in ops {
+                                app.staging.push(op);
+                            }
+                            app.status_toast = Some((
+                                match app.lang {
+                                    Lang::Es => format!(
+                                        "✓ Encolado(s) {} nivel(es) en Staging ({} aviso(s))",
+                                        count,
+                                        warnings.len()
+                                    ),
+                                    Lang::En => format!(
+                                        "✓ Queued {} permission level(s) in Staging ({} warning(s))",
+                                        count,
+                                        warnings.len()
+                                    ),
+                                },
+                                false,
+                            ));
+                        }
+                        Err(e) => {
+                            app.status_toast = Some((format!("✗ {}", e), true));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn handle_edit_role_definition_modal_key(app: &mut App, key: KeyEvent) {
+    let mut should_close = false;
+    let mut queued_op: Option<(StagingOp, String)> = None;
+
+    if let Modal::EditRoleDefinition {
+        is_new,
+        role_def_id,
+        original_name,
+        name,
+        description,
+        order,
+        high,
+        low,
+        cursor,
+        editing_field,
+    } = &mut app.modal
+    {
+        if let Some(field) = *editing_field {
+            let target = match field {
+                RoleEditField::Name => name,
+                RoleEditField::Description => description,
+            };
+            match key.code {
+                KeyCode::Enter | KeyCode::Esc => {
+                    *editing_field = None;
+                }
+                KeyCode::Backspace => {
+                    target.pop();
+                }
+                KeyCode::Char(c) => {
+                    target.push(c);
+                }
+                _ => {}
+            }
+        } else {
+            let bits = crate::roles::PERMISSION_BITS;
+            match key.code {
+                KeyCode::Esc => {
+                    should_close = true;
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    *cursor = (*cursor + 1).min(bits.len().saturating_sub(1));
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    *cursor = cursor.saturating_sub(1);
+                }
+                KeyCode::Char(' ') => {
+                    if let Some(def) = bits.get(*cursor) {
+                        crate::roles::toggle_permission_bit(high, low, def);
+                    }
+                }
+                KeyCode::Char('n') => {
+                    *editing_field = Some(RoleEditField::Name);
+                }
+                KeyCode::Char('d') => {
+                    *editing_field = Some(RoleEditField::Description);
+                }
+                KeyCode::Enter => {
+                    let clean_name = name.trim().to_string();
+                    if clean_name.is_empty() {
+                        app.status_toast = Some((
+                            app.lang
+                                .tr(
+                                    "El nombre del nivel de permiso no puede estar vacío (pulsa 'n' para editarlo)",
+                                    "Permission level name cannot be empty (press 'n' to edit it)",
+                                )
+                                .to_string(),
+                            true,
+                        ));
+                    } else if let Some(ref site) = app.current_site {
+                        let op = if *is_new {
+                            StagingOp::CreateRoleDefinition {
+                                site_url: site.url.clone(),
+                                role_name: clean_name.clone(),
+                                description: description.clone(),
+                                order: *order,
+                                base_permissions_high: *high,
+                                base_permissions_low: *low,
+                            }
+                        } else {
+                            let new_name = if clean_name == *original_name {
+                                None
+                            } else {
+                                Some(clean_name.clone())
+                            };
+                            StagingOp::UpdateRoleDefinition {
+                                site_url: site.url.clone(),
+                                role_def_id: *role_def_id,
+                                role_name: original_name.clone(),
+                                new_name,
+                                description: description.clone(),
+                                order: *order,
+                                base_permissions_high: *high,
+                                base_permissions_low: *low,
+                            }
+                        };
+                        queued_op = Some((op, clean_name));
+                        should_close = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if let Some((op, clean_name)) = queued_op {
+        app.staging.push(op);
+        app.status_toast = Some((
+            match app.lang {
+                Lang::Es => format!(
+                    "Nivel de permiso '{}' encolado en Staging (pulsa A para aplicar)",
+                    clean_name
+                ),
+                Lang::En => format!(
+                    "Permission level '{}' queued in Staging (press A to apply)",
+                    clean_name
+                ),
+            },
+            false,
+        ));
+    }
+    if should_close {
+        app.modal = Modal::None;
     }
 }
 

@@ -18,9 +18,11 @@ use std::path::PathBuf;
 
 
 mod output;
+mod roles;
 mod sync;
 
 use output::*;
+use roles::*;
 use sync::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -221,6 +223,13 @@ pub enum Commands {
     Sharing {
         #[command(subcommand)]
         action: SharingCommand,
+    },
+
+    /// Gestión completa de niveles de permiso (roles personalizados: listar, crear, editar, eliminar, exportar e importar JSON)
+    #[command(visible_alias = "role")]
+    Roles {
+        #[command(subcommand)]
+        action: RolesCommand,
     },
 }
 
@@ -2288,6 +2297,9 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                 .await?;
             }
         },
+        Commands::Roles { action } => {
+            run_roles_command(&spo, &executor, &actor_upn, action, format).await?;
+        }
     }
 
     Ok(())
@@ -2545,6 +2557,57 @@ mod tests {
                 action: SharingCommand::Enable {
                     include_subsites: true,
                     dry_run: false,
+                    ..
+                }
+            })
+        ));
+    }
+
+    #[test]
+    fn test_roles_cli_parsing() {
+        let create = Cli::try_parse_from([
+            "spoiberia",
+            "roles",
+            "create",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--name",
+            "Colaborar sin borrar",
+            "--copy-from",
+            "Contribute",
+            "--remove-perm",
+            "DeleteListItems,DeleteVersions",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            create.command,
+            Some(Commands::Roles {
+                action: RolesCommand::Create {
+                    dry_run: true,
+                    ..
+                }
+            })
+        ));
+
+        let imp = Cli::try_parse_from([
+            "spoiberia",
+            "role",
+            "import",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--file",
+            "./roles.json",
+            "--update-existing",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            imp.command,
+            Some(Commands::Roles {
+                action: RolesCommand::Import {
+                    update_existing: true,
+                    dry_run: true,
                     ..
                 }
             })

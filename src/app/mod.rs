@@ -39,6 +39,13 @@ pub enum InfoSection {
     StorageMetrics,
     CheckPermissions,
     RecycleBin,
+    RoleDefinitions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoleEditField {
+    Name,
+    Description,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +166,18 @@ pub enum Modal {
     ConfirmRestoreRecycleBin {
         items: Vec<RecycleBinItem>,
     },
+    EditRoleDefinition {
+        is_new: bool,
+        role_def_id: Option<i64>,
+        original_name: String,
+        name: String,
+        description: String,
+        order: i32,
+        high: u64,
+        low: u64,
+        cursor: usize,
+        editing_field: Option<RoleEditField>,
+    },
     CloneExecutionLog,
 }
 
@@ -202,6 +221,8 @@ pub enum TextInputKind {
     CheckPermFolderPath,
     FilterRecycleBin,
     ExportCloneLogPath,
+    ExportRoleDefinitions,
+    ImportRoleDefinitions,
 }
 
 pub const STANDARD_ROLES: &[&str] = &["Read", "Contribute", "Edit", "Full Control"];
@@ -229,6 +250,7 @@ pub enum AsyncEvent {
         site_members_can_share: Option<bool>,
         role_definitions: Vec<SpoRoleDefinition>,
     },
+    RoleDefinitionsLoaded(Vec<SpoRoleDefinition>),
     GroupMembersLoaded {
         group_id: i64,
         members: Vec<SpoUser>,
@@ -330,6 +352,7 @@ pub struct App {
     pub selected_member_idx: usize,
     pub pane_filter: String,
     pub site_role_definitions: Vec<SpoRoleDefinition>,
+    pub selected_role_def_idx: usize,
 
     // Tab 2: Libraries & Folders state
     pub libraries: Vec<SpoLibrary>,
@@ -462,6 +485,7 @@ impl App {
             selected_member_idx: 0,
             pane_filter: String::new(),
             site_role_definitions: Vec::new(),
+            selected_role_def_idx: 0,
             libraries: Vec::new(),
             selected_library_idx: 0,
             current_folder_path: String::new(),
@@ -1428,6 +1452,7 @@ impl App {
                 self.info_recycle_bin_sort_by = RecycleBinSortBy::DeletedDate;
                 self.info_recycle_bin_sort_desc = true;
                 self.scroll.info_recycle_bin.set(0);
+                self.selected_role_def_idx = 0;
                 if let Some(first_tx) = self.transactions.first() {
                     self.selected_tx_ops = self
                         .db
@@ -1436,6 +1461,14 @@ impl App {
                 } else {
                     self.selected_tx_ops.clear();
                 }
+            }
+            AsyncEvent::RoleDefinitionsLoaded(defs) => {
+                self.site_role_definitions = defs;
+                if self.selected_role_def_idx >= self.site_role_definitions.len() {
+                    self.selected_role_def_idx =
+                        self.site_role_definitions.len().saturating_sub(1);
+                }
+                self.busy_message = None;
             }
             AsyncEvent::GroupMembersLoaded { group_id, members } => {
                 self.busy_message = None;
