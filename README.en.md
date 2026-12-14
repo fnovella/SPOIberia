@@ -15,7 +15,7 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
 - **Hybrid SharePoint Site Discovery (Admin / Owner)**:
   - Combines M365 Group owned sites (`/me/ownedObjects`) with SharePoint Search (`contentclass:STS_Site`) and concurrent permission checks (`CurrentUser/IsSiteAdmin` and `EffectiveBasePermissions` bit `ManagePermissions`).
 - **Group, Member, `[SCA]` & Site Permission Level Management**:
-  - Add/remove users in SharePoint groups and in the virtual **`[SCA]` (*Site Collection Administrators*)** group with M365 directory search, plus edit **site-level permission levels** for any group (`p` in Tab 1: *Read*, *Contribute*, *Edit*, *Full Control*, etc.) with SQLite rollback.
+  - Add/remove users in SharePoint groups and in the virtual **`[SCA]` (*Site Collection Administrators*)** group with M365 directory search, plus edit **site-level permission levels** for any group (`p` in Tab 1 and `spoiberia groups grant|revoke|set-role` in CLI: *Read*, *Contribute*, *Edit*, *Full Control*, etc.) with SQLite rollback.
 - **Staging Queue & Transactional SQLite Persistence (`rusqlite` bundled)**:
   - In the TUI, additions (`[+]` in green) and removals (`[-]` in red) are queued in **Staging** and only executed when you press **`A` (Apply)**.
   - Each applied batch records a **Transaction** in SQLite (`spoiberia.db`) along with the exact `reverse_payload` for each operation, enabling deterministic **LIFO Rollback** of full transactions or individual operations.
@@ -41,6 +41,7 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
   1. **SharePoint Sync (`sharepoint`)**: toggles `ExcludeFromOfflineClient` via SharePoint Online REST API at both **Site (`SP.Web`)** and **Document Library (`SP.List`)** levels (with recursive subsite support via `--include-subsites`) plus `sync` / `syncCommand` keys in `CustomFormatter`.
   2. **OneDrive Shortcuts (`onedrive`)**: hides or restores only the *"Add shortcut to OneDrive"* keys (`addShortcut`, `addShortcutToOneDriveCommand`) via **JSON View Formatting (`commandBarProps`)** on public library views (`CustomFormatter` on `SP.View`) without affecting the rest of the tenant or blocking file downloads.
   3. **Member Sharing (`MembersCanShare`)**: toggles **Site-level (`SP.Web.MembersCanShare`)** member sharing (with recursive subsite support via `--include-subsites`) to block or allow members from sharing files and folders, restricting sharing to Owners and *Site Collection Administrators* (`spoiberia sharing` / alias `share` in CLI and the site-level `[O]` menu in TUI).
+  4. **Block Library Creation & Management (`ManageLists`)**: downgrades `Edit`/`Design` → `Contribute` for `Members` (`AssociatedMember`) and non-Owner custom groups (always protecting `Owners`, `[SCA]`, and `Full Control` groups) across site, unique-permission libraries, and subsites (`spoiberia libraries member-manage status|disable|enable` with optional `--members-only`, and option `[4]` in TUI `[O]` menu).
 - Records previous flags and exact `CustomFormatter` backups in SQLite for full **LIFO Rollback**.
 
 ### Other: Storage Metrics, User Permissions & Recycle Bin
@@ -69,7 +70,7 @@ spoiberia
   ```
 
 ### Main TUI Keyboard Shortcuts
-- **Global**: `q` (Quit), `?` (Help), `A` (**Apply Staging queue**), `1`/`2`/`3`/`4`/`5` (Switch site tabs), `O` (Open SharePoint Sync / OneDrive Shortcuts / Member Sharing `MembersCanShare` menu for site + all libraries).
+- **Global**: `q` (Quit), `?` (Help), `A` (**Apply Staging queue**), `1`/`2`/`3`/`4`/`5` (Switch site tabs), `O` (Open SharePoint Sync / OneDrive Shortcuts / `MembersCanShare` / Block Members library management `Edit→Contribute` menu for site + all libraries).
 - **Site Selector**: `↑`/`↓` (Navigate), `Enter` (Open site), `/` (Local filter), `s` (Search tenant), `u` (Open manual URL), `c` (Set as Clone Source).
 - **Tab 1 (Groups & Users)**: `Tab`/`←`/`→` (Switch pane), `a` (Search M365 user & queue add to group or `[SCA]`), `d` (Remove user from group or `[SCA]`), `g` (Create group), `p` (Edit site permission levels for selected group).
 - **Tab 2 (Libraries & Folders)**: `Enter` (Open folder / go up if `..`), `Backspace`/`u` (Go up one level), `o` (Open SharePoint Sync / OneDrive Shortcuts menu for selected library), `O` (Site + all libraries, including `MembersCanShare`), `n` (New folder at current level), `b` (New library), `p`/`d` (Manage folder permissions, or root library permissions when focused on Libraries pane: group table, `←`/`→` change access level, `a` add group, `d` remove group), `P` (Advanced inheritance options on folder or root library), `x` (Reset parent / site inheritance), `i` (Import CSV/JSON matrix), `e` (Export CSV/JSON matrix).
@@ -97,9 +98,12 @@ spoiberia sites check-permissions --site "https://contoso.sharepoint.com/sites/M
 spoiberia sites recycle-bin --site "https://contoso.sharepoint.com/sites/MySite" [--stage all|1|2 --type all|folder|file --search "text"] --json
 spoiberia sites restore-recycle-bin --site "https://contoso.sharepoint.com/sites/MySite" --id "<guid>" --dry-run --json
 
-# 3. Groups & members
+# 3. Groups, members & site-level group roles
 spoiberia groups list --site "https://contoso.sharepoint.com/sites/MySite" --json
 spoiberia groups members --site "https://contoso.sharepoint.com/sites/MySite" --group "MySite Members" --json
+spoiberia groups set-role --site "https://contoso.sharepoint.com/sites/MySite" --group "MySite Members" --role "Contribute" --dry-run --json
+spoiberia groups grant --site "https://contoso.sharepoint.com/sites/MySite" --group "SPO_Custom" --role "Read" --dry-run --json
+spoiberia groups revoke --site "https://contoso.sharepoint.com/sites/MySite" --group "SPO_Custom" --role "Edit" --dry-run --json
 spoiberia users search --query "novella" --json
 
 # 4. Add or remove users (recording a reversible SQLite transaction)
@@ -140,6 +144,11 @@ spoiberia libraries reset-inheritance \
   --site "https://contoso.sharepoint.com/sites/MySite" \
   --library "Documents" \
   --dry-run --json
+
+# Prevent Members and non-Owner custom groups (Edit/Design) from creating/managing libraries (downgrades to Contribute on site, unique-permission libraries & subsites; protects Full Control; pass --members-only to touch AssociatedMember only)
+spoiberia libraries member-manage status --site "https://contoso.sharepoint.com/sites/MySite" --include-subsites --json
+spoiberia libraries member-manage disable --site "https://contoso.sharepoint.com/sites/MySite" --include-subsites --dry-run --json
+spoiberia libraries member-manage enable --site "https://contoso.sharepoint.com/sites/MySite" --dry-run --json
 
 spoiberia folders roles \
   --site "https://contoso.sharepoint.com/sites/MySite" \

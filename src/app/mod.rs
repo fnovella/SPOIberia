@@ -325,6 +325,10 @@ pub enum AsyncEvent {
         restored_count: usize,
         failed: Vec<(String, String)>,
     },
+    MembersUniqueLibrariesChecked {
+        site_url: String,
+        unrestricted_libs: Vec<crate::models::LibraryMemberRestrictionEntry>,
+    },
     Error(String),
 }
 
@@ -1996,6 +2000,59 @@ impl App {
                     self.status_toast = Some((msg, true));
                 }
                 self.trigger_load_recycle_bin();
+            }
+            AsyncEvent::MembersUniqueLibrariesChecked {
+                site_url,
+                unrestricted_libs,
+            } => {
+                if !unrestricted_libs.is_empty()
+                    && self
+                        .current_site
+                        .as_ref()
+                        .map(|s| s.url.eq_ignore_ascii_case(&site_url))
+                        .unwrap_or(false)
+                {
+                    let lib_count = unrestricted_libs.len();
+                    for lib in unrestricted_libs {
+                        if lib.principal_name.trim().is_empty() {
+                            continue;
+                        }
+                        if !lib.member_roles.iter().any(|r| {
+                            crate::api::spo_folders::role_names_equivalent(r, "Contribute")
+                        }) {
+                            self.staging.push(StagingOp::AssignLibraryRole {
+                                site_url: site_url.clone(),
+                                library_title: lib.library_title.clone(),
+                                principal_name: lib.principal_name.clone(),
+                                principal_type: "SharePointGroup".to_string(),
+                                role_name: "Contribute".to_string(),
+                                create_group_if_missing: false,
+                            });
+                        }
+                        for r in lib.manage_lists_roles {
+                            self.staging.push(StagingOp::RemoveLibraryRole {
+                                site_url: site_url.clone(),
+                                library_title: lib.library_title.clone(),
+                                principal_name: lib.principal_name.clone(),
+                                principal_type: "SharePointGroup".to_string(),
+                                role_name: r,
+                            });
+                        }
+                    }
+                    self.status_toast = Some((
+                        match self.lang {
+                            Lang::Es => format!(
+                                "Encolado bloqueo en sitio + {} biblioteca(s)/grupo(s) con herencia rota. Pulsa 'A' para Aplicar.",
+                                lib_count
+                            ),
+                            Lang::En => format!(
+                                "Queued site restriction + {} unique-permission library/group entry(ies). Press 'A' to Apply.",
+                                lib_count
+                            ),
+                        },
+                        false,
+                    ));
+                }
             }
             AsyncEvent::Error(err) => {
                 self.busy_message = None;

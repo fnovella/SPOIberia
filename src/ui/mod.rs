@@ -868,7 +868,7 @@ mod tests {
         let rendered_site_modal = buffer_text(terminal.backend().buffer());
         assert!(rendered_site_modal.contains("[Compartir: BLOQUEAR*]"));
         assert!(rendered_site_modal.contains("[3] Compartir por miembros"));
-        assert!(rendered_site_modal.contains("[4] Todos"));
+        assert!(rendered_site_modal.contains("[5] Todos"));
     }
 
     #[test]
@@ -2522,5 +2522,97 @@ mod tests {
         assert!(en_txt.contains("Planning SharePoint Clone (LIVE)"));
         assert!(en_txt.contains("1/4 phases completed"));
         assert!(en_txt.contains("7 operation(s) queued"));
+    }
+
+    #[test]
+    fn test_site_control_menu_members_manage_lists_toggle_and_rendering() {
+        use crate::models::{GroupKind, SpoGroup};
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::GroupsAndUsers;
+        let site_url = "https://contoso.sharepoint.com/sites/Target".to_string();
+        app.current_site = Some(SpoSite {
+            title: "Target".to_string(),
+            url: site_url.clone(),
+            description: None,
+            role: SiteRole::SiteAdmin,
+            is_site_admin: true,
+        });
+        app.groups = vec![
+            SpoGroup {
+                id: 5,
+                title: "Integrantes de Target".to_string(),
+                description: String::new(),
+                owner_title: "Propietarios".to_string(),
+                kind: GroupKind::AssociatedMember,
+                permission_levels: vec!["Editar".to_string()],
+            },
+            SpoGroup {
+                id: 390,
+                title: "01-RW".to_string(),
+                description: String::new(),
+                owner_title: "Propietarios".to_string(),
+                kind: GroupKind::Custom,
+                permission_levels: vec!["Edit".to_string()],
+            },
+            SpoGroup {
+                id: 392,
+                title: "02-RW".to_string(),
+                description: String::new(),
+                owner_title: "Propietarios".to_string(),
+                kind: GroupKind::Custom,
+                permission_levels: vec!["Design".to_string()],
+            },
+            SpoGroup {
+                id: 999,
+                title: "CustomAdmins".to_string(),
+                description: String::new(),
+                owner_title: "Propietarios".to_string(),
+                kind: GroupKind::Custom,
+                permission_levels: vec!["Full Control".to_string()],
+            },
+        ];
+
+        assert_eq!(app.effective_site_members_can_manage_lists(), Some(true));
+        assert_eq!(app.unrestricted_non_owner_groups_summary(), (true, 2));
+        app.modal = Modal::SyncControlMenu {
+            scope: crate::app::SyncMenuScope::SiteAndLibraries,
+            selected_idx: 3,
+        };
+
+        let backend = TestBackend::new(130, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let es_txt = buffer_text(terminal.backend().buffer());
+        assert!(es_txt.contains("[4] Crear/gestionar bibliotecas por Integrantes"));
+        assert!(es_txt.contains("Activo (+2 grp)"));
+        assert!(es_txt.contains("[5] Todos"));
+
+        app.lang = Lang::En;
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let en_txt = buffer_text(terminal.backend().buffer());
+        assert!(en_txt.contains("[4] Members create/manage libraries"));
+        assert!(en_txt.contains("Active (+2 grp)"));
+        assert!(en_txt.contains("[5] All"));
+
+        app.toggle_site_members_manage_lists();
+        assert_eq!(app.effective_site_members_can_manage_lists(), Some(false));
+        assert!(app.site_members_manage_lists_staged());
+        // 2 ops for Integrantes + 2 ops for 01-RW + 2 ops for 02-RW (CustomAdmins untouched)
+        assert_eq!(app.staging.ops.len(), 6);
+        assert!(!app.staging.ops.iter().any(|op| {
+            matches!(
+                op,
+                crate::models::StagingOp::RemoveSiteRole { group_title, .. }
+                    if group_title == "CustomAdmins"
+            )
+        }));
+
+        // Toggling again neutralizes all staged ops cleanly
+        app.toggle_site_members_manage_lists();
+        assert_eq!(app.effective_site_members_can_manage_lists(), Some(true));
+        assert!(!app.site_members_manage_lists_staged());
+        assert!(app.staging.is_empty());
     }
 }

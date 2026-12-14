@@ -285,7 +285,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  Enter       Entrar en carpeta seleccionada (o subir si '..' está seleccionado)"),
             Line::from("  Backspace/u Subir un nivel en el árbol de carpetas"),
             Line::from("  n / b       Crear nueva carpeta en nivel actual (n) o nueva biblioteca (b)"),
-            Line::from("  o / O       Abrir menú Sync/OneDrive en biblioteca (o) o Sync/OneDrive/Compartir en sitio (O)"),
+            Line::from("  o / O       Abrir menú Sync/OneDrive en biblioteca (o) o Sync/OneDrive/Compartir/Bibliotecas en sitio (O)"),
             Line::from("  p / d       Permisos de carpeta o biblioteca raíz (←/→ nivel, a añadir grupo, d quitar)"),
             Line::from("  P / x       Permisos avanzados de herencia (P) o restaurar herencia (x) en carpeta/biblioteca"),
             Line::from("  i / e       Importar matriz de carpetas/permisos CSV/JSON (i) o exportar (e)"),
@@ -334,7 +334,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  Enter       Open selected folder (or go up when '..' is selected)"),
             Line::from("  Backspace/u Go up one level in folder tree"),
             Line::from("  n / b       Create new folder in current level (n) or new library (b)"),
-            Line::from("  o / O       Open Sync/OneDrive menu for library (o) or site Sync/OneDrive/Sharing (O)"),
+            Line::from("  o / O       Open Sync/OneDrive menu for library (o) or site Sync/OneDrive/Sharing/Libraries (O)"),
             Line::from("  p / d       Manage folder or root library permissions (←/→ level, a add group, d remove)"),
             Line::from("  P / x       Advanced inheritance options (P) or reset inheritance (x) on folder/library"),
             Line::from("  i / e       Import folders/permissions CSV/JSON matrix (i) or export (e)"),
@@ -1707,7 +1707,41 @@ fn draw_sync_control_modal(
                     lang.tr("Bloquear", "Block")
                 }
             );
-            let all_blocked = sync_eff && (app.libraries.is_empty() || od_eff) && sharing_blocked;
+            let libs_manage_opt = app.effective_site_members_can_manage_lists();
+            let (_, custom_manage_count) = app.unrestricted_non_owner_groups_summary();
+            let libs_manage_blocked = !libs_manage_opt.unwrap_or(false);
+            let libs_manage_star = if app.site_members_manage_lists_staged() {
+                "*"
+            } else {
+                ""
+            };
+            let libs_manage_state = match libs_manage_opt {
+                None => lang.tr("N/D (sin grupos)", "N/A (no groups)").to_string(),
+                Some(true) => {
+                    let extra = if custom_manage_count > 0 {
+                        format!(" (+{} grp)", custom_manage_count)
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        "{}{}{} -> {}",
+                        lang.tr("Activo", "Active"),
+                        extra,
+                        libs_manage_star,
+                        lang.tr("Bloquear", "Block")
+                    )
+                }
+                Some(false) => format!(
+                    "{}{} -> {}",
+                    lang.tr("Bloqueado", "Blocked"),
+                    libs_manage_star,
+                    lang.tr("Permitir", "Allow")
+                ),
+            };
+            let all_blocked = sync_eff
+                && (app.libraries.is_empty() || od_eff)
+                && sharing_blocked
+                && libs_manage_blocked;
             let all_state = if all_blocked {
                 lang.tr("Permitir todos", "Allow all").to_string()
             } else {
@@ -1716,37 +1750,45 @@ fn draw_sync_control_modal(
             let opts = match lang {
                 Lang::Es => vec![
                     format!(
-                        "  [1] Sincronización SharePoint (ExcludeFromOfflineClient)   [{}]",
+                        "  [1] Sincronización SharePoint (ExcludeFromOfflineClient)    [{}]",
                         sync_state
                     ),
                     format!(
-                        "  [2] Accesos directos a OneDrive (Botón barra de comandos)  [{}]",
+                        "  [2] Accesos directos a OneDrive (Botón barra de comandos)   [{}]",
                         od_state
                     ),
                     format!(
-                        "  [3] Compartir por miembros (MembersCanShare)               [{}]",
+                        "  [3] Compartir por miembros (MembersCanShare)                [{}]",
                         sharing_state
                     ),
                     format!(
-                        "  [4] Todos (Sync SharePoint + Accesos OneDrive + Compartir) [{}]",
+                        "  [4] Crear/gestionar bibliotecas por Integrantes (Edit→Contr)[{}]",
+                        libs_manage_state
+                    ),
+                    format!(
+                        "  [5] Todos (Sync + OneDrive + Compartir + Bloq. bibliotecas) [{}]",
                         all_state
                     ),
                 ],
                 Lang::En => vec![
                     format!(
-                        "  [1] SharePoint Sync (ExcludeFromOfflineClient)             [{}]",
+                        "  [1] SharePoint Sync (ExcludeFromOfflineClient)              [{}]",
                         sync_state
                     ),
                     format!(
-                        "  [2] OneDrive Shortcuts (Command bar button)                [{}]",
+                        "  [2] OneDrive Shortcuts (Command bar button)                 [{}]",
                         od_state
                     ),
                     format!(
-                        "  [3] Member Sharing (MembersCanShare)                       [{}]",
+                        "  [3] Member Sharing (MembersCanShare)                        [{}]",
                         sharing_state
                     ),
                     format!(
-                        "  [4] All (SharePoint Sync + OneDrive Shortcuts + Sharing)   [{}]",
+                        "  [4] Members create/manage libraries (Edit→Contribute)       [{}]",
+                        libs_manage_state
+                    ),
+                    format!(
+                        "  [5] All (Sync + OneDrive + Sharing + Block lib management)  [{}]",
                         all_state
                     ),
                 ],
@@ -1754,11 +1796,11 @@ fn draw_sync_control_modal(
             (
                 match lang {
                     Lang::Es => format!(
-                        " Control Sync / OneDrive / Compartir — Sitio '{}' ",
+                        " Control Sync / OneDrive / Compartir / Bibliotecas — '{}' ",
                         site_name
                     ),
                     Lang::En => format!(
-                        " Sync / OneDrive / Sharing Control — Site '{}' ",
+                        " Sync / OneDrive / Sharing / Libraries Control — '{}' ",
                         site_name
                     ),
                 },
@@ -1776,8 +1818,8 @@ fn draw_sync_control_modal(
                 },
                 opts,
                 lang.tr(
-                    "  [↑/↓] Mover | [Enter / 1 / 2 / 3 / 4] Encolar en Staging | [Esc] Cancelar",
-                    "  [↑/↓] Move | [Enter / 1 / 2 / 3 / 4] Queue in Staging | [Esc] Cancel",
+                    "  [↑/↓] Mover | [Enter / 1..5] Encolar en Staging | [Esc] Cancelar",
+                    "  [↑/↓] Move | [Enter / 1..5] Queue in Staging | [Esc] Cancel",
                 ),
             )
         }

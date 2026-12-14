@@ -15,7 +15,7 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
 - **Descubrimiento Híbrido de Sitios SharePoint (Admin / Owner)**:
   - Combina los sitios de grupos M365 propios (`/me/ownedObjects`) con búsqueda en SharePoint (`contentclass:STS_Site`) y verificación concurrente de permisos (`CurrentUser/IsSiteAdmin` y máscara `EffectiveBasePermissions` bit `ManagePermissions`).
 - **Gestión de Grupos, Miembros, `[SCA]` y Niveles de Permiso del Sitio**:
-  - Altas y bajas de usuarios en grupos y en el grupo virtual **`[SCA]` (*Site Collection Administrators*)** con búsqueda en directorio M365 y edición directa de los **niveles de permiso a nivel de sitio** de cada grupo (`p` en la pestaña 1: *Leer*, *Colaborar*, *Editar*, *Control total*, etc.) con rollback en SQLite.
+  - Altas y bajas de usuarios en grupos y en el grupo virtual **`[SCA]` (*Site Collection Administrators*)** con búsqueda en directorio M365 y edición directa de los **niveles de permiso a nivel de sitio** de cada grupo (`p` en la pestaña 1 y `spoiberia groups grant|revoke|set-role` en CLI: *Leer*, *Colaborar*, *Editar*, *Control total*, etc.) con rollback en SQLite.
 - **Cola de Cambios (*Staging*) y Persistencia Transaccional SQLite (`rusqlite` bundled)**:
   - En la TUI, las altas (`[+]` en verde) y bajas (`[-]` en rojo) se acumulan en la **Cola de Staging** y solo se ejecutan al pulsar **`A` (Aplicar)**.
   - Cada lote aplicado registra una **Transacción** en SQLite (`spoiberia.db`) junto con el `reverse_payload` exacto de cada operación, permitiendo hacer **Rollback (Revertir)** de transacciones completas o de operaciones individuales en orden inverso (`LIFO`).
@@ -41,6 +41,7 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
   1. **Sincronización SharePoint (`sharepoint`)**: activación/desactivación mediante SharePoint Online REST API de `ExcludeFromOfflineClient` tanto a nivel de **Sitio (`SP.Web`)** como de **Bibliotecas de Documentos (`SP.List`)**, con soporte recursivo de subsitios (`--include-subsites`).
   2. **Accesos directos a OneDrive (`onedrive`)**: ocultación/restauración mediante **JSON View Formatting (`commandBarProps`)** sobre las vistas públicas de cada biblioteca (`CustomFormatter` en `SP.View`) únicamente de las claves de acceso directo (`addShortcut`, `addShortcutToOneDriveCommand`) en ese sitio, sin afectar al resto del tenant ni bloquear la descarga de ficheros.
   3. **Compartir por miembros (`MembersCanShare`)**: activación/desactivación a nivel de **Sitio (`SP.Web.MembersCanShare`)** con soporte recursivo de subsitios (`--include-subsites`) para impedir o permitir que los miembros compartan archivos y carpetas, reservándolo a propietarios y *Site Collection Administrators* (`spoiberia sharing` / alias `share` en CLI y menú `[O]` del TUI).
+  4. **Bloqueo de creación y gestión de bibliotecas (`ManageLists`)**: rebaja `Edit`/`Design` → `Contribute` para `Integrantes` (`AssociatedMember`) y grupos personalizados no-Propietario (protegiendo siempre `Propietarios`, `[SCA]` y grupos con `Control total`), tanto a nivel de sitio como en bibliotecas con herencia rota y subsitios (`spoiberia libraries member-manage status|disable|enable` con `--members-only` opcional, y opción `[4]` del menú `[O]` en TUI).
 - Registra en SQLite el estado previo de cada propiedad y el respaldo exacto del `CustomFormatter` de cada vista para permitir **Rollback LIFO** completo.
 
 ### Otros: Métrica de Almacenamiento, Permisos de Usuario y Papelera de Reciclaje
@@ -69,7 +70,7 @@ spoiberia
   ```
 
 ### Atajos de Teclado Principales en la TUI
-- **Global**: `q` (Salir), `?` (Ayuda), `A` (**Aplicar cambios en Staging**), `1`/`2`/`3`/`4`/`5` (Cambiar entre pestañas del sitio), `O` (Menú Sync SharePoint / Accesos OneDrive / Compartir por miembros `MembersCanShare` en el sitio y sus bibliotecas).
+- **Global**: `q` (Salir), `?` (Ayuda), `A` (**Aplicar cambios en Staging**), `1`/`2`/`3`/`4`/`5` (Cambiar entre pestañas del sitio), `O` (Menú Sync SharePoint / Accesos OneDrive / `MembersCanShare` / Bloqueo de gestión de bibliotecas por Integrantes `Edit→Contribute` en el sitio y sus bibliotecas).
 - **Selector de Sitios**: `↑`/`↓` (Navegar), `Enter` (Abrir sitio), `/` (Filtrar local), `s` (Buscar en el tenant), `u` (Abrir URL manual), `c` (Fijar como sitio Origen para Clonado).
 - **Pestaña 1 (Grupos y Usuarios)**: `Tab`/`←`/`→` (Cambiar panel), `a` (Buscar usuario en directorio M365 y asignar al grupo o a `[SCA]`), `d` (Remover usuario del grupo o de `[SCA]`), `g` (Crear grupo), `p` (Editar niveles de permiso del grupo en el sitio).
 - **Pestaña 2 (Bibliotecas y Carpetas)**: `Enter` (Entrar en carpeta / subir si `..`), `Backspace`/`u` (Subir nivel), `o` (Menú Sync SharePoint / Accesos OneDrive en biblioteca seleccionada), `O` (Menú en sitio y todas sus bibliotecas, incluyendo `MembersCanShare`), `n` (Nueva carpeta en nivel actual), `b` (Nueva biblioteca), `p`/`d` (Gestionar permisos de carpeta o de biblioteca raíz si el foco está en Bibliotecas: tabla de grupos, `←`/`→` cambiar nivel, `a` añadir grupo, `d` quitar grupo), `P` (Permisos avanzados de herencia en carpeta o biblioteca raíz), `x` (Restaurar herencia del padre / sitio en biblioteca raíz), `i` (Importar matriz CSV/JSON), `e` (Exportar matriz CSV/JSON).
@@ -97,9 +98,12 @@ spoiberia sites check-permissions --site "https://contoso.sharepoint.com/sites/M
 spoiberia sites recycle-bin --site "https://contoso.sharepoint.com/sites/MiSitio" [--stage all|1|2 --type all|folder|file --search "texto"] --json
 spoiberia sites restore-recycle-bin --site "https://contoso.sharepoint.com/sites/MiSitio" --id "<guid>" --dry-run --json
 
-# 3. Grupos y miembros
+# 3. Grupos, miembros y roles de grupo a nivel de sitio
 spoiberia groups list --site "https://contoso.sharepoint.com/sites/MiSitio" --json
 spoiberia groups members --site "https://contoso.sharepoint.com/sites/MiSitio" --group "MiSitio Members" --json
+spoiberia groups set-role --site "https://contoso.sharepoint.com/sites/MiSitio" --group "MiSitio Members" --role "Contribute" --dry-run --json
+spoiberia groups grant --site "https://contoso.sharepoint.com/sites/MiSitio" --group "SPO_Custom" --role "Read" --dry-run --json
+spoiberia groups revoke --site "https://contoso.sharepoint.com/sites/MiSitio" --group "SPO_Custom" --role "Edit" --dry-run --json
 spoiberia users search --query "novella" --json
 
 # 4. Asignar o remover usuarios (generando transacción reversible en SQLite)
@@ -140,6 +144,11 @@ spoiberia libraries reset-inheritance \
   --site "https://contoso.sharepoint.com/sites/MiSitio" \
   --library "Documentos" \
   --dry-run --json
+
+# Impedir que Integrantes y grupos custom no-Propietario (con Edit/Design) creen o gestionen bibliotecas (baja a Contribute en sitio, bibliotecas con herencia rota y subsitios; protege Full Control; usa --members-only para limitar solo a Integrantes)
+spoiberia libraries member-manage status --site "https://contoso.sharepoint.com/sites/MiSitio" --include-subsites --json
+spoiberia libraries member-manage disable --site "https://contoso.sharepoint.com/sites/MiSitio" --include-subsites --dry-run --json
+spoiberia libraries member-manage enable --site "https://contoso.sharepoint.com/sites/MiSitio" --dry-run --json
 
 spoiberia folders roles \
   --site "https://contoso.sharepoint.com/sites/MiSitio" \

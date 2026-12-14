@@ -2303,7 +2303,7 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             selected_idx,
         } => {
             let max_items = if *scope == SyncMenuScope::SiteAndLibraries {
-                4
+                5
             } else {
                 3
             };
@@ -2315,7 +2315,7 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
                 KeyCode::Down | KeyCode::Char('j') => {
                     *selected_idx = (*selected_idx + 1) % max_items;
                 }
-                KeyCode::Char(c @ '1'..='4') => {
+                KeyCode::Char(c @ '1'..='5') => {
                     let choice = (c as usize) - ('1' as usize);
                     if choice < max_items {
                         let scope = *scope;
@@ -3070,6 +3070,7 @@ fn apply_sync_menu_choice(app: &mut App, scope: SyncMenuScope, choice: usize) {
         (SyncMenuScope::SiteAndLibraries, 0) => app.toggle_site_and_libraries_offline_sync(),
         (SyncMenuScope::SiteAndLibraries, 1) => app.toggle_site_and_libraries_onedrive_shortcuts(),
         (SyncMenuScope::SiteAndLibraries, 2) => app.toggle_site_members_can_share(),
+        (SyncMenuScope::SiteAndLibraries, 3) => app.toggle_site_members_manage_lists(),
         (SyncMenuScope::SiteAndLibraries, _) => app.toggle_site_all_controls(),
     }
 }

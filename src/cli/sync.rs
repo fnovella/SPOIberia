@@ -351,3 +351,75 @@ pub(super) fn print_site_sharing_status_table(status: &SiteSharingStatus, depth:
     }
 }
 
+pub(super) fn print_members_library_restriction_table(
+    status: &crate::models::SiteMembersLibraryRestrictionStatus,
+    depth: usize,
+) {
+    let indent = "  ".repeat(depth);
+    let state = if status.restricted {
+        "BLOQUEADO (sin ManageLists en sitio ni bibliotecas únicas)"
+    } else {
+        "PERMITIDO (Integrantes mantiene ManageLists)"
+    };
+    println!(
+        "{}Sitio: {} ({})",
+        indent, status.site_title, status.site_url
+    );
+    println!(
+        "{}  Grupo Integrantes : {}",
+        indent,
+        status.member_group_title.as_deref().unwrap_or("-")
+    );
+    println!(
+        "{}  Roles en el sitio : {}",
+        indent,
+        if status.site_member_roles.is_empty() {
+            "-".to_string()
+        } else {
+            status.site_member_roles.join(", ")
+        }
+    );
+    println!("{}  Estado            : {}", indent, state);
+    if !status.unrestricted_custom_groups.is_empty() {
+        println!(
+            "{}  Grupos custom con ManageLists ({}):",
+            indent,
+            status.unrestricted_custom_groups.len()
+        );
+        for grp in &status.unrestricted_custom_groups {
+            println!(
+                "{}    - {} (roles: {})",
+                indent,
+                grp.group_title,
+                grp.roles.join(", ")
+            );
+        }
+    }
+    if !status.full_control_custom_groups.is_empty() {
+        println!(
+            "{}  ⚠ Grupos custom con Control total (protegidos): {}",
+            indent,
+            status.full_control_custom_groups.join(", ")
+        );
+    }
+    if !status.unrestricted_unique_libraries.is_empty() {
+        println!(
+            "{}  Bibliotecas únicas con ManageLists:",
+            indent
+        );
+        for lib in &status.unrestricted_unique_libraries {
+            println!(
+                "{}    - {} [{}] (roles: {})",
+                indent,
+                lib.library_title,
+                lib.principal_name,
+                lib.member_roles.join(", ")
+            );
+        }
+    }
+    for sub in &status.subsites {
+        println!();
+        print_members_library_restriction_table(sub, depth + 1);
+    }
+}
+

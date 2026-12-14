@@ -52,7 +52,7 @@ description: >-
   - `--group` es repetible (`--group "A" --group "B"`). `--principal-type` admite `SharePointGroup` (defecto), `User` o `SecurityGroup`.
   - Si la carpeta ya tiene permisos únicos, `folders grant` omite `BreakFolderInheritance` salvo que pases `--clear-subscopes`.
 - **Nombres de `--role` dependientes del idioma**: los niveles integrados estándar en español e inglés (`Read`/`Leer`, `Contribute`/`Colaborar`, `Edit`/`Editar`, `Full Control`/`Control total`, `Restricted View`/`Vista restringida`, `Restricted Read`/`Lectura restringida`, `View Only`/`Solo ver`, `Design`/`Diseño`, `Approve`/`Aprobar`, `Manage Hierarchy`/`Administrar jerarquía`) se resuelven automáticamente entre idiomas, pero consulta siempre `spoiberia folders roles --site <url> --json --non-interactive` para verificar niveles personalizados o nombres exactos del sitio.
-- **Permisos de grupo a nivel de sitio y `[SCA]`**: la edición directa de roles de un grupo sobre el sitio completo (`AssignSiteRole`/`RemoveSiteRole`) y la gestión interactiva de `[SCA]` (*Site Collection Administrators*) existen en la TUI (pestaña 1); la CLI `groups` únicamente ofrece `list`, `members` y `create`, mientras que `spoiberia sites admins` audita *Site Collection Administrators*, propietarios de sitio (`AssociatedOwner`) y propietarios del grupo M365 asociado.
+- **Permisos de grupo a nivel de sitio y `[SCA]`**: tanto la TUI (pestaña 1 `p`) como la CLI (`spoiberia groups grant|revoke|set-role`) permiten editar los roles de un grupo sobre el sitio completo (`AssignSiteRole`/`RemoveSiteRole`), y `spoiberia libraries member-manage status|disable|enable` automatiza bajar `AssociatedMember` y grupos personalizados no-Propietario con `ManageLists` (`Edit`/`Design` → `Contribute`, protegiendo `Full Control`; usa `--members-only` para tocar solo `AssociatedMember`) en sitio, bibliotecas con herencia rota y subsitios. `spoiberia sites admins` audita *Site Collection Administrators*, propietarios de sitio (`AssociatedOwner`) y propietarios del grupo M365 asociado.
 - **`sites storage` y `sites check-permissions`**: si pasas `--path`, es obligatorio especificar `--library`.
 - **`sites restore-recycle-bin` no genera transacción SQLite**: restaura directamente en SharePoint; `tx revert` no puede deshacerlo. Lista primero con `sites recycle-bin` y valida con `--dry-run`.
 - **`clone`**:
@@ -88,6 +88,9 @@ spoiberia folders roles --site "<URL>" --json --non-interactive
 spoiberia users search -q "<texto>" --site "<URL>" --json --non-interactive
 spoiberia groups list --site "<URL>" --json --non-interactive
 spoiberia groups members --site "<URL>" --group "<NOMBRE_O_ID>" --json --non-interactive
+spoiberia groups set-role --site "<URL>" --group "<GRUPO>" --role "Contribute" --note "<motivo>" --dry-run --json --non-interactive
+spoiberia groups grant --site "<URL>" --group "<GRUPO>" --role "<ROL>" --note "<motivo>" --dry-run --json --non-interactive
+spoiberia groups revoke --site "<URL>" --group "<GRUPO>" --role "<ROL>" --note "<motivo>" --dry-run --json --non-interactive
 spoiberia members add --site "<URL>" --group "<GRUPO>" --users "a@dom.com,b@dom.com" --note "<motivo>" --dry-run --json --non-interactive
 ```
 
@@ -98,6 +101,9 @@ spoiberia libraries permissions --site "<URL>" --library "<LIB>" --json --non-in
 spoiberia libraries grant --site "<URL>" --library "<LIB>" --group "<GRUPO>" --role "<ROL>" --copy-parent-roles --dry-run --json --non-interactive
 spoiberia libraries revoke --site "<URL>" --library "<LIB>" --group "<GRUPO>" --dry-run --json --non-interactive
 spoiberia libraries reset-inheritance --site "<URL>" --library "<LIB>" --dry-run --json --non-interactive
+spoiberia libraries member-manage status --site "<URL>" --include-subsites --json --non-interactive
+spoiberia libraries member-manage disable --site "<URL>" --include-subsites --note "<motivo>" --dry-run --json --non-interactive
+spoiberia libraries member-manage enable --site "<URL>" --include-subsites --note "<motivo>" --dry-run --json --non-interactive
 spoiberia folders list --site "<URL>" --library "<LIB>" [--path "<RUTA>"] --json --non-interactive
 spoiberia folders permissions --site "<URL>" --library "<LIB>" --path "<RUTA>" --json --non-interactive
 

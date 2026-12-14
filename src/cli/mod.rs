@@ -366,6 +366,52 @@ pub enum GroupsCommand {
         #[arg(long = "dry-run")]
         dry_run: bool,
     },
+    /// Asigna un nivel de permiso a un grupo de SharePoint a nivel de sitio (`SP.Web`)
+    Grant {
+        #[arg(long = "site")]
+        site: String,
+        /// ID numérico o nombre exacto del grupo
+        #[arg(long = "group")]
+        group: String,
+        /// Nivel de permiso a asignar (ej. Contribute, Edit, Read, Full Control)
+        #[arg(long = "role")]
+        role: String,
+        #[arg(long = "note")]
+        note: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+    /// Revoca un nivel de permiso de un grupo de SharePoint a nivel de sitio (`SP.Web`)
+    Revoke {
+        #[arg(long = "site")]
+        site: String,
+        /// ID numérico o nombre exacto del grupo
+        #[arg(long = "group")]
+        group: String,
+        /// Nivel de permiso a revocar (ej. Edit, Contribute)
+        #[arg(long = "role")]
+        role: String,
+        #[arg(long = "note")]
+        note: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+    /// Sustituye los niveles de permiso actuales de un grupo a nivel de sitio por un rol único (ej. Edit -> Contribute)
+    #[command(name = "set-role")]
+    SetRole {
+        #[arg(long = "site")]
+        site: String,
+        /// ID numérico o nombre exacto del grupo
+        #[arg(long = "group")]
+        group: String,
+        /// Nuevo nivel de permiso único del grupo en el sitio (ej. Contribute)
+        #[arg(long = "role")]
+        role: String,
+        #[arg(long = "note")]
+        note: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -522,6 +568,60 @@ pub enum LibrariesCommand {
         site: String,
         #[arg(long = "library", default_value = "Documents")]
         library: String,
+        #[arg(long = "note")]
+        note: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+    /// Consulta o restringe que los Integrantes (`AssociatedMember`) creen o gestionen bibliotecas (`ManageLists` / `Edit -> Contribute`)
+    #[command(name = "member-manage", visible_alias = "restrict-members")]
+    MemberManage {
+        #[command(subcommand)]
+        action: MemberManageCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MemberManageCommand {
+    /// Consulta si Integrantes o grupos personalizados no-Propietario tienen `ManageLists` en el sitio o bibliotecas únicas
+    Status {
+        #[arg(long = "site")]
+        site: String,
+        /// Incluir subsitios de forma recursiva
+        #[arg(long = "include-subsites")]
+        include_subsites: bool,
+        /// Omitir comprobación de bibliotecas con herencia rota (solo nivel de sitio)
+        #[arg(long = "skip-libraries")]
+        skip_libraries: bool,
+        /// Comprobar solo `AssociatedMember` (omitir grupos personalizados no-Propietario)
+        #[arg(long = "members-only")]
+        members_only: bool,
+    },
+    /// Impide que Integrantes y grupos custom no-Propietario creen o gestionen bibliotecas (`Edit`/`Design` -> `Contribute`)
+    Disable {
+        #[arg(long = "site")]
+        site: String,
+        /// Incluir subsitios de forma recursiva
+        #[arg(long = "include-subsites")]
+        include_subsites: bool,
+        /// Omitir corrección de bibliotecas con herencia rota (solo nivel de sitio)
+        #[arg(long = "skip-libraries")]
+        skip_libraries: bool,
+        /// Restringir solo `AssociatedMember` (no tocar grupos personalizados no-Propietario)
+        #[arg(long = "members-only")]
+        members_only: bool,
+        #[arg(long = "note")]
+        note: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+    /// Permite de nuevo que Integrantes cree y gestione bibliotecas (restaura `Contribute` -> `Edit` a nivel de sitio)
+    Enable {
+        #[arg(long = "site")]
+        site: String,
+        /// Incluir subsitios de forma recursiva
+        #[arg(long = "include-subsites")]
+        include_subsites: bool,
         #[arg(long = "note")]
         note: Option<String>,
         #[arg(long = "dry-run")]
@@ -1365,6 +1465,111 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                 )
                 .await?;
             }
+            GroupsCommand::Grant {
+                site,
+                group,
+                role,
+                note,
+                dry_run,
+            } => {
+                let grp = spo.resolve_group(site, group).await?;
+                let mut q = StagingQueue::new();
+                q.push(StagingOp::AssignSiteRole {
+                    site_url: site.clone(),
+                    group_title: grp.title,
+                    role_name: role.clone(),
+                });
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI_GROUP_GRANT",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
+            }
+            GroupsCommand::Revoke {
+                site,
+                group,
+                role,
+                note,
+                dry_run,
+            } => {
+                let grp = spo.resolve_group(site, group).await?;
+                let mut q = StagingQueue::new();
+                q.push(StagingOp::RemoveSiteRole {
+                    site_url: site.clone(),
+                    group_title: grp.title,
+                    role_name: role.clone(),
+                });
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    site,
+                    "CLI_GROUP_REVOKE",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
+            }
+            GroupsCommand::SetRole {
+                site,
+                group,
+                role,
+                note,
+                dry_run,
+            } => {
+                let grp = spo.resolve_group(site, group).await?;
+                let mut q = StagingQueue::new();
+                let already_has_target = grp
+                    .permission_levels
+                    .iter()
+                    .any(|r| crate::api::spo_folders::role_names_equivalent(r, role));
+                if !already_has_target {
+                    q.push(StagingOp::AssignSiteRole {
+                        site_url: site.clone(),
+                        group_title: grp.title.clone(),
+                        role_name: role.clone(),
+                    });
+                }
+                for existing in &grp.permission_levels {
+                    if !crate::api::spo_folders::role_names_equivalent(existing, role) {
+                        q.push(StagingOp::RemoveSiteRole {
+                            site_url: site.clone(),
+                            group_title: grp.title.clone(),
+                            role_name: existing.clone(),
+                        });
+                    }
+                }
+                if q.is_empty() {
+                    let msg = format!(
+                        "El grupo '{}' ya tiene únicamente el nivel '{}' en '{}'.",
+                        grp.title, role, site
+                    );
+                    print_output(
+                        &serde_json::json!({ "status": "NOOP", "message": msg }),
+                        format,
+                        || println!("{}", msg),
+                    )?;
+                } else {
+                    apply_and_print_queue(
+                        &executor,
+                        &q,
+                        &actor_upn,
+                        site,
+                        "CLI_GROUP_SET_ROLE",
+                        note.as_deref(),
+                        *dry_run,
+                        format,
+                    )
+                    .await?;
+                }
+            }
         },
         Commands::Users { action } => match action {
             UsersCommand::Search { query, site } => {
@@ -1823,6 +2028,116 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                 )
                 .await?;
             }
+            LibrariesCommand::MemberManage { action } => match action {
+                MemberManageCommand::Status {
+                    site,
+                    include_subsites,
+                    skip_libraries,
+                    members_only,
+                } => {
+                    let status = spo
+                        .get_site_members_library_restriction_status(
+                            site,
+                            *include_subsites,
+                            !*skip_libraries,
+                            !*members_only,
+                        )
+                        .await?;
+                    print_output(&status, format, || {
+                        print_members_library_restriction_table(&status, 0);
+                    })?;
+                }
+                MemberManageCommand::Disable {
+                    site,
+                    include_subsites,
+                    skip_libraries,
+                    members_only,
+                    note,
+                    dry_run,
+                } => {
+                    let status = spo
+                        .get_site_members_library_restriction_status(
+                            site,
+                            *include_subsites,
+                            !*skip_libraries,
+                            !*members_only,
+                        )
+                        .await?;
+                    let mut q = StagingQueue::new();
+                    crate::api::spo::stage_members_library_restriction_ops(
+                        &status,
+                        true,
+                        !*skip_libraries,
+                        !*members_only,
+                        &mut q,
+                    );
+                    if q.is_empty() {
+                        let msg = format!(
+                            "Los grupos no-Propietario ya tienen bloqueada la creación/gestión de bibliotecas en '{}'.",
+                            site
+                        );
+                        print_output(
+                            &serde_json::json!({ "status": "NOOP", "message": msg }),
+                            format,
+                            || println!("{}", msg),
+                        )?;
+                    } else {
+                        apply_and_print_queue(
+                            &executor,
+                            &q,
+                            &actor_upn,
+                            site,
+                            "CLI_MEMBERS_RESTRICT_LIBRARIES",
+                            note.as_deref(),
+                            *dry_run,
+                            format,
+                        )
+                        .await?;
+                    }
+                }
+                MemberManageCommand::Enable {
+                    site,
+                    include_subsites,
+                    note,
+                    dry_run,
+                } => {
+                    let status = spo
+                        .get_site_members_library_restriction_status(
+                            site,
+                            *include_subsites,
+                            false,
+                            false,
+                        )
+                        .await?;
+                    let mut q = StagingQueue::new();
+                    crate::api::spo::stage_members_library_restriction_ops(
+                        &status, false, false, false, &mut q,
+                    );
+                    if q.is_empty() {
+                        let msg = format!(
+                            "Integrantes ya dispone de permisos de gestión de bibliotecas en '{}'.",
+                            site
+                        );
+                        print_output(
+                            &serde_json::json!({ "status": "NOOP", "message": msg }),
+                            format,
+                            || println!("{}", msg),
+                        )?;
+                    } else {
+                        apply_and_print_queue(
+                            &executor,
+                            &q,
+                            &actor_upn,
+                            site,
+                            "CLI_MEMBERS_ALLOW_LIBRARIES",
+                            note.as_deref(),
+                            *dry_run,
+                            format,
+                        )
+                        .await?;
+                    }
+                }
+            },
         },
         Commands::Folders { action } => match action {
             FoldersCommand::List {
@@ -3526,6 +3841,141 @@ mod tests {
             reset.command,
             Some(Commands::Libraries {
                 action: LibrariesCommand::ResetInheritance { dry_run: true, .. }
+            })
+        ));
+    }
+
+    #[test]
+    fn test_groups_site_roles_and_member_manage_cli_parsing() {
+        let grant = Cli::try_parse_from([
+            "spoiberia",
+            "groups",
+            "grant",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--group",
+            "Test Members",
+            "--role",
+            "Contribute",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            grant.command,
+            Some(Commands::Groups {
+                action: GroupsCommand::Grant { dry_run: true, .. }
+            })
+        ));
+
+        let revoke = Cli::try_parse_from([
+            "spoiberia",
+            "groups",
+            "revoke",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--group",
+            "Test Members",
+            "--role",
+            "Edit",
+        ])
+        .unwrap();
+        assert!(matches!(
+            revoke.command,
+            Some(Commands::Groups {
+                action: GroupsCommand::Revoke { dry_run: false, .. }
+            })
+        ));
+
+        let set_role = Cli::try_parse_from([
+            "spoiberia",
+            "groups",
+            "set-role",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--group",
+            "Test Members",
+            "--role",
+            "Contribute",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            set_role.command,
+            Some(Commands::Groups {
+                action: GroupsCommand::SetRole { dry_run: true, .. }
+            })
+        ));
+
+        let status = Cli::try_parse_from([
+            "spoiberia",
+            "libraries",
+            "member-manage",
+            "status",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--include-subsites",
+            "--members-only",
+        ])
+        .unwrap();
+        assert!(matches!(
+            status.command,
+            Some(Commands::Libraries {
+                action: LibrariesCommand::MemberManage {
+                    action: MemberManageCommand::Status {
+                        include_subsites: true,
+                        skip_libraries: false,
+                        members_only: true,
+                        ..
+                    }
+                }
+            })
+        ));
+
+        let disable_alias = Cli::try_parse_from([
+            "spoiberia",
+            "libraries",
+            "restrict-members",
+            "disable",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--skip-libraries",
+            "--members-only",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            disable_alias.command,
+            Some(Commands::Libraries {
+                action: LibrariesCommand::MemberManage {
+                    action: MemberManageCommand::Disable {
+                        skip_libraries: true,
+                        members_only: true,
+                        dry_run: true,
+                        ..
+                    }
+                }
+            })
+        ));
+
+        let enable = Cli::try_parse_from([
+            "spoiberia",
+            "libraries",
+            "member-manage",
+            "enable",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--include-subsites",
+        ])
+        .unwrap();
+        assert!(matches!(
+            enable.command,
+            Some(Commands::Libraries {
+                action: LibrariesCommand::MemberManage {
+                    action: MemberManageCommand::Enable {
+                        include_subsites: true,
+                        ..
+                    }
+                }
             })
         ));
     }

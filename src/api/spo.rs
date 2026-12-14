@@ -2,8 +2,9 @@ use crate::api::graph::GraphClient;
 use crate::api::{check_json_response, send_with_retry};
 use crate::auth::AuthManager;
 use crate::models::{
-    DirectoryUser, GroupKind, LibrarySyncStatus, SiteRole, SiteSharingStatus, SiteSyncStatus,
-    SpoGroup, SpoSite, SpoUser,
+    DirectoryUser, GroupKind, GroupMemberRestrictionEntry, LibraryMemberRestrictionEntry,
+    LibrarySyncStatus, SiteMembersLibraryRestrictionStatus, SiteRole, SiteSharingStatus,
+    SiteSyncStatus, SpoGroup, SpoRoleDefinition, SpoSite, SpoUser, StagingOp,
 };
 use anyhow::{anyhow, Result};
 use futures::stream::{self, StreamExt};
@@ -1574,6 +1575,346 @@ impl SpoClient {
             })
         })
     }
+
+    /// Inspect whether `AssociatedMember` and non-owner custom groups can create/manage libraries (`ManageLists`, bit 11) on site, unique libraries, and subsites.
+    pub async fn get_site_members_library_restriction_status(
+        &self,
+        site_url: &str,
+        include_subsites: bool,
+        check_libraries: bool,
+        include_custom_groups: bool,
+    ) -> Result<SiteMembersLibraryRestrictionStatus> {
+        let mut visited = HashSet::new();
+        self.collect_members_library_restriction_recursive(
+            site_url.trim_end_matches('/').to_string(),
+            include_subsites,
+            check_libraries,
+            include_custom_groups,
+            &mut visited,
+        )
+        .await
+    }
+
+    fn collect_members_library_restriction_recursive<'a>(
+        &'a self,
+        site_url: String,
+        include_subsites: bool,
+        check_libraries: bool,
+        include_custom_groups: bool,
+        visited: &'a mut HashSet<String>,
+    ) -> Pin<Box<dyn Future<Output = Result<SiteMembersLibraryRestrictionStatus>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let base = site_url.trim_end_matches('/').to_string();
+            visited.insert(base.to_lowercase());
+
+            let (groups, role_defs, site_title) = tokio::try_join!(
+                self.get_site_groups(&base),
+                self.get_role_definitions(&base),
+                self.get_web_title(&base),
+            )?;
+
+            let member_group = groups.iter().find(|g| g.kind == GroupKind::AssociatedMember);
+            let member_group_title = member_group.map(|g| g.title.clone());
+            let site_member_roles = member_group
+                .map(|g| g.permission_levels.clone())
+                .unwrap_or_default();
+            let site_manage_lists_roles: Vec<String> = site_member_roles
+                .iter()
+                .filter(|r| role_is_downgradeable_manage_lists(r, &role_defs))
+                .cloned()
+                .collect();
+            let site_can_manage_lists = !site_manage_lists_roles.is_empty();
+
+            let mut unrestricted_custom_groups = Vec::new();
+            let mut full_control_custom_groups = Vec::new();
+            let mut checked_principals: Vec<String> = Vec::new();
+            if let Some(ref grp_title) = member_group_title {
+                checked_principals.push(grp_title.clone());
+            }
+
+            for grp in &groups {
+                if matches!(
+                    grp.kind,
+                    GroupKind::AssociatedOwner
+                        | GroupKind::SiteCollectionAdmin
+                        | GroupKind::AssociatedMember
+                ) {
+                    continue;
+                }
+                let has_full_control = grp
+                    .permission_levels
+                    .iter()
+                    .any(|r| role_is_full_control(r, &role_defs));
+                if has_full_control {
+                    full_control_custom_groups.push(grp.title.clone());
+                    continue;
+                }
+                if include_custom_groups
+                    && !checked_principals
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(&grp.title))
+                {
+                    checked_principals.push(grp.title.clone());
+                }
+                let manage_lists_roles: Vec<String> = grp
+                    .permission_levels
+                    .iter()
+                    .filter(|r| role_is_downgradeable_manage_lists(r, &role_defs))
+                    .cloned()
+                    .collect();
+                if !manage_lists_roles.is_empty() {
+                    unrestricted_custom_groups.push(GroupMemberRestrictionEntry {
+                        group_id: grp.id,
+                        group_title: grp.title.clone(),
+                        kind: grp.kind.clone(),
+                        roles: grp.permission_levels.clone(),
+                        manage_lists_roles,
+                    });
+                }
+            }
+
+            let mut unrestricted_unique_libraries = Vec::new();
+            if check_libraries && !checked_principals.is_empty() {
+                let libs = self.get_document_libraries(&base).await.unwrap_or_default();
+                for lib in libs {
+                    let has_unique = self
+                        .library_has_unique_roles(&base, &lib.id)
+                        .await
+                        .unwrap_or(false);
+                    if !has_unique {
+                        continue;
+                    }
+                    let assignments = self
+                        .get_library_role_assignments(&base, &lib.id)
+                        .await
+                        .unwrap_or_default();
+                    for principal_title in &checked_principals {
+                        let member_roles: Vec<String> = assignments
+                            .iter()
+                            .filter(|a| a.principal_title.eq_ignore_ascii_case(principal_title))
+                            .flat_map(|a| a.roles.iter().cloned())
+                            .collect();
+                        let manage_lists_roles: Vec<String> = member_roles
+                            .iter()
+                            .filter(|r| role_is_downgradeable_manage_lists(r, &role_defs))
+                            .cloned()
+                            .collect();
+                        if !manage_lists_roles.is_empty() {
+                            unrestricted_unique_libraries.push(LibraryMemberRestrictionEntry {
+                                library_id: lib.id.clone(),
+                                library_title: lib.title.clone(),
+                                principal_name: principal_title.clone(),
+                                has_unique_permissions: true,
+                                member_roles,
+                                manage_lists_roles,
+                                can_manage_lists: true,
+                            });
+                        }
+                    }
+                }
+            }
+
+            let restricted = !site_can_manage_lists
+                && (!include_custom_groups || unrestricted_custom_groups.is_empty())
+                && unrestricted_unique_libraries.is_empty();
+
+            let mut subsites = Vec::new();
+            if include_subsites {
+                for (sub_url, _) in self.get_subwebs(&base).await.unwrap_or_default() {
+                    let clean_sub = sub_url.trim_end_matches('/').to_string();
+                    if clean_sub.is_empty() || visited.contains(&clean_sub.to_lowercase()) {
+                        continue;
+                    }
+                    if let Ok(sub_status) = self
+                        .collect_members_library_restriction_recursive(
+                            clean_sub,
+                            true,
+                            check_libraries,
+                            include_custom_groups,
+                            visited,
+                        )
+                        .await
+                    {
+                        subsites.push(sub_status);
+                    }
+                }
+            }
+
+            Ok(SiteMembersLibraryRestrictionStatus {
+                site_url: base,
+                site_title,
+                member_group_title,
+                site_member_roles,
+                site_manage_lists_roles,
+                site_can_manage_lists,
+                unrestricted_custom_groups,
+                full_control_custom_groups,
+                unrestricted_unique_libraries,
+                restricted,
+                subsites,
+            })
+        })
+    }
+}
+
+/// Return `true` if `role_name` represents Full Control (`role_type_kind == 5`).
+pub fn role_is_full_control(role_name: &str, role_defs: &[SpoRoleDefinition]) -> bool {
+    if let Some(rd) = role_defs.iter().find(|r| {
+        r.name.eq_ignore_ascii_case(role_name.trim())
+            || crate::api::spo_folders::role_names_equivalent(&r.name, role_name)
+    }) {
+        return rd.role_type_kind == 5
+            || crate::api::spo_folders::role_names_equivalent(&rd.name, "Full Control");
+    }
+    crate::api::spo_folders::role_names_equivalent(role_name, "Full Control")
+}
+
+/// Return `true` if `role_name` grants `SP.PermissionKind.ManageLists` (Low bit 11).
+pub fn role_grants_manage_lists(role_name: &str, role_defs: &[SpoRoleDefinition]) -> bool {
+    if let Some(rd) = role_defs.iter().find(|r| {
+        r.name.eq_ignore_ascii_case(role_name.trim())
+            || crate::api::spo_folders::role_names_equivalent(&r.name, role_name)
+    }) {
+        return (rd.base_permissions_low & (1u64 << 11)) != 0;
+    }
+    crate::api::spo_folders::role_names_equivalent(role_name, "Edit")
+        || crate::api::spo_folders::role_names_equivalent(role_name, "Full Control")
+        || crate::api::spo_folders::role_names_equivalent(role_name, "Design")
+}
+
+/// Return `true` if `role_name` grants `ManageLists` and is NOT Full Control (safe to downgrade to `Contribute`).
+pub fn role_is_downgradeable_manage_lists(
+    role_name: &str,
+    role_defs: &[SpoRoleDefinition],
+) -> bool {
+    role_grants_manage_lists(role_name, role_defs) && !role_is_full_control(role_name, role_defs)
+}
+
+/// Stage reversible `StagingOp`s to restrict (`Edit`/`Design` -> `Contribute`) or restore (`Contribute -> Edit`)
+/// `AssociatedMember` (and optionally non-owner custom groups) across site, unique libraries, and subsites.
+pub fn stage_members_library_restriction_ops(
+    status: &SiteMembersLibraryRestrictionStatus,
+    restrict: bool,
+    include_libraries: bool,
+    include_custom_groups: bool,
+    queue: &mut crate::staging::StagingQueue,
+) {
+    if restrict {
+        if let Some(ref grp) = status.member_group_title {
+            if status.site_can_manage_lists {
+                if !status
+                    .site_member_roles
+                    .iter()
+                    .any(|r| crate::api::spo_folders::role_names_equivalent(r, "Contribute"))
+                {
+                    queue.push(StagingOp::AssignSiteRole {
+                        site_url: status.site_url.clone(),
+                        group_title: grp.clone(),
+                        role_name: "Contribute".to_string(),
+                    });
+                }
+                for r in &status.site_manage_lists_roles {
+                    queue.push(StagingOp::RemoveSiteRole {
+                        site_url: status.site_url.clone(),
+                        group_title: grp.clone(),
+                        role_name: r.clone(),
+                    });
+                }
+            }
+        }
+
+        if include_custom_groups {
+            for custom in &status.unrestricted_custom_groups {
+                if custom.manage_lists_roles.is_empty() {
+                    continue;
+                }
+                if !custom
+                    .roles
+                    .iter()
+                    .any(|r| crate::api::spo_folders::role_names_equivalent(r, "Contribute"))
+                {
+                    queue.push(StagingOp::AssignSiteRole {
+                        site_url: status.site_url.clone(),
+                        group_title: custom.group_title.clone(),
+                        role_name: "Contribute".to_string(),
+                    });
+                }
+                for r in &custom.manage_lists_roles {
+                    queue.push(StagingOp::RemoveSiteRole {
+                        site_url: status.site_url.clone(),
+                        group_title: custom.group_title.clone(),
+                        role_name: r.clone(),
+                    });
+                }
+            }
+        }
+
+        if include_libraries {
+            for lib in &status.unrestricted_unique_libraries {
+                if !lib.can_manage_lists {
+                    continue;
+                }
+                let principal = if !lib.principal_name.trim().is_empty() {
+                    lib.principal_name.clone()
+                } else if let Some(ref grp) = status.member_group_title {
+                    grp.clone()
+                } else {
+                    continue;
+                };
+                if !lib
+                    .member_roles
+                    .iter()
+                    .any(|r| crate::api::spo_folders::role_names_equivalent(r, "Contribute"))
+                {
+                    queue.push(StagingOp::AssignLibraryRole {
+                        site_url: status.site_url.clone(),
+                        library_title: lib.library_title.clone(),
+                        principal_name: principal.clone(),
+                        principal_type: "SharePointGroup".to_string(),
+                        role_name: "Contribute".to_string(),
+                        create_group_if_missing: false,
+                    });
+                }
+                for r in &lib.manage_lists_roles {
+                    queue.push(StagingOp::RemoveLibraryRole {
+                        site_url: status.site_url.clone(),
+                        library_title: lib.library_title.clone(),
+                        principal_name: principal.clone(),
+                        principal_type: "SharePointGroup".to_string(),
+                        role_name: r.clone(),
+                    });
+                }
+            }
+        }
+    } else if let Some(ref grp) = status.member_group_title {
+        if !status.site_can_manage_lists {
+            queue.push(StagingOp::AssignSiteRole {
+                site_url: status.site_url.clone(),
+                group_title: grp.clone(),
+                role_name: "Edit".to_string(),
+            });
+            for r in &status.site_member_roles {
+                if crate::api::spo_folders::role_names_equivalent(r, "Contribute") {
+                    queue.push(StagingOp::RemoveSiteRole {
+                        site_url: status.site_url.clone(),
+                        group_title: grp.clone(),
+                        role_name: r.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    for sub in &status.subsites {
+        stage_members_library_restriction_ops(
+            sub,
+            restrict,
+            include_libraries,
+            include_custom_groups,
+            queue,
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1668,5 +2009,158 @@ mod tests {
             "https://contoso.sharepoint.com/sites/ObraMadridNorte"
         );
         assert_eq!(rows[0].2.as_deref(), Some("Sitio de obra"));
+    }
+
+    #[test]
+    fn test_role_grants_manage_lists_and_staging_ops() {
+        let defs = vec![
+            SpoRoleDefinition {
+                id: 1,
+                name: "Editar".to_string(),
+                description: String::new(),
+                role_type_kind: 6,
+                hidden: false,
+                order: 1,
+                base_permissions_high: 432,
+                base_permissions_low: 1011028719 | (1u64 << 11),
+            },
+            SpoRoleDefinition {
+                id: 2,
+                name: "Colaborar".to_string(),
+                description: String::new(),
+                role_type_kind: 3,
+                hidden: false,
+                order: 2,
+                base_permissions_high: 432,
+                base_permissions_low: 1011028719 & !(1u64 << 11),
+            },
+            SpoRoleDefinition {
+                id: 3,
+                name: "CustomLibAdmin".to_string(),
+                description: String::new(),
+                role_type_kind: 0,
+                hidden: false,
+                order: 3,
+                base_permissions_high: 0,
+                base_permissions_low: 1u64 << 11,
+            },
+        ];
+
+        assert!(role_grants_manage_lists("Edit", &defs));
+        assert!(role_grants_manage_lists("Editar", &defs));
+        assert!(role_grants_manage_lists("CustomLibAdmin", &defs));
+        assert!(!role_grants_manage_lists("Contribute", &defs));
+        assert!(!role_grants_manage_lists("Colaborar", &defs));
+        assert!(role_grants_manage_lists("Full Control", &[]));
+        assert!(!role_is_downgradeable_manage_lists("Full Control", &[]));
+        assert!(role_is_downgradeable_manage_lists("Edit", &[]));
+        assert!(!role_grants_manage_lists("Read", &[]));
+
+        let status = SiteMembersLibraryRestrictionStatus {
+            site_url: "https://contoso.sharepoint.com/sites/Obra".to_string(),
+            site_title: "Obra".to_string(),
+            member_group_title: Some("Integrantes de Obra".to_string()),
+            site_member_roles: vec!["Editar".to_string()],
+            site_manage_lists_roles: vec!["Editar".to_string()],
+            site_can_manage_lists: true,
+            unrestricted_custom_groups: vec![GroupMemberRestrictionEntry {
+                group_id: 390,
+                group_title: "01-RW".to_string(),
+                kind: GroupKind::Custom,
+                roles: vec!["Design".to_string()],
+                manage_lists_roles: vec!["Design".to_string()],
+            }],
+            full_control_custom_groups: vec!["CustomAdmins".to_string()],
+            unrestricted_unique_libraries: vec![LibraryMemberRestrictionEntry {
+                library_id: "11111111-2222-3333-4444-555555555555".to_string(),
+                library_title: "Planos".to_string(),
+                principal_name: "01-RW".to_string(),
+                has_unique_permissions: true,
+                member_roles: vec!["Editar".to_string()],
+                manage_lists_roles: vec!["Editar".to_string()],
+                can_manage_lists: true,
+            }],
+            restricted: false,
+            subsites: vec![SiteMembersLibraryRestrictionStatus {
+                site_url: "https://contoso.sharepoint.com/sites/Obra/Sub1".to_string(),
+                site_title: "Sub1".to_string(),
+                member_group_title: Some("Integrantes de Sub1".to_string()),
+                site_member_roles: vec!["Edit".to_string()],
+                site_manage_lists_roles: vec!["Edit".to_string()],
+                site_can_manage_lists: true,
+                unrestricted_custom_groups: Vec::new(),
+                full_control_custom_groups: Vec::new(),
+                unrestricted_unique_libraries: Vec::new(),
+                restricted: false,
+                subsites: Vec::new(),
+            }],
+        };
+
+        let mut q = crate::staging::StagingQueue::new();
+        stage_members_library_restriction_ops(&status, true, true, true, &mut q);
+        assert_eq!(q.ops.len(), 8);
+        assert!(matches!(
+            &q.ops[0],
+            StagingOp::AssignSiteRole { group_title, role_name, .. } if group_title == "Integrantes de Obra" && role_name == "Contribute"
+        ));
+        assert!(matches!(
+            &q.ops[1],
+            StagingOp::RemoveSiteRole { group_title, role_name, .. } if group_title == "Integrantes de Obra" && role_name == "Editar"
+        ));
+        assert!(matches!(
+            &q.ops[2],
+            StagingOp::AssignSiteRole { group_title, role_name, .. } if group_title == "01-RW" && role_name == "Contribute"
+        ));
+        assert!(matches!(
+            &q.ops[3],
+            StagingOp::RemoveSiteRole { group_title, role_name, .. } if group_title == "01-RW" && role_name == "Design"
+        ));
+        assert!(matches!(
+            &q.ops[4],
+            StagingOp::AssignLibraryRole { library_title, principal_name, role_name, .. }
+                if library_title == "Planos" && principal_name == "01-RW" && role_name == "Contribute"
+        ));
+        assert!(matches!(
+            &q.ops[5],
+            StagingOp::RemoveLibraryRole { library_title, principal_name, role_name, .. }
+                if library_title == "Planos" && principal_name == "01-RW" && role_name == "Editar"
+        ));
+        assert!(matches!(
+            &q.ops[6],
+            StagingOp::AssignSiteRole { site_url, role_name, .. } if site_url.ends_with("/Sub1") && role_name == "Contribute"
+        ));
+        assert!(matches!(
+            &q.ops[7],
+            StagingOp::RemoveSiteRole { site_url, role_name, .. } if site_url.ends_with("/Sub1") && role_name == "Edit"
+        ));
+
+        let mut q_members_only = crate::staging::StagingQueue::new();
+        stage_members_library_restriction_ops(&status, true, false, false, &mut q_members_only);
+        assert_eq!(q_members_only.ops.len(), 4);
+
+        let restricted_status = SiteMembersLibraryRestrictionStatus {
+            site_url: "https://contoso.sharepoint.com/sites/Obra".to_string(),
+            site_title: "Obra".to_string(),
+            member_group_title: Some("Integrantes de Obra".to_string()),
+            site_member_roles: vec!["Colaborar".to_string()],
+            site_manage_lists_roles: Vec::new(),
+            site_can_manage_lists: false,
+            unrestricted_custom_groups: Vec::new(),
+            full_control_custom_groups: Vec::new(),
+            unrestricted_unique_libraries: Vec::new(),
+            restricted: true,
+            subsites: Vec::new(),
+        };
+        let mut q_restore = crate::staging::StagingQueue::new();
+        stage_members_library_restriction_ops(&restricted_status, false, false, false, &mut q_restore);
+        assert_eq!(q_restore.ops.len(), 2);
+        assert!(matches!(
+            &q_restore.ops[0],
+            StagingOp::AssignSiteRole { role_name, .. } if role_name == "Edit"
+        ));
+        assert!(matches!(
+            &q_restore.ops[1],
+            StagingOp::RemoveSiteRole { role_name, .. } if role_name == "Colaborar"
+        ));
     }
 }

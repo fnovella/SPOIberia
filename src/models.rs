@@ -198,6 +198,49 @@ pub struct SiteSharingStatus {
     pub subsites: Vec<SiteSharingStatus>,
 }
 
+/// Unique-permission library where `AssociatedMember` or a non-owner custom group still holds `ManageLists`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibraryMemberRestrictionEntry {
+    pub library_id: String,
+    pub library_title: String,
+    #[serde(default)]
+    pub principal_name: String,
+    pub has_unique_permissions: bool,
+    pub member_roles: Vec<String>,
+    pub manage_lists_roles: Vec<String>,
+    pub can_manage_lists: bool,
+}
+
+/// Non-owner site group (e.g. `01-RW`) holding `ManageLists` at site level.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupMemberRestrictionEntry {
+    pub group_id: i64,
+    pub group_title: String,
+    pub kind: GroupKind,
+    pub roles: Vec<String>,
+    pub manage_lists_roles: Vec<String>,
+}
+
+/// Effective `ManageLists` restriction status for `AssociatedMember` and custom groups on a site, unique libraries, and subsites.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SiteMembersLibraryRestrictionStatus {
+    pub site_url: String,
+    pub site_title: String,
+    pub member_group_title: Option<String>,
+    pub site_member_roles: Vec<String>,
+    pub site_manage_lists_roles: Vec<String>,
+    pub site_can_manage_lists: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unrestricted_custom_groups: Vec<GroupMemberRestrictionEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub full_control_custom_groups: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unrestricted_unique_libraries: Vec<LibraryMemberRestrictionEntry>,
+    pub restricted: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subsites: Vec<SiteMembersLibraryRestrictionStatus>,
+}
+
 /// Offline client synchronization status for a single SharePoint Document Library.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LibrarySyncStatus {

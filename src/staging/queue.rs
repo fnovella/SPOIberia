@@ -422,7 +422,7 @@ impl StagingQueue {
                             role_name: r,
                         } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
                             && g.eq_ignore_ascii_case(group_title)
-                            && r.eq_ignore_ascii_case(role_name)
+                            && crate::api::spo_folders::role_names_equivalent(r, role_name)
                     )
                 }) {
                     self.ops.remove(pos);
@@ -444,7 +444,7 @@ impl StagingQueue {
                             role_name: r,
                         } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site)
                             && g.eq_ignore_ascii_case(group_title)
-                            && r.eq_ignore_ascii_case(role_name)
+                            && crate::api::spo_folders::role_names_equivalent(r, role_name)
                     )
                 }) {
                     self.ops.remove(pos);
