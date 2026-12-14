@@ -103,7 +103,8 @@ pub(crate) fn queue_permission_requirements(queue: &StagingQueue) -> QueuePermis
             | StagingOp::SetSiteOfflineSync { .. }
             | StagingOp::SetLibraryOfflineSync { .. }
             | StagingOp::SetLibraryOneDriveShortcuts { .. }
-            | StagingOp::SetSiteMembersCanShare { .. } => {
+            | StagingOp::SetSiteMembersCanShare { .. }
+            | StagingOp::CopyHomePage { .. } => {
                 requires_manage_permissions = true;
             }
             StagingOp::AddUserToGroup { .. }

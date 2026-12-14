@@ -136,7 +136,8 @@ spoiberia sites restore-recycle-bin --site "<URL>" --id "<GUID_1>" --id "<GUID_2
 ### 7. Clonado de sitios
 Consulta el esquema completo de `clone-plan.json` y sus validaciones de seguridad en [references/clone-plan-schema.md](./references/clone-plan-schema.md).
 ```bash
-spoiberia clone --source-site "<ORIGEN>" --target-site "<DESTINO>" --dry-run --json --non-interactive
+spoiberia clone --source-site "<ORIGEN>" --target-site "<DESTINO>" [--include-homepage] --dry-run --json --non-interactive
+spoiberia sites copy-homepage --source-site "<ORIGEN>" --target-site "<DESTINO>" --note "<motivo>" --dry-run --json --non-interactive
 spoiberia clone --source-site "<ORIGEN>" --target-site "<DESTINO>" \
   --note "<motivo>" --log-file ./clone-audit.log --json --non-interactive
 spoiberia clone --source-site "<ORIGEN>" --target-site "<DESTINO>" \

@@ -33,8 +33,9 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
   1. Automatic bilingual ES/EN mapping of standard groups (`Owners`/`Propietarios`, `Members`/`Integrantes`/`Miembros`, `Visitors`/`Visitantes`), cloning of missing custom permission levels (`RoleDefinitions`, reversible in SQLite), synchronization of members and *Site Collection Administrators*, and creation of custom groups with their members and site roles.
   2. Creates missing document libraries and performs **Server-Side Copy (`SP.MoveCopyUtil`)** of all folders and files while preserving version history without downloading data locally.
   3. Replicates *top-down* **unique permissions (broken inheritance)** at folder level (and library level `SP.List` in destructive mode) to the equivalent target groups and users, with cross-language resolution of built-in permission levels (*Restricted View*/*Vista restringida*, *View Only*/*Solo ver*, etc.).
-  4. **Live visual planning & JSON Clone Plan Export/Import (`clone-plan.json`)**: both planning (`Enter`) and exporting (`e`) in TUI Tab 3 display a live phase-by-phase progress modal with progress bar, operation counters, and recent activity. You can also export the full clone plan to JSON (`--export-plan` / `e`) and re-import it later (`--from-plan` / `i`) with strict `target_site`, path, and GUID validation plus double confirmation if destructive operations are present.
-  5. **Live execution log, post-step destination verification, total elapsed time & `.log` export**: automatically verifies each step on the target site and reports total duration (`Total Duration` / `total_duration_ms`) in the TUI modal (via `L`, exportable with `e`), completion summary, CLI output, and `--log-file`.
+  4. **Optional modern Home Page copy (`--include-homepage` / `sites copy-homepage`)**: copies `WelcomePage` (`SitePages/*.aspx`) and `SiteAssets/SitePages/<Page>` images, rewrites site URLs and library GUIDs inside `CanvasContent1`/`LayoutWebpartsContent`/`BannerImageUrl`, publishes the page, and sets the target `WelcomePage` with SQLite rollback (`RestoreWelcomePage`).
+  5. **Live visual planning & JSON Clone Plan Export/Import (`clone-plan.json`)**: both planning (`Enter`) and exporting (`e`) in TUI Tab 3 display a live phase-by-phase progress modal with progress bar, operation counters, and recent activity. You can also export the full clone plan to JSON (`--export-plan` / `e`) and re-import it later (`--from-plan` / `i`) with strict `target_site`, path, and GUID validation plus double confirmation if destructive operations are present.
+  6. **Live execution log, post-step destination verification, total elapsed time & `.log` export**: automatically verifies each step on the target site and reports total duration (`Total Duration` / `total_duration_ms`) in the TUI modal (via `L`, exportable with `e`), completion summary, CLI output, and `--log-file`.
 
 ### SharePoint Offline Sync, OneDrive Shortcuts & Member Sharing Control
 - Managed across TUI menus (`o` / `O`) and CLI (`spoiberia sync` / `spoiberia sharing`):
@@ -97,6 +98,7 @@ spoiberia sites storage --site "https://contoso.sharepoint.com/sites/MySite" [--
 spoiberia sites check-permissions --site "https://contoso.sharepoint.com/sites/MySite" --user "user@contoso.com" [--library "Documents" --path "01_Exec"] --json
 spoiberia sites recycle-bin --site "https://contoso.sharepoint.com/sites/MySite" [--stage all|1|2 --type all|folder|file --search "text"] --json
 spoiberia sites restore-recycle-bin --site "https://contoso.sharepoint.com/sites/MySite" --id "<guid>" --dry-run --json
+spoiberia sites copy-homepage --source-site "https://contoso.sharepoint.com/sites/TemplateSite" --target-site "https://contoso.sharepoint.com/sites/NewSite" --dry-run --json
 
 # 3. Groups, members & site-level group roles
 spoiberia groups list --site "https://contoso.sharepoint.com/sites/MySite" --json
@@ -197,10 +199,11 @@ spoiberia matrix export \
   --library "Documents" \
   --out ./exported-permissions.json
 
-# 7. Full Site Cloning (Additive by default, or Destructive)
+# 7. Full Site Cloning (Additive by default, or Destructive; pass --include-homepage to copy the home page too)
 spoiberia clone \
   --source-site "https://contoso.sharepoint.com/sites/TemplateSite" \
   --target-site "https://contoso.sharepoint.com/sites/NewSite" \
+  --include-homepage \
   --dry-run --json
 
 # Run clone with destination verification and `.log` audit export

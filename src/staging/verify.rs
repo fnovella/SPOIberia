@@ -894,6 +894,19 @@ impl TransactionExecutor {
                 }),
                 Err(e) => fail(e.to_string()),
             },
+            StagingOp::CopyHomePage {
+                target_site_url, ..
+            } => match self.spo.get_welcome_page(target_site_url).await {
+                Ok(tgt) if !tgt.trim().is_empty() => ok(match lang {
+                    Lang::Es => format!("WelcomePage verificado en destino: '{}'", tgt),
+                    Lang::En => format!("Target WelcomePage verified: '{}'", tgt),
+                }),
+                Ok(_) => fail(match lang {
+                    Lang::Es => "WelcomePage en destino está vacío".to_string(),
+                    Lang::En => "Target WelcomePage is empty".to_string(),
+                }),
+                Err(e) => fail(e.to_string()),
+            },
             StagingOp::SetLibraryOfflineSync {
                 site_url,
                 library_id,

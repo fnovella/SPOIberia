@@ -51,7 +51,7 @@ Cada elemento de `ops` utiliza serialización etiquetada de Serde (`#[serde(tag 
 }
 ```
 
-### Variantes soportadas (28)
+### Variantes soportadas (29)
 
 #### Grupos, miembros, roles de sitio y `[SCA]`
 - `AddUserToGroup`: `site_url`, `group_id` (`i64`, `0` si el grupo se crea en el mismo plan), `group_title`, `user_identifier`, `user_display_name`
@@ -78,6 +78,7 @@ Cada elemento de `ops` utiliza serialización etiquetada de Serde (`#[serde(tag 
 #### Carpetas, copia Server-Side y archivos
 - `CreateFolder`: `site_url`, `library_title`, `relative_folder_path`
 - `ServerSideCopy`: `source_site_url`, `target_site_url`, `source_server_relative_url`, `target_folder_server_relative_url`, `is_folder` (`bool`), `overwrite` (`bool`)
+- `CopyHomePage`: `source_site_url`, `target_site_url`, `overwrite` (`bool`)
 - `DeleteFolder` (**DESTRUCTIVA**): `site_url`, `folder_server_relative_url`
 - `DeleteFile` (**DESTRUCTIVA**): `site_url`, `file_server_relative_url`
 

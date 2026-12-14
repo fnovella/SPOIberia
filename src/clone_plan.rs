@@ -59,6 +59,7 @@ impl ClonePlanSummary {
                 }
                 StagingOp::CreateFolder { .. }
                 | StagingOp::ServerSideCopy { .. }
+                | StagingOp::CopyHomePage { .. }
                 | StagingOp::DeleteFolder { .. }
                 | StagingOp::DeleteFile { .. } => {
                     summary.folders_and_files += 1;
@@ -249,6 +250,26 @@ fn validate_staging_op(idx: usize, op: &StagingOp, canonical_target: &str) -> Re
             validate_server_relative_url(target_folder_server_relative_url).with_context(|| {
                 format!(
                     "Operación #{} ({}) tiene target_folder_server_relative_url inválida",
+                    idx + 1,
+                    op.op_type_code()
+                )
+            })?;
+        }
+        StagingOp::CopyHomePage {
+            source_site_url,
+            target_site_url,
+            ..
+        } => {
+            validate_sharepoint_site_url(source_site_url).with_context(|| {
+                format!(
+                    "Operación #{} ({}) tiene source_site_url inválida",
+                    idx + 1,
+                    op.op_type_code()
+                )
+            })?;
+            validate_sharepoint_site_url(target_site_url).with_context(|| {
+                format!(
+                    "Operación #{} ({}) tiene target_site_url inválida",
                     idx + 1,
                     op.op_type_code()
                 )

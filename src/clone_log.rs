@@ -1167,6 +1167,7 @@ mod tests {
             include_groups: true,
             include_files: true,
             include_unique_permissions: true,
+            include_homepage: false,
             overwrite: false,
             note: None,
             mode: CloneMode::Additive,

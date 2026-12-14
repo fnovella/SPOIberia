@@ -1067,6 +1067,29 @@ impl TransactionExecutor {
                     previous_members_can_share: prev,
                 })
             }
+            StagingOp::CopyHomePage {
+                source_site_url,
+                target_site_url,
+                overwrite,
+            } => {
+                let res = self
+                    .spo
+                    .copy_homepage(source_site_url, target_site_url, *overwrite)
+                    .await?;
+                if res.previous_target_welcome_page.is_empty() {
+                    Ok(ReversePayload::NoOp {
+                        reason: format!(
+                            "Página de inicio '{}' copiada y activada en '{}' ({} campo(s) reescritos)",
+                            res.target_welcome_page, target_site_url, res.rewritten_fields
+                        ),
+                    })
+                } else {
+                    Ok(ReversePayload::RestoreWelcomePage {
+                        site_url: target_site_url.clone(),
+                        previous_welcome_page: res.previous_target_welcome_page,
+                    })
+                }
+            }
             StagingOp::SetLibraryOfflineSync {
                 site_url,
                 library_id,

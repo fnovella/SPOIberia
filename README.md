@@ -33,8 +33,9 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
   1. Mapeo automático bilingüe ES/EN de grupos estándar (`Owners`/`Propietarios`, `Members`/`Integrantes`/`Miembros`, `Visitors`/`Visitantes`), clonado de niveles de permiso personalizados faltantes (`RoleDefinitions`, reversible en SQLite), sincronización de miembros y *Site Collection Administrators*, y creación de grupos personalizados con sus miembros y roles de sitio.
   2. Creación de bibliotecas de documentos faltantes y **copia Server-Side (`SP.MoveCopyUtil`)** de todas las carpetas y archivos conservando su historial de versiones sin descargar datos por la máquina local.
   3. Replicación *top-down* de los **permisos únicos (herencia rota)** a nivel de carpeta (y a nivel de biblioteca `SP.List` en modo destructivo) hacia los grupos y usuarios equivalentes del destino, con resolución entre idiomas de niveles integrados (*Vista restringida*/*Restricted View*, *Solo ver*/*View Only*, etc.).
-  4. **Planificación visual en vivo y Exportación/Importación de Plan JSON (`clone-plan.json`)**: tanto al planificar (`Enter`) como al exportar (`e`) en la pestaña 3 de la TUI se muestra un monitor en vivo por fases con barra de progreso, contador de operaciones y actividad reciente. Además puedes exportar el plan completo a JSON (`--export-plan` / `e`) e importarlo posteriormente (`--from-plan` / `i`) con validación estricta de `target_site`, rutas, GUIDs y doble confirmación si contiene operaciones destructivas.
-  5. **Log de ejecución en vivo, verificación post-paso en destino, tiempo total y exportación `.log`**: comprueba automáticamente cada paso en destino e incluye la duración total (`Duración Total` / `total_duration_ms`) en el modal TUI (accesible con `L` y exportable con `e`), resumen final, salida CLI y `--log-file`.
+  4. **Copia opcional de la página de inicio moderna (`--include-homepage` / `sites copy-homepage`)**: copia el `WelcomePage` (`SitePages/*.aspx`) y sus imágenes en `SiteAssets/SitePages/<Página>`, reescribe URLs de sitio y GUIDs de bibliotecas en `CanvasContent1`/`LayoutWebpartsContent`/`BannerImageUrl`, publica la página y fija el `WelcomePage` en destino con rollback en SQLite (`RestoreWelcomePage`).
+  5. **Planificación visual en vivo y Exportación/Importación de Plan JSON (`clone-plan.json`)**: tanto al planificar (`Enter`) como al exportar (`e`) en la pestaña 3 de la TUI se muestra un monitor en vivo por fases con barra de progreso, contador de operaciones y actividad reciente. Además puedes exportar el plan completo a JSON (`--export-plan` / `e`) e importarlo posteriormente (`--from-plan` / `i`) con validación estricta de `target_site`, rutas, GUIDs y doble confirmación si contiene operaciones destructivas.
+  6. **Log de ejecución en vivo, verificación post-paso en destino, tiempo total y exportación `.log`**: comprueba automáticamente cada paso en destino e incluye la duración total (`Duración Total` / `total_duration_ms`) en el modal TUI (accesible con `L` y exportable con `e`), resumen final, salida CLI y `--log-file`.
 
 ### Control de Sincronización SharePoint, Accesos Directos a OneDrive y Compartir por Miembros
 - Gestión separada en menús TUI (`o` / `O`) y CLI (`spoiberia sync` / `spoiberia sharing`):
@@ -97,6 +98,7 @@ spoiberia sites storage --site "https://contoso.sharepoint.com/sites/MiSitio" [-
 spoiberia sites check-permissions --site "https://contoso.sharepoint.com/sites/MiSitio" --user "usuario@contoso.com" [--library "Documentos" --path "01_Direccion"] --json
 spoiberia sites recycle-bin --site "https://contoso.sharepoint.com/sites/MiSitio" [--stage all|1|2 --type all|folder|file --search "texto"] --json
 spoiberia sites restore-recycle-bin --site "https://contoso.sharepoint.com/sites/MiSitio" --id "<guid>" --dry-run --json
+spoiberia sites copy-homepage --source-site "https://contoso.sharepoint.com/sites/PlantillaObra" --target-site "https://contoso.sharepoint.com/sites/NuevaObra" --dry-run --json
 
 # 3. Grupos, miembros y roles de grupo a nivel de sitio
 spoiberia groups list --site "https://contoso.sharepoint.com/sites/MiSitio" --json
@@ -197,10 +199,11 @@ spoiberia matrix export \
   --library "Documentos" \
   --out ./permisos-exportados.json
 
-# 7. Clonado Completo de un SharePoint en otro (Aditivo por defecto o Destructivo)
+# 7. Clonado Completo de un SharePoint en otro (Aditivo por defecto o Destructivo; añade --include-homepage para copiar también la página de inicio)
 spoiberia clone \
   --source-site "https://contoso.sharepoint.com/sites/PlantillaObra" \
   --target-site "https://contoso.sharepoint.com/sites/NuevaObra" \
+  --include-homepage \
   --dry-run --json
 
 # Ejecutar clonado con verificación en destino y exportación de bitácora `.log`

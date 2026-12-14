@@ -191,6 +191,10 @@ pub enum Commands {
         #[arg(long = "overwrite")]
         overwrite: bool,
 
+        /// Copiar también la página de inicio moderna (`WelcomePage`, `SitePages/*.aspx`, `SiteAssets` y reescritura de URLs/GUIDs)
+        #[arg(long = "include-homepage")]
+        include_homepage: bool,
+
         /// Modo de clonado: `additive` (por defecto) o `destructive` (BORRA contenido y grupos previos del destino)
         #[arg(long = "mode", value_enum, default_value_t = CloneModeArg::Additive)]
         mode: CloneModeArg,
@@ -333,6 +337,24 @@ pub enum SitesCommand {
         /// GUID(s) del elemento en la papelera de reciclaje (puede repetirse --id)
         #[arg(long = "id", required = true)]
         ids: Vec<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+    /// Copia la página de inicio moderna (`WelcomePage`, `SiteAssets` y webparts con URLs/GUIDs reescritos) de un sitio a otro
+    #[command(name = "copy-homepage")]
+    CopyHomepage {
+        /// URL del sitio SharePoint Origen
+        #[arg(long = "source-site")]
+        source_site: String,
+        /// URL del sitio SharePoint Destino
+        #[arg(long = "target-site")]
+        target_site: String,
+        /// No sobreescribir la página si ya existe en `SitePages` del destino
+        #[arg(long = "no-overwrite")]
+        no_overwrite: bool,
+        /// Nota descriptiva para la transacción en SQLite
+        #[arg(long = "note")]
+        note: Option<String>,
         #[arg(long = "dry-run")]
         dry_run: bool,
     },
@@ -1403,6 +1425,31 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                         failed.len()
                     ));
                 }
+            }
+            SitesCommand::CopyHomepage {
+                source_site,
+                target_site,
+                no_overwrite,
+                note,
+                dry_run,
+            } => {
+                let mut q = StagingQueue::new();
+                q.push(StagingOp::CopyHomePage {
+                    source_site_url: source_site.clone(),
+                    target_site_url: target_site.clone(),
+                    overwrite: !*no_overwrite,
+                });
+                apply_and_print_queue(
+                    &executor,
+                    &q,
+                    &actor_upn,
+                    target_site,
+                    "CLI_COPY_HOMEPAGE",
+                    note.as_deref(),
+                    *dry_run,
+                    format,
+                )
+                .await?;
             }
         },
         Commands::Groups { action } => match action {
@@ -2566,6 +2613,7 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
             skip_files,
             skip_unique_permissions,
             overwrite,
+            include_homepage,
             mode,
             confirm_destructive,
             note,
@@ -2653,6 +2701,7 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                     include_groups: !skip_groups,
                     include_files: !skip_files,
                     include_unique_permissions: !skip_unique_permissions,
+                    include_homepage: *include_homepage,
                     overwrite: *overwrite,
                     note: note.clone(),
                     mode: match mode {
@@ -3976,6 +4025,49 @@ mod tests {
                         ..
                     }
                 }
+            })
+        ));
+
+        let copy_hp = Cli::try_parse_from([
+            "spoiberia",
+            "sites",
+            "copy-homepage",
+            "--source-site",
+            "https://contoso.sharepoint.com/sites/Src",
+            "--target-site",
+            "https://contoso.sharepoint.com/sites/Tgt",
+            "--no-overwrite",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            copy_hp.command,
+            Some(Commands::Sites {
+                action: SitesCommand::CopyHomepage {
+                    no_overwrite: true,
+                    dry_run: true,
+                    ..
+                }
+            })
+        ));
+
+        let clone_hp = Cli::try_parse_from([
+            "spoiberia",
+            "clone",
+            "--source-site",
+            "https://contoso.sharepoint.com/sites/Src",
+            "--target-site",
+            "https://contoso.sharepoint.com/sites/Tgt",
+            "--include-homepage",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            clone_hp.command,
+            Some(Commands::Clone {
+                include_homepage: true,
+                dry_run: true,
+                ..
             })
         ));
     }

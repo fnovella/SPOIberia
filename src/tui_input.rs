@@ -609,17 +609,18 @@ fn handle_tab_folders_keys(app: &mut App, key: KeyEvent) {
 fn handle_tab_clone_keys(app: &mut App, key: KeyEvent) {
     match key.code {
         KeyCode::Down | KeyCode::Char('j') => {
-            app.clone_selected_option = (app.clone_selected_option + 1) % 5;
+            app.clone_selected_option = (app.clone_selected_option + 1) % 6;
         }
         KeyCode::Up | KeyCode::Char('k') => {
-            app.clone_selected_option = app.clone_selected_option.checked_sub(1).unwrap_or(4);
+            app.clone_selected_option = app.clone_selected_option.checked_sub(1).unwrap_or(5);
         }
         KeyCode::Char(' ') => match app.clone_selected_option {
             0 => app.clone_include_groups = !app.clone_include_groups,
             1 => app.clone_include_files = !app.clone_include_files,
             2 => app.clone_include_unique_perms = !app.clone_include_unique_perms,
-            3 => app.clone_overwrite = !app.clone_overwrite,
-            4 => app.clone_destructive = !app.clone_destructive,
+            3 => app.clone_include_homepage = !app.clone_include_homepage,
+            4 => app.clone_overwrite = !app.clone_overwrite,
+            5 => app.clone_destructive = !app.clone_destructive,
             _ => {}
         },
         KeyCode::Char('s') => {

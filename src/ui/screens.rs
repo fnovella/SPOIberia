@@ -900,13 +900,17 @@ fn draw_tab_clone_site(f: &mut Frame<'_>, app: &App, area: Rect) {
                 if app.clone_include_unique_perms { "x" } else { " " }
             ),
             format!(
-                "[{}] 4. Sobreescribir archivos si ya existen en el destino",
+                "[{}] 4. Copiar Página de Inicio (WelcomePage, webparts e imágenes en SiteAssets)",
+                if app.clone_include_homepage { "x" } else { " " }
+            ),
+            format!(
+                "[{}] 5. Sobreescribir archivos si ya existen en el destino",
                 if app.clone_overwrite { "x" } else { " " }
             ),
             if app.clone_destructive {
-                "[x] 5. MODO DESTRUCTIVO: BORRAR bibliotecas, carpetas, archivos, grupos y usuarios del destino antes de clonar".to_string()
+                "[x] 6. MODO DESTRUCTIVO: BORRAR bibliotecas, carpetas, archivos, grupos y usuarios del destino antes de clonar".to_string()
             } else {
-                "[ ] 5. Modo de clonado: ADITIVO (conserva contenido y grupos previos del destino; pulsa Espacio para DESTRUCTIVO)".to_string()
+                "[ ] 6. Modo de clonado: ADITIVO (conserva contenido y grupos previos del destino; pulsa Espacio para DESTRUCTIVO)".to_string()
             },
         ],
         Lang::En => [
@@ -923,13 +927,17 @@ fn draw_tab_clone_site(f: &mut Frame<'_>, app: &App, area: Rect) {
                 if app.clone_include_unique_perms { "x" } else { " " }
             ),
             format!(
-                "[{}] 4. Overwrite existing files at target",
+                "[{}] 4. Copy Home Page (WelcomePage, webparts & SiteAssets images)",
+                if app.clone_include_homepage { "x" } else { " " }
+            ),
+            format!(
+                "[{}] 5. Overwrite existing files at target",
                 if app.clone_overwrite { "x" } else { " " }
             ),
             if app.clone_destructive {
-                "[x] 5. DESTRUCTIVE MODE: DELETE existing libraries, folders, files, groups & users at target before cloning".to_string()
+                "[x] 6. DESTRUCTIVE MODE: DELETE existing libraries, folders, files, groups & users at target before cloning".to_string()
             } else {
-                "[ ] 5. Clone mode: ADDITIVE (keeps existing target content & groups; press Space for DESTRUCTIVE)".to_string()
+                "[ ] 6. Clone mode: ADDITIVE (keeps existing target content & groups; press Space for DESTRUCTIVE)".to_string()
             },
         ],
     };
@@ -963,7 +971,7 @@ fn draw_tab_clone_site(f: &mut Frame<'_>, app: &App, area: Rect) {
 
     for (idx, opt_text) in options.iter().enumerate() {
         let is_sel = idx == app.clone_selected_option;
-        let is_destructive_opt = idx == 4 && app.clone_destructive;
+        let is_destructive_opt = idx == 5 && app.clone_destructive;
         let style = if is_sel && is_destructive_opt {
             Style::default()
                 .fg(Color::White)

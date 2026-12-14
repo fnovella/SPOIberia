@@ -575,6 +575,7 @@ impl App {
             include_groups: self.clone_include_groups,
             include_files: self.clone_include_files,
             include_unique_permissions: self.clone_include_unique_perms,
+            include_homepage: self.clone_include_homepage,
             overwrite: self.clone_overwrite,
             note: Some(format!(
                 "Clonado {} desde {}",
@@ -652,6 +653,7 @@ impl App {
             include_groups: self.clone_include_groups,
             include_files: self.clone_include_files,
             include_unique_permissions: self.clone_include_unique_perms,
+            include_homepage: self.clone_include_homepage,
             overwrite: self.clone_overwrite,
             note: Some(format!(
                 "Plan {} desde {}",

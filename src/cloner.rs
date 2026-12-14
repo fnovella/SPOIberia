@@ -1509,6 +1509,14 @@ impl SiteClonerEngine {
             duration_ms: t_libs.elapsed().as_millis() as u64,
         });
 
+        if cfg.include_homepage {
+            queue.push(StagingOp::CopyHomePage {
+                source_site_url: src_url.to_string(),
+                target_site_url: tgt_url.to_string(),
+                overwrite: cfg.overwrite,
+            });
+        }
+
         Ok(queue)
     }
 

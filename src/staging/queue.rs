@@ -220,6 +220,20 @@ impl StagingQueue {
                     }
                 }
             }
+            StagingOp::CopyHomePage {
+                target_site_url, ..
+            } => {
+                let target_site = target_site_url.trim_end_matches('/');
+                self.ops.retain(|existing| {
+                    !matches!(
+                        existing,
+                        StagingOp::CopyHomePage {
+                            target_site_url: t,
+                            ..
+                        } if t.trim_end_matches('/').eq_ignore_ascii_case(target_site)
+                    )
+                });
+            }
             StagingOp::SetLibraryOfflineSync {
                 site_url,
                 library_id,
@@ -881,7 +895,7 @@ impl StagingQueue {
                 | StagingOp::RemoveSiteRole { .. }
                 | StagingOp::CreateRoleDefinition { .. }
                 | StagingOp::UpdateRoleDefinition { .. } => perms += 1,
-                StagingOp::ServerSideCopy { .. } => copies += 1,
+                StagingOp::ServerSideCopy { .. } | StagingOp::CopyHomePage { .. } => copies += 1,
                 StagingOp::SetSiteOfflineSync { .. } | StagingOp::SetLibraryOfflineSync { .. } => {
                     sync_changes += 1
                 }

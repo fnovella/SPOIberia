@@ -381,6 +381,14 @@ impl TransactionExecutor {
                     .set_web_members_can_share(site_url, *previous_members_can_share)
                     .await
             }
+            ReversePayload::RestoreWelcomePage {
+                site_url,
+                previous_welcome_page,
+            } => {
+                self.spo
+                    .set_welcome_page(site_url, previous_welcome_page)
+                    .await
+            }
             ReversePayload::RestoreLibraryOfflineSync {
                 site_url,
                 library_id,

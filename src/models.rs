@@ -589,6 +589,11 @@ pub enum StagingOp {
         site_title: String,
         members_can_share: bool,
     },
+    CopyHomePage {
+        source_site_url: String,
+        target_site_url: String,
+        overwrite: bool,
+    },
     // Destructive clone cleanup operations (non-reversible)
     DeleteLibrary {
         site_url: String,
@@ -653,6 +658,7 @@ impl StagingOp {
             StagingOp::SetLibraryOfflineSync { .. } => "SET_LIBRARY_OFFLINE_SYNC",
             StagingOp::SetLibraryOneDriveShortcuts { .. } => "SET_LIBRARY_ONEDRIVE_SHORTCUTS",
             StagingOp::SetSiteMembersCanShare { .. } => "SET_SITE_MEMBERS_CAN_SHARE",
+            StagingOp::CopyHomePage { .. } => "COPY_HOME_PAGE",
             StagingOp::DeleteLibrary { .. } => "DELETE_LIBRARY",
             StagingOp::DeleteFolder { .. } => "DELETE_FOLDER",
             StagingOp::DeleteFile { .. } => "DELETE_FILE",
@@ -691,6 +697,9 @@ impl StagingOp {
             | StagingOp::DeleteGroup { site_url, .. }
             | StagingOp::SetSiteAdmin { site_url, .. } => site_url,
             StagingOp::ServerSideCopy {
+                target_site_url, ..
+            }
+            | StagingOp::CopyHomePage {
                 target_site_url, ..
             } => target_site_url,
         }
@@ -1196,6 +1205,34 @@ impl StagingOp {
                 }
             }
             (
+                StagingOp::CopyHomePage {
+                    source_site_url,
+                    overwrite,
+                    ..
+                },
+                Lang::Es,
+            ) => {
+                let ov = if *overwrite { " (sobreescribir)" } else { "" };
+                format!(
+                    "[+Inicio] Copiar página de inicio (WelcomePage + SiteAssets) desde '{}'{}",
+                    source_site_url, ov
+                )
+            }
+            (
+                StagingOp::CopyHomePage {
+                    source_site_url,
+                    overwrite,
+                    ..
+                },
+                Lang::En,
+            ) => {
+                let ov = if *overwrite { " (overwrite)" } else { "" };
+                format!(
+                    "[+Home] Copy home page (WelcomePage + SiteAssets) from '{}'{}",
+                    source_site_url, ov
+                )
+            }
+            (
                 StagingOp::SetLibraryOfflineSync {
                     library_title,
                     exclude_from_offline_client,
@@ -1450,6 +1487,10 @@ pub enum ReversePayload {
         site_url: String,
         previous_members_can_share: bool,
     },
+    RestoreWelcomePage {
+        site_url: String,
+        previous_welcome_page: String,
+    },
     RestoreLibraryOfflineSync {
         site_url: String,
         library_id: String,
@@ -1558,6 +1599,8 @@ pub struct CloneConfig {
     pub include_groups: bool,
     pub include_files: bool,
     pub include_unique_permissions: bool,
+    #[serde(default)]
+    pub include_homepage: bool,
     pub overwrite: bool,
     pub note: Option<String>,
     #[serde(default)]
