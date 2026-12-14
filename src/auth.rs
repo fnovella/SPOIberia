@@ -1153,4 +1153,10 @@ mod tests {
         assert!(res.is_err());
         client_task.await.unwrap();
     }
+
+    #[tokio::test]
+    async fn test_keyring_probe_does_not_panic_inside_tokio_runtime() {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, "spoiberia-tokio-probe").unwrap();
+        let _ = entry.get_password();
+    }
 }
