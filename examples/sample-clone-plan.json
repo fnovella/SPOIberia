@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "generated_at": "2026-12-14T12:00:00Z",
+  "source_site": "https://contoso.sharepoint.com/sites/PlantillaObra",
+  "target_site": "https://contoso.sharepoint.com/sites/NuevaObra",
+  "mode": "Additive",
+  "note": "Clonado de plantilla estándar de obra",
+  "summary": {
+    "total_ops": 8,
+    "destructive_ops": 0,
+    "groups": 2,
+    "roles": 1,
+    "libraries": 1,
+    "folders_and_files": 2,
+    "folder_permissions": 2,
+    "settings": 0
+  },
+  "ops": [
+    {
+      "op_type": "CreateRoleDefinition",
+      "params": {
+        "site_url": "https://contoso.sharepoint.com/sites/NuevaObra",
+        "role_name": "Colaborar sin borrar",
+        "description": "Permite ver, añadir y editar documentos sin eliminarlos",
+        "order": 128,
+        "base_permissions_high": 176,
+        "base_permissions_low": 138612801
+      }
+    },
+    {
+      "op_type": "CreateGroup",
+      "params": {
+        "site_url": "https://contoso.sharepoint.com/sites/NuevaObra",
+        "group_title": "SPO_Jefes_Obra",
+        "description": "Responsables técnicos de obra"
+      }
+    },
+    {
+      "op_type": "AssignSiteRole",
+      "params": {
+        "site_url": "https://contoso.sharepoint.com/sites/NuevaObra",
+        "group_title": "SPO_Jefes_Obra",
+        "role_name": "Read"
+      }
+    },
+    {
+      "op_type": "AddUserToGroup",
+      "params": {
+        "site_url": "https://contoso.sharepoint.com/sites/NuevaObra",
+        "group_id": 0,
+        "group_title": "SPO_Jefes_Obra",
+        "user_identifier": "jefe.obra@contoso.com",
+        "user_display_name": "Jefe de Obra"
+      }
+    },
+    {
+      "op_type": "CreateLibrary",
+      "params": {
+        "site_url": "https://contoso.sharepoint.com/sites/NuevaObra",
+        "library_title": "Planos",
+        "description": "Documentación técnica y planos aprobados"
+      }
+    },
+    {
+      "op_type": "ServerSideCopy",
+      "params": {
+        "source_site_url": "https://contoso.sharepoint.com/sites/PlantillaObra",
+        "target_site_url": "https://contoso.sharepoint.com/sites/NuevaObra",
+        "source_server_relative_url": "/sites/PlantillaObra/Planos/01_Vigentes",
+        "target_folder_server_relative_url": "/sites/NuevaObra/Planos",
+        "is_folder": true,
+        "overwrite": false
+      }
+    },
+    {
+      "op_type": "BreakFolderInheritance",
+      "params": {
+        "site_url": "https://contoso.sharepoint.com/sites/NuevaObra",
+        "library_title": "Planos",
+        "relative_folder_path": "01_Vigentes",
+        "copy_parent_roles": false,
+        "clear_subscopes": false
+      }
+    },
+    {
+      "op_type": "AssignFolderRole",
+      "params": {
+        "site_url": "https://contoso.sharepoint.com/sites/NuevaObra",
+        "library_title": "Planos",
+        "relative_folder_path": "01_Vigentes",
+        "principal_name": "SPO_Jefes_Obra",
+        "principal_type": "SharePointGroup",
+        "role_name": "Colaborar sin borrar",
+        "create_group_if_missing": true
+      }
+    }
+  ]
+}

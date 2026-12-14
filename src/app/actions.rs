@@ -597,27 +597,127 @@ impl App {
             },
         };
 
-        self.busy_message = Some(match self.lang {
-            Lang::Es => format!(
-                "Analizando sitio origen '{}' y preparando plan de clonado...",
-                cfg.source_site_url
-            ),
-            Lang::En => format!(
-                "Analyzing source site '{}' and building clone plan...",
-                cfg.source_site_url
-            ),
-        });
+        self.busy_message = None;
+        self.clone_plan_state = Some(crate::clone_log::ClonePlanningState::new(&cfg, None));
+        self.modal = Modal::ClonePlanningProgress;
         let spo = self.spo.clone();
         let tx = self.tx_sender.clone();
 
         tokio::spawn(async move {
             let cloner = SiteClonerEngine::new(spo);
-            match cloner.plan_clone(&cfg).await {
+            let tx_prog = tx.clone();
+            let cb = move |ev| {
+                let _ = tx_prog.send(AsyncEvent::ClonePlanProgress(ev));
+            };
+            match cloner.plan_clone_with_progress(&cfg, Some(&cb)).await {
                 Ok(q) => {
                     let _ = tx.send(AsyncEvent::ClonePlanned {
                         queue_ops: q.ops,
                         source_url: cfg.source_site_url,
                     });
+                }
+                Err(e) => {
+                    let _ = tx.send(AsyncEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn trigger_export_clone_plan(&mut self, output_path: std::path::PathBuf) {
+        let Some(ref target_site) = self.current_site else {
+            return;
+        };
+        if self.clone_source_url.trim().is_empty() {
+            self.status_toast = Some((
+                self.lang
+                    .tr(
+                        "Indica primero la URL del sitio SharePoint Origen (pulsa 's')",
+                        "Enter the Source SharePoint site URL first (press 's')",
+                    )
+                    .to_string(),
+                true,
+            ));
+            return;
+        }
+        let mode = if self.clone_destructive {
+            CloneMode::Destructive
+        } else {
+            CloneMode::Additive
+        };
+        let cfg = CloneConfig {
+            source_site_url: self.clone_source_url.trim().to_string(),
+            target_site_url: target_site.url.clone(),
+            libraries_filter: None,
+            target_base_folder: self.clone_target_base_folder.clone(),
+            include_groups: self.clone_include_groups,
+            include_files: self.clone_include_files,
+            include_unique_permissions: self.clone_include_unique_perms,
+            overwrite: self.clone_overwrite,
+            note: Some(format!(
+                "Plan {} desde {}",
+                if self.clone_destructive {
+                    "DESTRUCTIVO"
+                } else {
+                    "aditivo"
+                },
+                self.clone_source_url
+            )),
+            mode,
+            current_actor_upn: if self.user_upn.is_empty() {
+                None
+            } else {
+                Some(self.user_upn.clone())
+            },
+        };
+
+        let export_label = output_path.display().to_string();
+        self.busy_message = None;
+        self.clone_plan_state = Some(crate::clone_log::ClonePlanningState::new(
+            &cfg,
+            Some(export_label.clone()),
+        ));
+        self.modal = Modal::ClonePlanningProgress;
+        let spo = self.spo.clone();
+        let tx = self.tx_sender.clone();
+
+        tokio::spawn(async move {
+            let cloner = SiteClonerEngine::new(spo);
+            let tx_prog = tx.clone();
+            let cb = move |ev| {
+                let _ = tx_prog.send(AsyncEvent::ClonePlanProgress(ev));
+            };
+            match cloner.plan_clone_with_progress(&cfg, Some(&cb)).await {
+                Ok(q) => {
+                    let _ = tx.send(AsyncEvent::ClonePlanProgress(
+                        crate::clone_log::ClonePlanProgressEvent::PhaseStarted {
+                            key: "export",
+                            detail_es: format!("Escribiendo plan JSON en '{}'...", export_label),
+                            detail_en: format!("Writing JSON plan to '{}'...", export_label),
+                            ops_total: q.len(),
+                            destructive_total: q.destructive_ops_count(),
+                        },
+                    ));
+                    let plan = crate::clone_plan::ClonePlanFile::from_queue(
+                        cfg.source_site_url,
+                        cfg.target_site_url,
+                        cfg.mode,
+                        cfg.note,
+                        &q,
+                    );
+                    let total_ops = plan.summary.total_ops;
+                    let destructive_ops = plan.summary.destructive_ops;
+                    match crate::clone_plan::export_clone_plan_to_file(&output_path, &plan) {
+                        Ok(path) => {
+                            let _ = tx.send(AsyncEvent::ClonePlanExported {
+                                path,
+                                total_ops,
+                                destructive_ops,
+                            });
+                        }
+                        Err(e) => {
+                            let _ = tx.send(AsyncEvent::Error(e.to_string()));
+                        }
+                    }
                 }
                 Err(e) => {
                     let _ = tx.send(AsyncEvent::Error(e.to_string()));

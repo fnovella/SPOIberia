@@ -676,6 +676,262 @@ impl CloneExecutionState {
     }
 }
 
+/// Live status of an individual phase while planning a SharePoint site clone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanPhaseStatus {
+    Pending,
+    Running,
+    Done,
+}
+
+/// Single phase entry displayed in `Modal::ClonePlanningProgress`.
+#[derive(Debug, Clone)]
+pub struct ClonePlanPhaseEntry {
+    pub key: &'static str,
+    pub label_es: &'static str,
+    pub label_en: &'static str,
+    pub status: PlanPhaseStatus,
+    pub detail: Option<String>,
+    pub ops_added: usize,
+    pub duration_ms: Option<u64>,
+}
+
+impl ClonePlanPhaseEntry {
+    pub fn label(&self, lang: Lang) -> &'static str {
+        match lang {
+            Lang::Es => self.label_es,
+            Lang::En => self.label_en,
+        }
+    }
+}
+
+/// Real-time progress events emitted by `SiteClonerEngine::plan_clone_with_progress`.
+#[derive(Debug, Clone)]
+pub enum ClonePlanProgressEvent {
+    PhaseStarted {
+        key: &'static str,
+        detail_es: String,
+        detail_en: String,
+        ops_total: usize,
+        destructive_total: usize,
+    },
+    PhaseDetail {
+        key: &'static str,
+        detail_es: String,
+        detail_en: String,
+        ops_total: usize,
+        destructive_total: usize,
+    },
+    PhaseCompleted {
+        key: &'static str,
+        detail_es: String,
+        detail_en: String,
+        ops_total: usize,
+        destructive_total: usize,
+        duration_ms: u64,
+    },
+}
+
+/// Live state for the TUI clone planning progress modal.
+#[derive(Debug, Clone)]
+pub struct ClonePlanningState {
+    pub source_url: String,
+    pub target_url: String,
+    pub mode: crate::models::CloneMode,
+    pub export_path: Option<String>,
+    pub started_instant: Instant,
+    pub ops_total: usize,
+    pub destructive_total: usize,
+    pub phases: Vec<ClonePlanPhaseEntry>,
+    pub recent_activity: Vec<String>,
+    pub phase_start_ops: usize,
+}
+
+impl ClonePlanningState {
+    pub fn new(cfg: &crate::models::CloneConfig, export_path: Option<String>) -> Self {
+        let mut phases = vec![ClonePlanPhaseEntry {
+            key: "metadata",
+            label_es: "Analizando sitios origen y destino",
+            label_en: "Analyzing source & target sites",
+            status: PlanPhaseStatus::Pending,
+            detail: None,
+            ops_added: 0,
+            duration_ms: None,
+        }];
+        if cfg.mode == crate::models::CloneMode::Destructive {
+            phases.push(ClonePlanPhaseEntry {
+                key: "destructive_cleanup",
+                label_es: "Planificando limpieza destructiva en destino",
+                label_en: "Planning destructive target cleanup",
+                status: PlanPhaseStatus::Pending,
+                detail: None,
+                ops_added: 0,
+                duration_ms: None,
+            });
+        }
+        if cfg.include_groups || cfg.include_unique_permissions {
+            phases.push(ClonePlanPhaseEntry {
+                key: "roles",
+                label_es: "Comparando niveles de permiso (Roles)",
+                label_en: "Comparing permission levels (Roles)",
+                status: PlanPhaseStatus::Pending,
+                detail: None,
+                ops_added: 0,
+                duration_ms: None,
+            });
+        }
+        if cfg.include_groups {
+            phases.push(ClonePlanPhaseEntry {
+                key: "groups",
+                label_es: "Analizando grupos, miembros y SCAs",
+                label_en: "Analyzing groups, members & SCAs",
+                status: PlanPhaseStatus::Pending,
+                detail: None,
+                ops_added: 0,
+                duration_ms: None,
+            });
+        }
+        phases.push(ClonePlanPhaseEntry {
+            key: "libraries",
+            label_es: "Analizando bibliotecas, archivos y permisos únicos",
+            label_en: "Analyzing libraries, files & unique permissions",
+            status: PlanPhaseStatus::Pending,
+            detail: None,
+            ops_added: 0,
+            duration_ms: None,
+        });
+        if export_path.is_some() {
+            phases.push(ClonePlanPhaseEntry {
+                key: "export",
+                label_es: "Exportando plan de clonado a JSON",
+                label_en: "Exporting clone plan to JSON",
+                status: PlanPhaseStatus::Pending,
+                detail: None,
+                ops_added: 0,
+                duration_ms: None,
+            });
+        }
+
+        Self {
+            source_url: cfg.source_site_url.clone(),
+            target_url: cfg.target_site_url.clone(),
+            mode: cfg.mode,
+            export_path,
+            started_instant: Instant::now(),
+            ops_total: 0,
+            destructive_total: 0,
+            phases,
+            recent_activity: Vec::new(),
+            phase_start_ops: 0,
+        }
+    }
+
+    pub fn elapsed_ms(&self) -> u64 {
+        self.started_instant.elapsed().as_millis() as u64
+    }
+
+    pub fn completed_phases(&self) -> usize {
+        self.phases
+            .iter()
+            .filter(|p| p.status == PlanPhaseStatus::Done)
+            .count()
+    }
+
+    fn push_activity(&mut self, msg: String) {
+        let now = Local::now().format("%H:%M:%S").to_string();
+        self.recent_activity.push(format!("[{}] {}", now, msg));
+        const MAX_LINES: usize = 24;
+        if self.recent_activity.len() > MAX_LINES {
+            let excess = self.recent_activity.len() - MAX_LINES;
+            self.recent_activity.drain(0..excess);
+        }
+    }
+
+    pub fn apply_event(&mut self, ev: ClonePlanProgressEvent, lang: Lang) {
+        match ev {
+            ClonePlanProgressEvent::PhaseStarted {
+                key,
+                detail_es,
+                detail_en,
+                ops_total,
+                destructive_total,
+            } => {
+                self.ops_total = ops_total;
+                self.destructive_total = destructive_total;
+                self.phase_start_ops = ops_total;
+                let detail = match lang {
+                    Lang::Es => detail_es,
+                    Lang::En => detail_en,
+                };
+                if let Some(p) = self.phases.iter_mut().find(|p| p.key == key) {
+                    p.status = PlanPhaseStatus::Running;
+                    p.detail = if detail.is_empty() {
+                        None
+                    } else {
+                        Some(detail.clone())
+                    };
+                }
+                if !detail.is_empty() {
+                    self.push_activity(detail);
+                }
+            }
+            ClonePlanProgressEvent::PhaseDetail {
+                key,
+                detail_es,
+                detail_en,
+                ops_total,
+                destructive_total,
+            } => {
+                self.ops_total = ops_total;
+                self.destructive_total = destructive_total;
+                let detail = match lang {
+                    Lang::Es => detail_es,
+                    Lang::En => detail_en,
+                };
+                if let Some(p) = self.phases.iter_mut().find(|p| p.key == key) {
+                    p.ops_added = ops_total.saturating_sub(self.phase_start_ops);
+                    p.detail = if detail.is_empty() {
+                        None
+                    } else {
+                        Some(detail.clone())
+                    };
+                }
+                if !detail.is_empty() {
+                    self.push_activity(detail);
+                }
+            }
+            ClonePlanProgressEvent::PhaseCompleted {
+                key,
+                detail_es,
+                detail_en,
+                ops_total,
+                destructive_total,
+                duration_ms,
+            } => {
+                self.ops_total = ops_total;
+                self.destructive_total = destructive_total;
+                let detail = match lang {
+                    Lang::Es => detail_es,
+                    Lang::En => detail_en,
+                };
+                if let Some(p) = self.phases.iter_mut().find(|p| p.key == key) {
+                    p.status = PlanPhaseStatus::Done;
+                    p.ops_added = ops_total.saturating_sub(self.phase_start_ops);
+                    p.duration_ms = Some(duration_ms);
+                    p.detail = if detail.is_empty() {
+                        None
+                    } else {
+                        Some(detail.clone())
+                    };
+                }
+                if !detail.is_empty() {
+                    self.push_activity(detail);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -897,5 +1153,74 @@ mod tests {
         assert_eq!(format_duration_human(12_340), "12.3s");
         assert_eq!(format_duration_human(125_000), "2m 05s");
         assert_eq!(format_duration_human(3_723_000), "1h 02m 03s");
+    }
+
+    #[test]
+    fn test_clone_planning_state_phases_and_events() {
+        use crate::models::{CloneConfig, CloneMode};
+
+        let cfg_add = CloneConfig {
+            source_site_url: "https://contoso.sharepoint.com/sites/Src".to_string(),
+            target_site_url: "https://contoso.sharepoint.com/sites/Tgt".to_string(),
+            libraries_filter: None,
+            target_base_folder: String::new(),
+            include_groups: true,
+            include_files: true,
+            include_unique_permissions: true,
+            overwrite: false,
+            note: None,
+            mode: CloneMode::Additive,
+            current_actor_upn: None,
+        };
+        let state_add = ClonePlanningState::new(&cfg_add, None);
+        let keys_add: Vec<&str> = state_add.phases.iter().map(|p| p.key).collect();
+        assert_eq!(keys_add, vec!["metadata", "roles", "groups", "libraries"]);
+
+        let mut cfg_dest = cfg_add.clone();
+        cfg_dest.mode = CloneMode::Destructive;
+        let mut state_dest = ClonePlanningState::new(&cfg_dest, Some("/tmp/plan.json".to_string()));
+        let keys_dest: Vec<&str> = state_dest.phases.iter().map(|p| p.key).collect();
+        assert_eq!(
+            keys_dest,
+            vec![
+                "metadata",
+                "destructive_cleanup",
+                "roles",
+                "groups",
+                "libraries",
+                "export"
+            ]
+        );
+
+        state_dest.apply_event(
+            ClonePlanProgressEvent::PhaseStarted {
+                key: "destructive_cleanup",
+                detail_es: "Limpiando destino...".to_string(),
+                detail_en: "Cleaning target...".to_string(),
+                ops_total: 0,
+                destructive_total: 0,
+            },
+            Lang::Es,
+        );
+        assert_eq!(state_dest.phases[1].status, PlanPhaseStatus::Running);
+
+        state_dest.apply_event(
+            ClonePlanProgressEvent::PhaseCompleted {
+                key: "destructive_cleanup",
+                detail_es: "4 operaciones destructivas encoladas".to_string(),
+                detail_en: "4 destructive ops queued".to_string(),
+                ops_total: 4,
+                destructive_total: 4,
+                duration_ms: 150,
+            },
+            Lang::Es,
+        );
+        assert_eq!(state_dest.phases[1].status, PlanPhaseStatus::Done);
+        assert_eq!(state_dest.phases[1].ops_added, 4);
+        assert_eq!(state_dest.phases[1].duration_ms, Some(150));
+        assert_eq!(state_dest.ops_total, 4);
+        assert_eq!(state_dest.destructive_total, 4);
+        assert_eq!(state_dest.completed_phases(), 1);
+        assert_eq!(state_dest.recent_activity.len(), 2);
     }
 }

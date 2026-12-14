@@ -801,7 +801,7 @@ pub struct SiteClonerEngine {
     spo: SpoClient,
 }
 
-fn canonical_site_url(raw: &str) -> String {
+pub(crate) fn canonical_site_url(raw: &str) -> String {
     let trimmed = raw.trim().trim_end_matches('/');
     if let Ok(parsed) = url::Url::parse(trimmed) {
         let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
@@ -822,6 +822,24 @@ impl SiteClonerEngine {
 
     /// Build a complete `StagingQueue` of atomic operations to clone `source_site_url` into `target_site_url`.
     pub async fn plan_clone(&self, cfg: &CloneConfig) -> Result<StagingQueue> {
+        self.plan_clone_with_progress(cfg, None).await
+    }
+
+    /// Build a complete `StagingQueue` while optionally emitting live phase/item progress events.
+    pub async fn plan_clone_with_progress(
+        &self,
+        cfg: &CloneConfig,
+        on_progress: Option<&(dyn Fn(crate::clone_log::ClonePlanProgressEvent) + Send + Sync)>,
+    ) -> Result<StagingQueue> {
+        use crate::clone_log::ClonePlanProgressEvent;
+        use std::time::Instant;
+
+        let emit = |ev: ClonePlanProgressEvent| {
+            if let Some(cb) = on_progress {
+                cb(ev);
+            }
+        };
+
         let mut queue = StagingQueue::new();
         let src_url = cfg.source_site_url.trim_end_matches('/');
         let tgt_url = cfg.target_site_url.trim_end_matches('/');
@@ -835,6 +853,15 @@ impl SiteClonerEngine {
         if !cfg.target_base_folder.trim().is_empty() {
             crate::api::validate_relative_folder_path(&cfg.target_base_folder)?;
         }
+
+        let t_meta = Instant::now();
+        emit(ClonePlanProgressEvent::PhaseStarted {
+            key: "metadata",
+            detail_es: "Consultando grupos, bibliotecas y metadatos de ambos sitios...".to_string(),
+            detail_en: "Querying groups, libraries and metadata from both sites...".to_string(),
+            ops_total: queue.len(),
+            destructive_total: queue.destructive_ops_count(),
+        });
 
         let src_groups = self.spo.get_site_groups(src_url).await?;
         let tgt_groups = self.spo.get_site_groups(tgt_url).await?;
@@ -873,9 +900,45 @@ impl SiteClonerEngine {
                 (None, None)
             };
 
+        emit(ClonePlanProgressEvent::PhaseCompleted {
+            key: "metadata",
+            detail_es: format!(
+                "Origen: {} grupo(s), {} biblioteca(s) | Destino: {} grupo(s), {} biblioteca(s)",
+                src_groups.len(),
+                src_libs.len(),
+                tgt_groups.len(),
+                tgt_libs.len()
+            ),
+            detail_en: format!(
+                "Source: {} group(s), {} library(ies) | Target: {} group(s), {} library(ies)",
+                src_groups.len(),
+                src_libs.len(),
+                tgt_groups.len(),
+                tgt_libs.len()
+            ),
+            ops_total: queue.len(),
+            destructive_total: queue.destructive_ops_count(),
+            duration_ms: t_meta.elapsed().as_millis() as u64,
+        });
+
         // Step 0 (Destructive Mode only): Clean target groups/members and target libraries/folders/files
         if cfg.mode == CloneMode::Destructive {
+            let t_dest = Instant::now();
+            emit(ClonePlanProgressEvent::PhaseStarted {
+                key: "destructive_cleanup",
+                detail_es: "Evaluando elementos a eliminar en el sitio destino...".to_string(),
+                detail_en: "Evaluating target items to delete...".to_string(),
+                ops_total: queue.len(),
+                destructive_total: queue.destructive_ops_count(),
+            });
             if cfg.include_groups {
+                emit(ClonePlanProgressEvent::PhaseDetail {
+                    key: "destructive_cleanup",
+                    detail_es: "Inspeccionando grupos y miembros actuales en destino...".to_string(),
+                    detail_en: "Inspecting existing groups and members on target...".to_string(),
+                    ops_total: queue.len(),
+                    destructive_total: queue.destructive_ops_count(),
+                });
                 let mut tgt_members_by_group: HashMap<i64, Vec<SpoUser>> = HashMap::new();
                 for tgt_g in tgt_groups.iter().filter(|g| g.kind != GroupKind::Custom) {
                     let members = self
@@ -900,6 +963,13 @@ impl SiteClonerEngine {
             }
 
             if cfg.include_files {
+                emit(ClonePlanProgressEvent::PhaseDetail {
+                    key: "destructive_cleanup",
+                    detail_es: "Inspeccionando bibliotecas, carpetas y archivos en destino...".to_string(),
+                    detail_en: "Inspecting existing libraries, folders and files on target...".to_string(),
+                    ops_total: queue.len(),
+                    destructive_total: queue.destructive_ops_count(),
+                });
                 if base_sub_clean.is_empty() {
                     for tgt_lib in &tgt_libs {
                         if !tgt_lib.is_default_documents {
@@ -946,6 +1016,20 @@ impl SiteClonerEngine {
                     }
                 }
             }
+            emit(ClonePlanProgressEvent::PhaseCompleted {
+                key: "destructive_cleanup",
+                detail_es: format!(
+                    "Limpieza destructiva planificada ({} operación(es) destructiva(s))",
+                    queue.destructive_ops_count()
+                ),
+                detail_en: format!(
+                    "Destructive cleanup planned ({} destructive op(s))",
+                    queue.destructive_ops_count()
+                ),
+                ops_total: queue.len(),
+                destructive_total: queue.destructive_ops_count(),
+                duration_ms: t_dest.elapsed().as_millis() as u64,
+            });
         }
 
         let tgt_owner_grp = tgt_groups
@@ -965,11 +1049,24 @@ impl SiteClonerEngine {
 
         // Step 0.5: Clone missing custom/template Permission Levels (RoleDefinitions) BEFORE assigning roles
         if cfg.include_groups || cfg.include_unique_permissions {
+            let t_roles = Instant::now();
+            emit(ClonePlanProgressEvent::PhaseStarted {
+                key: "roles",
+                detail_es: "Comparando definiciones de roles en origen y destino...".to_string(),
+                detail_en: "Comparing role definitions between source and target...".to_string(),
+                ops_total: queue.len(),
+                destructive_total: queue.destructive_ops_count(),
+            });
             let (src_role_defs, tgt_role_defs) = tokio::try_join!(
                 self.spo.get_role_definitions(src_url),
                 self.spo.get_role_definitions(tgt_url)
             )?;
-            for rd in find_missing_role_definitions(&src_role_defs, &tgt_role_defs) {
+            let missing_roles = find_missing_role_definitions(&src_role_defs, &tgt_role_defs);
+            let divergent_roles =
+                find_divergent_custom_role_definitions(&src_role_defs, &tgt_role_defs);
+            let missing_count = missing_roles.len();
+            let divergent_count = divergent_roles.len();
+            for rd in missing_roles {
                 queue.push(StagingOp::CreateRoleDefinition {
                     site_url: tgt_url.to_string(),
                     role_name: rd.name.clone(),
@@ -979,7 +1076,7 @@ impl SiteClonerEngine {
                     base_permissions_low: rd.base_permissions_low,
                 });
             }
-            for (rd, tgt_id) in find_divergent_custom_role_definitions(&src_role_defs, &tgt_role_defs) {
+            for (rd, tgt_id) in divergent_roles {
                 queue.push(StagingOp::UpdateRoleDefinition {
                     site_url: tgt_url.to_string(),
                     role_def_id: Some(tgt_id),
@@ -991,6 +1088,20 @@ impl SiteClonerEngine {
                     base_permissions_low: rd.base_permissions_low,
                 });
             }
+            emit(ClonePlanProgressEvent::PhaseCompleted {
+                key: "roles",
+                detail_es: format!(
+                    "Roles analizados: {} por crear, {} por actualizar",
+                    missing_count, divergent_count
+                ),
+                detail_en: format!(
+                    "Roles analyzed: {} to create, {} to update",
+                    missing_count, divergent_count
+                ),
+                ops_total: queue.len(),
+                destructive_total: queue.destructive_ops_count(),
+                duration_ms: t_roles.elapsed().as_millis() as u64,
+            });
         }
 
         // Always build the source -> target group name translation map (even if `include_groups == false`)
@@ -1000,6 +1111,15 @@ impl SiteClonerEngine {
 
         // Step 1: Clone Groups, Members, and Site-Level Role Assignments
         if cfg.include_groups {
+            let t_groups = Instant::now();
+            let ops_before_groups = queue.len();
+            emit(ClonePlanProgressEvent::PhaseStarted {
+                key: "groups",
+                detail_es: format!("Analizando {} grupo(s) del sitio origen...", src_groups.len()),
+                detail_en: format!("Analyzing {} source site group(s)...", src_groups.len()),
+                ops_total: queue.len(),
+                destructive_total: queue.destructive_ops_count(),
+            });
             struct StandardSlot<'a> {
                 kind: GroupKind,
                 tgt_grp: Option<&'a SpoGroup>,
@@ -1095,6 +1215,13 @@ impl SiteClonerEngine {
                 }
             }
 
+            emit(ClonePlanProgressEvent::PhaseDetail {
+                key: "groups",
+                detail_es: "Comparando Administradores de Colección de Sitios (SCA)...".to_string(),
+                detail_en: "Comparing Site Collection Administrators (SCAs)...".to_string(),
+                ops_total: queue.len(),
+                destructive_total: queue.destructive_ops_count(),
+            });
             let (src_admins_res, tgt_admins_res) = tokio::join!(
                 self.spo.get_site_collection_admins(src_url),
                 self.spo.get_site_collection_admins(tgt_url)
@@ -1115,6 +1242,20 @@ impl SiteClonerEngine {
                 actor_ident.as_deref(),
                 &mut queue,
             );
+            emit(ClonePlanProgressEvent::PhaseCompleted {
+                key: "groups",
+                detail_es: format!(
+                    "Grupos y SCAs analizados (+{} operación(es))",
+                    queue.len().saturating_sub(ops_before_groups)
+                ),
+                detail_en: format!(
+                    "Groups & SCAs analyzed (+{} op(s))",
+                    queue.len().saturating_sub(ops_before_groups)
+                ),
+                ops_total: queue.len(),
+                destructive_total: queue.destructive_ops_count(),
+                duration_ms: t_groups.elapsed().as_millis() as u64,
+            });
         }
 
         if cfg.mode == CloneMode::Destructive && base_sub_clean.is_empty() {
@@ -1137,20 +1278,38 @@ impl SiteClonerEngine {
         }
 
         // Step 2: Document Libraries & Server-Side Copy of Folders and Files
+        let t_libs = Instant::now();
+        let ops_before_libs = queue.len();
+        let matching_libs: Vec<&SpoLibrary> = src_libs
+            .iter()
+            .filter(|src_lib| match cfg.libraries_filter {
+                Some(ref filter) if !filter.is_empty() => filter.iter().any(|f| {
+                    f.eq_ignore_ascii_case("all") || f.eq_ignore_ascii_case(&src_lib.title)
+                }),
+                _ => true,
+            })
+            .collect();
+        let total_libs = matching_libs.len();
+        emit(ClonePlanProgressEvent::PhaseStarted {
+            key: "libraries",
+            detail_es: format!(
+                "Analizando {} biblioteca(s) de documentos...",
+                total_libs
+            ),
+            detail_en: format!(
+                "Analyzing {} document library(ies)...",
+                total_libs
+            ),
+            ops_total: queue.len(),
+            destructive_total: queue.destructive_ops_count(),
+        });
+
         let tgt_default_lib = tgt_libs
             .iter()
             .find(|l| l.is_default_documents && !deleted_tgt_lib_ids.contains(&l.id.to_lowercase()));
 
-        for src_lib in &src_libs {
-            if let Some(ref filter) = cfg.libraries_filter {
-                if !filter.is_empty()
-                    && !filter
-                        .iter()
-                        .any(|f| f.eq_ignore_ascii_case("all") || f.eq_ignore_ascii_case(&src_lib.title))
-                {
-                    continue;
-                }
-            }
+        for (lib_idx, src_lib) in matching_libs.into_iter().enumerate() {
+            let lib_num = lib_idx + 1;
 
             // Map default Documents library across languages (e.g. "Documentos" <-> "Documents")
             let mapped_tgt_lib = if src_lib.is_default_documents {
@@ -1208,6 +1367,19 @@ impl SiteClonerEngine {
             };
 
             if cfg.include_files {
+                emit(ClonePlanProgressEvent::PhaseDetail {
+                    key: "libraries",
+                    detail_es: format!(
+                        "[{}/{}] Biblioteca '{}' — listando elementos raíz...",
+                        lib_num, total_libs, src_lib.title
+                    ),
+                    detail_en: format!(
+                        "[{}/{}] Library '{}' — listing root items...",
+                        lib_num, total_libs, src_lib.title
+                    ),
+                    ops_total: queue.len(),
+                    destructive_total: queue.destructive_ops_count(),
+                });
                 let root_items = self
                     .spo
                     .list_library_root_items(src_url, &src_lib.server_relative_url)
@@ -1271,6 +1443,19 @@ impl SiteClonerEngine {
 
             // Step 3: Replicate Unique Folder Permissions (Broken Inheritance) top-down by depth
             if cfg.include_unique_permissions {
+                emit(ClonePlanProgressEvent::PhaseDetail {
+                    key: "libraries",
+                    detail_es: format!(
+                        "[{}/{}] Biblioteca '{}' — escaneando permisos únicos...",
+                        lib_num, total_libs, src_lib.title
+                    ),
+                    detail_en: format!(
+                        "[{}/{}] Library '{}' — scanning unique permissions...",
+                        lib_num, total_libs, src_lib.title
+                    ),
+                    ops_total: queue.len(),
+                    destructive_total: queue.destructive_ops_count(),
+                });
                 let unique_folders = self
                     .spo
                     .get_folders_with_unique_permissions(
@@ -1306,6 +1491,23 @@ impl SiteClonerEngine {
                 );
             }
         }
+
+        emit(ClonePlanProgressEvent::PhaseCompleted {
+            key: "libraries",
+            detail_es: format!(
+                "{} biblioteca(s) analizadas (+{} operación(es))",
+                total_libs,
+                queue.len().saturating_sub(ops_before_libs)
+            ),
+            detail_en: format!(
+                "{} library(ies) analyzed (+{} op(s))",
+                total_libs,
+                queue.len().saturating_sub(ops_before_libs)
+            ),
+            ops_total: queue.len(),
+            destructive_total: queue.destructive_ops_count(),
+            duration_ms: t_libs.elapsed().as_millis() as u64,
+        });
 
         Ok(queue)
     }

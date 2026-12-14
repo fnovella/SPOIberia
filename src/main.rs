@@ -3,6 +3,7 @@ pub mod app;
 pub mod auth;
 pub mod cli;
 pub mod clone_log;
+pub mod clone_plan;
 pub mod cloner;
 pub mod db;
 pub mod i18n;

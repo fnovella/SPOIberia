@@ -176,6 +176,23 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             target_url,
             typed_confirm,
         } => draw_confirm_destructive_clone_modal(f, lang, source_url, target_url, typed_confirm),
+        Modal::ConfirmDestructiveCloneImport {
+            plan_path,
+            source_url,
+            target_url,
+            ops,
+            destructive_count,
+            typed_confirm,
+        } => draw_confirm_destructive_clone_import_modal(
+            f,
+            lang,
+            plan_path,
+            source_url,
+            target_url,
+            ops.len(),
+            *destructive_count,
+            typed_confirm,
+        ),
         Modal::CheckUserPermissionsPicker {
             query,
             results,
@@ -236,6 +253,7 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             *cursor,
             *editing_field,
         ),
+        Modal::ClonePlanningProgress => draw_clone_planning_modal(f, app),
         Modal::CloneExecutionLog => draw_clone_execution_modal(f, app),
     }
 }
@@ -268,18 +286,20 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  Backspace/u Subir un nivel en el árbol de carpetas"),
             Line::from("  n / b       Crear nueva carpeta en nivel actual (n) o nueva biblioteca (b)"),
             Line::from("  o / O       Abrir menú Sync/OneDrive en biblioteca (o) o Sync/OneDrive/Compartir en sitio (O)"),
-            Line::from("  p / d       Gestionar permisos de carpeta (←/→ nivel, a añadir grupo, d quitar)"),
-            Line::from("  P / x       Permisos avanzados con opciones de herencia (P) o restaurar herencia (x)"),
+            Line::from("  p / d       Permisos de carpeta o biblioteca raíz (←/→ nivel, a añadir grupo, d quitar)"),
+            Line::from("  P / x       Permisos avanzados de herencia (P) o restaurar herencia (x) en carpeta/biblioteca"),
             Line::from("  i / e       Importar matriz de carpetas/permisos CSV/JSON (i) o exportar (e)"),
             Line::from(""),
             Line::from("• Módulo 3 — Clonar Sitio (Pestaña 3):"),
             Line::from("  Espacio     Activar/desactivar opciones y alternar modo Aditivo / Destructivo"),
-            Line::from("  s / Enter   Fijar URL de sitio Origen (s) y generar plan de clonado en Staging (Enter)"),
+            Line::from("  s / Enter   Fijar URL Origen (s) y planificar con progreso en vivo en Staging (Enter)"),
+            Line::from("  e / i       Exportar plan a JSON con progreso en vivo (e) o importar plan JSON validado (i)"),
             Line::from("  L           Abrir log de ejecución/verificación y tiempo total (f auto-scroll, e exportar .log)"),
             Line::from(""),
             Line::from("• Módulo 4 — Otros (Pestaña 4):"),
-            Line::from("  ↑ / ↓ (j/k) Cambiar entre Métrica de almacenamiento, Comprobar permisos y Papelera"),
+            Line::from("  ↑ / ↓ (j/k) Métrica de almacenamiento, Comprobar permisos, Papelera y Roles (Niveles de permiso)"),
             Line::from("              Papelera: Espacio marcar, Enter/R restaurar, / filtrar, s etapa, t tipo, o/d ordenar, r recargar"),
+            Line::from("              Roles: n nuevo, Enter/e editar, d eliminar, x exportar JSON, i importar JSON"),
             Line::from(""),
             Line::from("• Staging y Transacciones SQLite (Pestaña 5 / Global):"),
             Line::from("  A           APLICAR todos los cambios en Staging y registrar transacción en SQLite"),
@@ -315,18 +335,20 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  Backspace/u Go up one level in folder tree"),
             Line::from("  n / b       Create new folder in current level (n) or new library (b)"),
             Line::from("  o / O       Open Sync/OneDrive menu for library (o) or site Sync/OneDrive/Sharing (O)"),
-            Line::from("  p / d       Manage folder permissions (←/→ level, a add group, d remove)"),
-            Line::from("  P / x       Advanced inheritance options (P) or reset parent inheritance (x)"),
+            Line::from("  p / d       Manage folder or root library permissions (←/→ level, a add group, d remove)"),
+            Line::from("  P / x       Advanced inheritance options (P) or reset inheritance (x) on folder/library"),
             Line::from("  i / e       Import folders/permissions CSV/JSON matrix (i) or export (e)"),
             Line::from(""),
             Line::from("• Module 3 — Clone Site (Tab 3):"),
             Line::from("  Space       Toggle options and switch between Additive / Destructive mode"),
-            Line::from("  s / Enter   Set Source site URL (s) and generate clone plan in Staging (Enter)"),
+            Line::from("  s / Enter   Set Source URL (s) and build clone plan with live progress in Staging (Enter)"),
+            Line::from("  e / i       Export JSON clone plan with live progress (e) or import validated JSON plan (i)"),
             Line::from("  L           Open clone execution/verification log & total time (f auto-scroll, e export .log)"),
             Line::from(""),
             Line::from("• Module 4 — Other (Tab 4):"),
-            Line::from("  ↑ / ↓ (j/k) Switch between Storage metrics, Check permissions, and Recycle Bin"),
+            Line::from("  ↑ / ↓ (j/k) Storage metrics, Check permissions, Recycle Bin, and Roles (Permission levels)"),
             Line::from("              Recycle Bin: Space mark, Enter/R restore, / filter, s stage, t type, o/d sort, r refresh"),
+            Line::from("              Roles: n new, Enter/e edit, d delete, x export JSON, i import JSON"),
             Line::from(""),
             Line::from("• Staging & SQLite Transactions (Tab 5 / Global):"),
             Line::from("  A           APPLY all Staging changes and record transaction in SQLite"),
@@ -1898,6 +1920,109 @@ fn draw_confirm_destructive_clone_modal(
     f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
 }
 
+#[allow(clippy::too_many_arguments)]
+fn draw_confirm_destructive_clone_import_modal(
+    f: &mut Frame<'_>,
+    lang: Lang,
+    plan_path: &str,
+    source_url: &str,
+    target_url: &str,
+    total_ops: usize,
+    destructive_count: usize,
+    typed_confirm: &str,
+) {
+    let area = centered_rect(78, 58, f.area());
+    f.render_widget(Clear, area);
+    let src_display = if source_url.trim().is_empty() {
+        "-"
+    } else {
+        source_url
+    };
+    let lines = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            lang.tr(
+                "  ⚠⚠⚠ ADVERTENCIA: PLAN IMPORTADO CON OPERACIONES DESTRUCTIVAS ⚠⚠⚠",
+                "  ⚠⚠⚠ WARNING: IMPORTED PLAN CONTAINS DESTRUCTIVE OPERATIONS ⚠⚠⚠",
+            ),
+            Style::default()
+                .fg(Color::White)
+                .bg(Color::Red)
+                .add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+        Line::from(match lang {
+            Lang::Es => format!("  Fichero:       {}", plan_path),
+            Lang::En => format!("  Plan file:     {}", plan_path),
+        }),
+        Line::from(match lang {
+            Lang::Es => format!("  Sitio ORIGEN:  {}", src_display),
+            Lang::En => format!("  SOURCE Site:   {}", src_display),
+        }),
+        Line::from(Span::styled(
+            match lang {
+                Lang::Es => format!("  Sitio DESTINO: {}", target_url),
+                Lang::En => format!("  TARGET Site:   {}", target_url),
+            },
+            Style::default()
+                .fg(Color::LightRed)
+                .add_modifier(Modifier::BOLD),
+        )),
+        Line::from(match lang {
+            Lang::Es => format!(
+                "  Operaciones:   {} total ({} destructiva(s))",
+                total_ops, destructive_count
+            ),
+            Lang::En => format!(
+                "  Operations:    {} total ({} destructive)",
+                total_ops, destructive_count
+            ),
+        }),
+        Line::from(""),
+        Line::from(Span::styled(
+            lang.tr(
+                "  Las eliminaciones destructivas NO son reversibles mediante Rollback en SQLite.",
+                "  Destructive deletions are NOT reversible via SQLite Rollback.",
+            ),
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(
+                lang.tr(
+                    "  Escribe BORRAR para cargar este plan en Staging: ",
+                    "  Type DELETE to load this plan into Staging: ",
+                ),
+                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("{}█", typed_confirm),
+                Style::default()
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(""),
+        Line::from(Span::styled(
+            lang.tr(
+                "  [Enter] Cargar plan en Staging   [Esc] Cancelar",
+                "  [Enter] Load plan into Staging   [Esc] Cancel",
+            ),
+            Style::default().fg(Color::Gray),
+        )),
+    ];
+    let block = modal_block(
+        lang.tr(
+            " ⚠ CONFIRMAR IMPORTACIÓN DESTRUCTIVA ⚠ ",
+            " ⚠ CONFIRM DESTRUCTIVE IMPORT ⚠ ",
+        ),
+        Color::LightRed,
+    );
+    f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
+}
+
 fn draw_confirm_restore_recycle_bin_modal(
     f: &mut Frame<'_>,
     lang: Lang,
@@ -1980,6 +2105,268 @@ fn draw_confirm_restore_recycle_bin_modal(
             .block(block)
             .wrap(Wrap { trim: false }),
         area,
+    );
+}
+
+fn draw_clone_planning_modal(f: &mut Frame<'_>, app: &App) {
+    use crate::clone_log::PlanPhaseStatus;
+    use crate::models::CloneMode;
+
+    let lang = app.lang;
+    let Some(ref state) = app.clone_plan_state else {
+        return;
+    };
+
+    let area = centered_rect(86, 80, f.area());
+    f.render_widget(Clear, area);
+
+    let is_destructive = state.mode == CloneMode::Destructive || state.destructive_total > 0;
+    let border_color = if is_destructive {
+        Color::LightRed
+    } else {
+        Color::Cyan
+    };
+
+    let title = if state.export_path.is_some() {
+        lang.tr(
+            " Generando y Exportando Plan de Clonado (EN VIVO) ",
+            " Generating & Exporting Clone Plan (LIVE) ",
+        )
+    } else {
+        lang.tr(
+            " Planificando Clonado SharePoint (EN VIVO) ",
+            " Planning SharePoint Clone (LIVE) ",
+        )
+    };
+
+    let outer_block = modal_block(title, border_color);
+    let inner = outer_block.inner(area);
+    f.render_widget(outer_block, area);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(5), // Header summary
+            Constraint::Length(3), // Progress gauge
+            Constraint::Min(6),    // Phase list
+            Constraint::Length(5), // Live recent activity
+            Constraint::Length(3), // Footer note
+        ])
+        .split(inner);
+
+    let mode_badge = match (state.mode, lang) {
+        (CloneMode::Destructive, Lang::Es) => "DESTRUCTIVO",
+        (CloneMode::Destructive, Lang::En) => "DESTRUCTIVE",
+        (CloneMode::Additive, Lang::Es) => "ADITIVO",
+        (CloneMode::Additive, Lang::En) => "ADDITIVE",
+    };
+    let elapsed_txt = crate::clone_log::format_duration_human(state.elapsed_ms());
+    let completed = state.completed_phases();
+    let total = state.phases.len();
+
+    let header_lines = vec![
+        Line::from(vec![
+            Span::styled(
+                lang.tr(" Origen : ", " Source : "),
+                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(&state.source_url, Style::default().fg(Color::Yellow)),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                lang.tr(" Destino: ", " Target : "),
+                Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(&state.target_url, Style::default().fg(Color::White)),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                format!(" [{}]  |  ", mode_badge),
+                Style::default().fg(border_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                match lang {
+                    Lang::Es => format!(
+                        "{} operación(es) encolada(s) ({} destructiva(s))",
+                        state.ops_total, state.destructive_total
+                    ),
+                    Lang::En => format!(
+                        "{} operation(s) queued ({} destructive)",
+                        state.ops_total, state.destructive_total
+                    ),
+                },
+                Style::default().fg(Color::White),
+            ),
+        ]),
+    ];
+    let header_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::DarkGray));
+    f.render_widget(
+        Paragraph::new(header_lines)
+            .block(header_block)
+            .wrap(Wrap { trim: false }),
+        chunks[0],
+    );
+
+    const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    let spinner = SPINNER_FRAMES[app.tick_count % SPINNER_FRAMES.len()];
+
+    let ratio = if total == 0 {
+        0.0
+    } else {
+        (completed as f64 / total as f64).clamp(0.0, 1.0)
+    };
+    let pct = (ratio * 100.0).round() as usize;
+    let gauge_label = match lang {
+        Lang::Es => format!(
+            "{} {}/{} fases completadas ({}%) — ⏱ {}",
+            spinner, completed, total, pct, elapsed_txt
+        ),
+        Lang::En => format!(
+            "{} {}/{} phases completed ({}%) — ⏱ {}",
+            spinner, completed, total, pct, elapsed_txt
+        ),
+    };
+    let gauge = Gauge::default()
+        .block(
+            Block::default()
+                .title(lang.tr(" Progreso de Planificación ", " Planning Progress "))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(Color::DarkGray)),
+        )
+        .gauge_style(
+            Style::default()
+                .fg(border_color)
+                .bg(Color::Black)
+                .add_modifier(Modifier::BOLD),
+        )
+        .ratio(ratio)
+        .label(gauge_label);
+    f.render_widget(gauge, chunks[1]);
+
+    let phase_items: Vec<ListItem<'_>> = state
+        .phases
+        .iter()
+        .enumerate()
+        .map(|(idx, phase)| {
+            let (icon, status_style) = match phase.status {
+                PlanPhaseStatus::Pending => ("•", Style::default().fg(Color::DarkGray)),
+                PlanPhaseStatus::Running => (
+                    spinner,
+                    Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                ),
+                PlanPhaseStatus::Done => (
+                    "✓",
+                    Style::default().fg(Color::LightGreen).add_modifier(Modifier::BOLD),
+                ),
+            };
+            let mut spans = vec![
+                Span::styled(format!(" {} ", icon), status_style),
+                Span::styled(
+                    format!("{}. {} ", idx + 1, phase.label(lang)),
+                    if phase.status == PlanPhaseStatus::Pending {
+                        Style::default().fg(Color::Gray)
+                    } else {
+                        Style::default().fg(Color::White).add_modifier(Modifier::BOLD)
+                    },
+                ),
+            ];
+            if let Some(ms) = phase.duration_ms {
+                spans.push(Span::styled(
+                    format!(
+                        "[+{} ops, {}]",
+                        phase.ops_added,
+                        crate::clone_log::format_duration_human(ms)
+                    ),
+                    Style::default().fg(Color::Cyan),
+                ));
+            } else if phase.status == PlanPhaseStatus::Running && phase.ops_added > 0 {
+                spans.push(Span::styled(
+                    format!("[+{} ops]", phase.ops_added),
+                    Style::default().fg(Color::Yellow),
+                ));
+            }
+            if let Some(ref detail) = phase.detail {
+                spans.push(Span::styled(
+                    format!(" — {}", detail),
+                    Style::default().fg(Color::Gray),
+                ));
+            }
+            ListItem::new(Line::from(spans))
+        })
+        .collect();
+
+    let phases_list = List::new(phase_items).block(
+        Block::default()
+            .title(lang.tr(" Fases de Análisis ", " Analysis Phases "))
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(Color::DarkGray)),
+    );
+    f.render_widget(phases_list, chunks[2]);
+
+    let activity_lines: Vec<Line<'_>> = if state.recent_activity.is_empty() {
+        vec![Line::from(Span::styled(
+            lang.tr(
+                " Iniciando análisis de solo lectura...",
+                " Starting read-only analysis...",
+            ),
+            Style::default().fg(Color::Gray),
+        ))]
+    } else {
+        state
+            .recent_activity
+            .iter()
+            .rev()
+            .take(3)
+            .rev()
+            .map(|msg| Line::from(Span::styled(format!(" {}", msg), Style::default().fg(Color::Gray))))
+            .collect()
+    };
+    let activity_block = Block::default()
+        .title(lang.tr(" Actividad en Vivo ", " Live Activity "))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::DarkGray));
+    f.render_widget(
+        Paragraph::new(activity_lines)
+            .block(activity_block)
+            .wrap(Wrap { trim: false }),
+        chunks[3],
+    );
+
+    let footer_text = if let Some(ref exp) = state.export_path {
+        match lang {
+            Lang::Es => format!(
+                " Modo solo lectura: analizando sitios para exportar '{}' (sin cambios en SharePoint) | Ctrl+C cancelar",
+                exp
+            ),
+            Lang::En => format!(
+                " Read-only mode: analyzing sites to export '{}' (no changes applied yet) | Ctrl+C cancel",
+                exp
+            ),
+        }
+    } else {
+        lang.tr(
+            " Modo solo lectura: generando plan para Staging (no se aplican cambios aún) | Ctrl+C cancelar",
+            " Read-only mode: building Staging plan (no changes applied yet) | Ctrl+C cancel",
+        )
+        .to_string()
+    };
+    let footer_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::DarkGray));
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            footer_text,
+            Style::default().fg(Color::Gray),
+        )))
+        .block(footer_block),
+        chunks[4],
     );
 }
 

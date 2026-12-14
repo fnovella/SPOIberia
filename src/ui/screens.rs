@@ -1033,6 +1033,21 @@ fn draw_tab_clone_site(f: &mut Frame<'_>, app: &App, area: Rect) {
             "Generate Clone Plan in Staging Queue (review and Apply with 'A')",
         )),
     ]));
+    lines.push(Line::from(vec![
+        Span::styled(
+            "  [e] ",
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(lang.tr("Exportar Plan JSON   ", "Export Plan JSON   ")),
+        Span::styled(
+            "  [i] ",
+            Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(lang.tr(
+            "Importar Plan JSON a Staging (validado contra el sitio destino)",
+            "Import Plan JSON to Staging (validated against target site)",
+        )),
+    ]));
 
     let block = pane_block(
         lang.tr(

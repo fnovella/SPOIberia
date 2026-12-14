@@ -4,10 +4,12 @@ description: >-
   Use this skill whenever managing, auditing, or automating SharePoint Online
   (Microsoft 365) with the `spoiberia` CLI: site discovery, storage metrics,
   user effective permissions, recycle bin inspection/restore, groups and
-  members, document libraries, multi-level folder permissions and inheritance,
-  CSV/JSON permission matrices, additive or destructive site cloning,
-  SharePoint offline sync and OneDrive shortcut controls, or SQLite transaction
-  rollbacks (`tx revert`).
+  members, document libraries and root-library permissions, multi-level folder
+  permissions and inheritance, CSV/JSON permission matrices, additive or
+  destructive site cloning (including JSON clone plan export/import), custom
+  permission levels (`roles`), SharePoint offline sync, OneDrive shortcut
+  controls, `MembersCanShare` (`sharing`), or SQLite transaction rollbacks
+  (`tx revert`).
 ---
 
 # SPOIberia Agent Runbook (`spoiberia`)
@@ -33,7 +35,7 @@ description: >-
    2. **Inspecciona el estado actual** antes de planificar cambios (`sites check`, `libraries list`, `groups list`, `folders roles`, `folders permissions`, `sync status`).
    3. **Previsualiza siempre con `--dry-run --json`** y revisa las operaciones planificadas.
    4. **Pide confirmación explícita al usuario** antes de ejecutar operaciones de alto impacto o no reversibles:
-      - `clone --mode destructive --confirm-destructive`
+      - `clone --mode destructive --confirm-destructive` (o `clone --from-plan <fichero> --confirm-destructive` si el plan incluye operaciones destructivas)
       - `folders grant` sin `--copy-parent-roles` o con `--clear-subscopes`
       - `folders reset-inheritance`
       - `matrix apply`
@@ -126,10 +128,15 @@ spoiberia sites restore-recycle-bin --site "<URL>" --id "<GUID_1>" --id "<GUID_2
 ```
 
 ### 7. Clonado de sitios
+Consulta el esquema completo de `clone-plan.json` y sus validaciones de seguridad en [references/clone-plan-schema.md](./references/clone-plan-schema.md).
 ```bash
 spoiberia clone --source-site "<ORIGEN>" --target-site "<DESTINO>" --dry-run --json --non-interactive
 spoiberia clone --source-site "<ORIGEN>" --target-site "<DESTINO>" \
   --note "<motivo>" --log-file ./clone-audit.log --json --non-interactive
+spoiberia clone --source-site "<ORIGEN>" --target-site "<DESTINO>" \
+  --export-plan ./clone-plan.json --json --non-interactive
+spoiberia clone --from-plan ./clone-plan.json --target-site "<DESTINO>" \
+  --dry-run --json --non-interactive
 ```
 Revisa en el JSON devuelto `total_duration_ms` y los campos `verified` y `verification_detail` de cada operación en `operations`.
 

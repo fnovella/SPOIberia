@@ -4,7 +4,7 @@ use crate::app::{
     SyncMenuScope, TextInputKind, WorkspaceTab, STANDARD_ROLES,
 };
 use crate::i18n::Lang;
-use crate::models::{analyze_permission_change_impact, StagingOp};
+use crate::models::{analyze_permission_change_impact, CloneMode, StagingOp};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::HashSet;
 
@@ -672,6 +672,66 @@ fn handle_tab_clone_keys(app: &mut App, key: KeyEvent) {
         }
         KeyCode::Char('L') if app.clone_exec.is_some() => {
             app.modal = Modal::CloneExecutionLog;
+        }
+        KeyCode::Char('e') => {
+            let has_staged_plan = !app.staging.is_empty()
+                && (app.last_staging_source.starts_with("SITE_CLONE:")
+                    || app.last_staging_source.starts_with("CLONE_PLAN:")
+                    || app.clone_source_url.trim().is_empty());
+            if app.clone_source_url.trim().is_empty() && !has_staged_plan {
+                app.status_toast = Some((
+                    app.lang
+                        .tr(
+                            "Indica primero la URL del sitio Origen ('s') o ten operaciones en Staging",
+                            "Enter the Source site URL ('s') first or have operations in Staging",
+                        )
+                        .to_string(),
+                    true,
+                ));
+                return;
+            }
+            let default_name = format!(
+                "exported-clone-plan-{}.json",
+                chrono::Local::now().format("%Y%m%d-%H%M%S")
+            );
+            app.modal = Modal::TextInput {
+                title: app
+                    .lang
+                    .tr(
+                        "Exportar Plan de Clonado (.json)",
+                        "Export Clone Plan (.json)",
+                    )
+                    .to_string(),
+                prompt: app
+                    .lang
+                    .tr(
+                        "Ruta del fichero JSON donde guardar el plan de clonado completo:",
+                        "JSON file path to save the full clone plan:",
+                    )
+                    .to_string(),
+                value: default_name,
+                kind: TextInputKind::ExportClonePlanPath,
+            };
+        }
+        KeyCode::Char('i') => {
+            app.modal = Modal::TextInput {
+                title: app
+                    .lang
+                    .tr(
+                        "Importar Plan de Clonado (.json)",
+                        "Import Clone Plan (.json)",
+                    )
+                    .to_string(),
+                prompt: app
+                    .lang
+                    .tr(
+                        "Ruta del fichero clone-plan.json a validar y cargar en Staging:",
+                        "Path to the clone-plan.json file to validate and load into Staging:",
+                    )
+                    .to_string(),
+                value: String::new(),
+                kind: TextInputKind::ImportClonePlanPath,
+            };
         }
         _ => {}
     }
@@ -2303,6 +2363,64 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             }
             _ => {}
         },
+        Modal::ConfirmDestructiveCloneImport {
+            plan_path,
+            ops,
+            destructive_count,
+            typed_confirm,
+            ..
+        } => match key.code {
+            KeyCode::Esc => app.modal = Modal::None,
+            KeyCode::Backspace => {
+                typed_confirm.pop();
+            }
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                typed_confirm.push(c);
+            }
+            KeyCode::Enter => {
+                let confirmed = typed_confirm.trim().eq_ignore_ascii_case("BORRAR")
+                    || typed_confirm.trim().eq_ignore_ascii_case("DELETE");
+                if confirmed {
+                    let count = ops.len();
+                    let d_count = *destructive_count;
+                    let src_tag = format!("CLONE_PLAN:{}", plan_path);
+                    let imported_ops = std::mem::take(ops);
+                    app.modal = Modal::None;
+                    app.staging.ops.extend(imported_ops);
+                    app.last_staging_source = src_tag;
+                    app.tab = WorkspaceTab::StagingAndHistory;
+                    app.focus = PaneFocus::Left;
+                    app.status_toast = Some((
+                        match app.lang {
+                            Lang::Es => format!(
+                                "⚠ Plan destructivo importado en Staging ({} ops, {} destructiva(s)). Revisa y pulsa 'A' para Aplicar.",
+                                count, d_count
+                            ),
+                            Lang::En => format!(
+                                "⚠ Destructive plan imported to Staging ({} ops, {} destructive). Review and press 'A' to Apply.",
+                                count, d_count
+                            ),
+                        },
+                        false,
+                    ));
+                } else {
+                    app.status_toast = Some((
+                        app.lang
+                            .tr(
+                                "Debes escribir exactamente BORRAR para confirmar la importación destructiva",
+                                "You must type DELETE to confirm destructive plan import",
+                            )
+                            .to_string(),
+                        true,
+                    ));
+                }
+            }
+            _ => {}
+        },
         Modal::ConfirmRestoreRecycleBin { items } => {
             if is_cancel_key(key.code) {
                 app.modal = Modal::None;
@@ -2313,6 +2431,7 @@ fn handle_modal_key(app: &mut App, key: KeyEvent) {
             }
         }
         Modal::EditRoleDefinition { .. } => handle_edit_role_definition_modal_key(app, key),
+        Modal::ClonePlanningProgress => {}
         Modal::CloneExecutionLog => {}
     }
 }
@@ -2685,6 +2804,127 @@ fn submit_text_input_modal(app: &mut App, trimmed: String, kind: TextInputKind) 
                                 },
                                 false,
                             ));
+                        }
+                        Err(e) => {
+                            app.status_toast = Some((format!("✗ {}", e), true));
+                        }
+                    }
+                }
+            }
+        }
+        TextInputKind::ExportClonePlanPath => {
+            if !trimmed.is_empty() {
+                let use_staged = !app.staging.is_empty()
+                    && (app.last_staging_source.starts_with("SITE_CLONE:")
+                        || app.last_staging_source.starts_with("CLONE_PLAN:")
+                        || app.clone_source_url.trim().is_empty());
+                if use_staged {
+                    let target_url = app
+                        .current_site
+                        .as_ref()
+                        .map(|s| s.url.clone())
+                        .unwrap_or_default();
+                    let source_url = app
+                        .last_staging_source
+                        .strip_prefix("SITE_CLONE:")
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| app.clone_source_url.trim().to_string());
+                    let mode = if app.staging.has_destructive_ops() || app.clone_destructive {
+                        CloneMode::Destructive
+                    } else {
+                        CloneMode::Additive
+                    };
+                    let plan = crate::clone_plan::ClonePlanFile::from_queue(
+                        source_url,
+                        target_url,
+                        mode,
+                        None,
+                        &app.staging,
+                    );
+                    match crate::clone_plan::export_clone_plan_to_file(
+                        std::path::Path::new(&trimmed),
+                        &plan,
+                    ) {
+                        Ok(path) => {
+                            let total = plan.summary.total_ops;
+                            let destructive = plan.summary.destructive_ops;
+                            let msg = match app.lang {
+                                Lang::Es => {
+                                    if destructive > 0 {
+                                        format!(
+                                            "✓ Plan exportado en '{}' ({} ops, ⚠ {} destructiva(s))",
+                                            path, total, destructive
+                                        )
+                                    } else {
+                                        format!(
+                                            "✓ Plan de clonado exportado en '{}' ({} operaciones)",
+                                            path, total
+                                        )
+                                    }
+                                }
+                                Lang::En => {
+                                    if destructive > 0 {
+                                        format!(
+                                            "✓ Plan exported to '{}' ({} ops, ⚠ {} destructive)",
+                                            path, total, destructive
+                                        )
+                                    } else {
+                                        format!(
+                                            "✓ Clone plan exported to '{}' ({} operation(s))",
+                                            path, total
+                                        )
+                                    }
+                                }
+                            };
+                            app.status_toast = Some((msg, false));
+                        }
+                        Err(e) => {
+                            app.status_toast = Some((format!("✗ {}", e), true));
+                        }
+                    }
+                } else {
+                    app.trigger_export_clone_plan(std::path::PathBuf::from(trimmed));
+                }
+            }
+        }
+        TextInputKind::ImportClonePlanPath => {
+            if !trimmed.is_empty() {
+                if let Some(ref site) = app.current_site {
+                    match crate::clone_plan::load_and_validate_clone_plan(
+                        std::path::Path::new(&trimmed),
+                        Some(&site.url),
+                    ) {
+                        Ok(plan) => {
+                            let destructive_count = plan.summary.destructive_ops;
+                            if destructive_count > 0 || plan.mode == CloneMode::Destructive {
+                                app.modal = Modal::ConfirmDestructiveCloneImport {
+                                    plan_path: trimmed,
+                                    source_url: plan.source_site,
+                                    target_url: plan.target_site,
+                                    ops: plan.ops,
+                                    destructive_count,
+                                    typed_confirm: String::new(),
+                                };
+                            } else {
+                                let count = plan.ops.len();
+                                app.staging.ops.extend(plan.ops);
+                                app.last_staging_source = format!("CLONE_PLAN:{}", trimmed);
+                                app.tab = WorkspaceTab::StagingAndHistory;
+                                app.focus = PaneFocus::Left;
+                                app.status_toast = Some((
+                                    match app.lang {
+                                        Lang::Es => format!(
+                                            "✓ Plan importado en Staging ({} operaciones). Revisa y pulsa 'A' para Aplicar.",
+                                            count
+                                        ),
+                                        Lang::En => format!(
+                                            "✓ Clone plan imported to Staging ({} operation(s)). Review and press 'A' to Apply.",
+                                            count
+                                        ),
+                                    },
+                                    false,
+                                ));
+                            }
                         }
                         Err(e) => {
                             app.status_toast = Some((format!("✗ {}", e), true));

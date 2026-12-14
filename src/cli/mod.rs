@@ -139,7 +139,7 @@ pub enum Commands {
         action: TxCommand,
     },
 
-    /// Gestión de bibliotecas de documentos del sitio
+    /// Gestión de bibliotecas de documentos del sitio y permisos únicos a nivel de biblioteca raíz
     Libraries {
         #[command(subcommand)]
         action: LibrariesCommand,
@@ -157,15 +157,15 @@ pub enum Commands {
         action: MatrixCommand,
     },
 
-    /// Clonar completamente un sitio SharePoint Origen en un sitio Destino (grupos, niveles de permiso, datos server-side, permisos y verificación)
+    /// Clonar completamente un sitio SharePoint Origen en un sitio Destino (grupos, niveles de permiso, datos server-side, permisos, planes JSON y verificación)
     Clone {
-        /// URL del sitio SharePoint Origen
+        /// URL del sitio SharePoint Origen (obligatorio salvo que se use `--from-plan`)
         #[arg(long = "source-site")]
-        source_site: String,
+        source_site: Option<String>,
 
-        /// URL del sitio SharePoint Destino
+        /// URL del sitio SharePoint Destino (obligatorio al planificar; con `--from-plan` valida que coincida)
         #[arg(long = "target-site")]
-        target_site: String,
+        target_site: Option<String>,
 
         /// Bibliotecas a clonar separadas por coma (o "all" para todas)
         #[arg(long = "libraries", default_value = "all")]
@@ -195,7 +195,7 @@ pub enum Commands {
         #[arg(long = "mode", value_enum, default_value_t = CloneModeArg::Additive)]
         mode: CloneModeArg,
 
-        /// Confirmación explícita requerida para ejecutar `--mode destructive` sin `--dry-run`
+        /// Confirmación explícita requerida para ejecutar `--mode destructive` o un `--from-plan` con operaciones destructivas sin `--dry-run`
         #[arg(long = "confirm-destructive")]
         confirm_destructive: bool,
 
@@ -210,6 +210,14 @@ pub enum Commands {
         /// Exportar el log detallado de ejecución y verificación en destino a un fichero `.log`
         #[arg(long = "log-file")]
         log_file: Option<PathBuf>,
+
+        /// Exportar el plan completo de clonado a un fichero `.json` sin ejecutar cambios en SharePoint
+        #[arg(long = "export-plan")]
+        export_plan: Option<PathBuf>,
+
+        /// Importar y ejecutar un plan de clonado `.json` validando `target_site`, URLs, rutas y GUIDs
+        #[arg(long = "from-plan")]
+        from_plan: Option<PathBuf>,
     },
 
     /// Consultar, activar o desactivar la sincronización offline (OneDrive Sync / Accesos directos)
@@ -2248,62 +2256,144 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
             note,
             dry_run,
             log_file,
+            export_plan,
+            from_plan,
         } => {
-            if *mode == CloneModeArg::Destructive {
-                if !*dry_run && !*confirm_destructive {
-                    anyhow::bail!(
-                        "⚠ MODO DESTRUCTIVO: esta operación ELIMINARÁ bibliotecas, carpetas, archivos, grupos y usuarios existentes en '{}' antes de clonar (no reversible por Rollback). Revisa primero el plan con `--dry-run` y añade `--confirm-destructive` para ejecutarlo.",
+            if export_plan.is_some() && from_plan.is_some() {
+                anyhow::bail!("No puedes combinar `--export-plan` y `--from-plan` en el mismo comando.");
+            }
+
+            let (q, resolved_source, resolved_target, src_tag, resolved_note) = if let Some(plan_path) = from_plan {
+                let plan = crate::clone_plan::load_and_validate_clone_plan(
+                    plan_path,
+                    target_site.as_deref(),
+                )?;
+                let destructive_count = plan.summary.destructive_ops;
+                let is_destructive = destructive_count > 0 || plan.mode == CloneMode::Destructive;
+                if is_destructive {
+                    if !*dry_run && !*confirm_destructive {
+                        anyhow::bail!(
+                            "⚠ MODO DESTRUCTIVO EN PLAN IMPORTADO: el plan '{}' contiene {} operación(es) destructiva(s) sobre '{}' (no reversible por Rollback). Revisa primero con `--dry-run` y añade `--confirm-destructive` para ejecutarlo.",
+                            plan_path.display(),
+                            destructive_count,
+                            plan.target_site
+                        );
+                    }
+                    eprintln!(
+                        "⚠ ADVERTENCIA [PLAN DESTRUCTIVO]: El plan '{}' incluye {} operación(es) destructiva(s) sobre '{}'.",
+                        plan_path.display(),
+                        destructive_count,
+                        plan.target_site
+                    );
+                }
+                let src = plan.source_site.clone();
+                let tgt = plan.target_site.clone();
+                let plan_note = note.clone().or_else(|| plan.note.clone());
+                let tag = format!("CLONE_PLAN:{}", plan_path.display());
+                (plan.into_queue(), src, tgt, tag, plan_note)
+            } else {
+                let source_site = source_site
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| anyhow::anyhow!("Debes indicar `--source-site <URL>` (o usar `--from-plan <FICHERO>`)."))?
+                    .to_string();
+                let target_site = target_site
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| anyhow::anyhow!("Debes indicar `--target-site <URL>` (o usar `--from-plan <FICHERO>`)."))?
+                    .to_string();
+
+                if *mode == CloneModeArg::Destructive {
+                    if !*dry_run && export_plan.is_none() && !*confirm_destructive {
+                        anyhow::bail!(
+                            "⚠ MODO DESTRUCTIVO: esta operación ELIMINARÁ bibliotecas, carpetas, archivos, grupos y usuarios existentes en '{}' antes de clonar (no reversible por Rollback). Revisa primero el plan con `--dry-run` y añade `--confirm-destructive` para ejecutarlo.",
+                            target_site
+                        );
+                    }
+                    eprintln!(
+                        "⚠ ADVERTENCIA [MODO DESTRUCTIVO]: Se eliminarán bibliotecas, carpetas, archivos, grupos y usuarios existentes en '{}' antes de clonar.",
                         target_site
                     );
                 }
-                eprintln!(
-                    "⚠ ADVERTENCIA [MODO DESTRUCTIVO]: Se eliminarán bibliotecas, carpetas, archivos, grupos y usuarios existentes en '{}' antes de clonar.",
-                    target_site
-                );
-            }
 
-            let libs_filter = if libraries.trim().eq_ignore_ascii_case("all") {
-                None
-            } else {
-                Some(
-                    libraries
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect(),
-                )
+                let libs_filter = if libraries.trim().eq_ignore_ascii_case("all") {
+                    None
+                } else {
+                    Some(
+                        libraries
+                            .split(',')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect(),
+                    )
+                };
+
+                let cfg = CloneConfig {
+                    source_site_url: source_site.clone(),
+                    target_site_url: target_site.clone(),
+                    libraries_filter: libs_filter,
+                    target_base_folder: target_base_folder.clone(),
+                    include_groups: !skip_groups,
+                    include_files: !skip_files,
+                    include_unique_permissions: !skip_unique_permissions,
+                    overwrite: *overwrite,
+                    note: note.clone(),
+                    mode: match mode {
+                        CloneModeArg::Additive => CloneMode::Additive,
+                        CloneModeArg::Destructive => CloneMode::Destructive,
+                    },
+                    current_actor_upn: Some(actor_upn.clone()),
+                };
+
+                let cloner = SiteClonerEngine::new(spo.clone());
+                let q = cloner.plan_clone(&cfg).await?;
+
+                if let Some(export_path) = export_plan {
+                    let plan = crate::clone_plan::ClonePlanFile::from_queue(
+                        source_site.clone(),
+                        target_site.clone(),
+                        cfg.mode,
+                        note.clone(),
+                        &q,
+                    );
+                    let saved_path = crate::clone_plan::export_clone_plan_to_file(export_path, &plan)?;
+                    print_output(&plan, format, || {
+                        println!(
+                            "✓ Plan de clonado exportado en '{}' ({} operaciones: {} grupos, {} roles, {} bibliotecas, {} carpetas/archivos, {} permisos, {} ajustes)",
+                            saved_path,
+                            plan.summary.total_ops,
+                            plan.summary.groups,
+                            plan.summary.roles,
+                            plan.summary.libraries,
+                            plan.summary.folders_and_files,
+                            plan.summary.folder_permissions,
+                            plan.summary.settings
+                        );
+                        if plan.summary.destructive_ops > 0 {
+                            println!(
+                                "⚠ El plan contiene {} operación(es) destructiva(s) (requerirá `--confirm-destructive` al ejecutar con `--from-plan`).",
+                                plan.summary.destructive_ops
+                            );
+                        }
+                    })?;
+                    return Ok(());
+                }
+
+                let tag = format!("SITE_CLONE:{}", source_site);
+                (q, source_site, target_site, tag, note.clone())
             };
-
-            let cfg = CloneConfig {
-                source_site_url: source_site.clone(),
-                target_site_url: target_site.clone(),
-                libraries_filter: libs_filter,
-                target_base_folder: target_base_folder.clone(),
-                include_groups: !skip_groups,
-                include_files: !skip_files,
-                include_unique_permissions: !skip_unique_permissions,
-                overwrite: *overwrite,
-                note: note.clone(),
-                mode: match mode {
-                    CloneModeArg::Additive => CloneMode::Additive,
-                    CloneModeArg::Destructive => CloneMode::Destructive,
-                },
-                current_actor_upn: Some(actor_upn.clone()),
-            };
-
-            let cloner = SiteClonerEngine::new(spo.clone());
-            let q = cloner.plan_clone(&cfg).await?;
-            let src_tag = format!("SITE_CLONE:{}", source_site);
 
             if *dry_run {
                 let report = executor
                     .apply_queue_with_progress(
                         &q,
                         &actor_upn,
-                        target_site,
-                        target_site,
+                        &resolved_target,
+                        &resolved_target,
                         &src_tag,
-                        note.as_deref(),
+                        resolved_note.as_deref(),
                         true,
                         false,
                         lang,
@@ -2313,11 +2403,11 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                 print_execution_report(&report, format)?;
             } else {
                 let exec_state = std::sync::Mutex::new(CloneExecutionState::new(
-                    source_site.clone(),
-                    target_site.clone(),
-                    target_site.clone(),
+                    resolved_source.clone(),
+                    resolved_target.clone(),
+                    resolved_target.clone(),
                     actor_upn.clone(),
-                    note.clone(),
+                    resolved_note.clone(),
                     &q.ops,
                     lang,
                 ));
@@ -2372,10 +2462,10 @@ pub async fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<()> {
                     .apply_queue_with_progress(
                         &q,
                         &actor_upn,
-                        target_site,
-                        target_site,
+                        &resolved_target,
+                        &resolved_target,
                         &src_tag,
-                        note.as_deref(),
+                        resolved_note.as_deref(),
                         false,
                         true,
                         lang,
@@ -3000,6 +3090,102 @@ mod tests {
                 assert_eq!(
                     log_file.as_deref(),
                     Some(std::path::Path::new("/tmp/clone-run.log"))
+                );
+            }
+            other => panic!("unexpected parsed command: {:?}", other),
+        }
+
+        let export_plan = Cli::try_parse_from([
+            "spoiberia",
+            "clone",
+            "--source-site",
+            "https://contoso.sharepoint.com/sites/Src",
+            "--target-site",
+            "https://contoso.sharepoint.com/sites/Tgt",
+            "--mode",
+            "destructive",
+            "--export-plan",
+            "/tmp/plan.json",
+        ])
+        .unwrap();
+        match export_plan.command {
+            Some(Commands::Clone {
+                export_plan,
+                from_plan,
+                mode,
+                ..
+            }) => {
+                assert_eq!(
+                    export_plan.as_deref(),
+                    Some(std::path::Path::new("/tmp/plan.json"))
+                );
+                assert!(from_plan.is_none());
+                assert_eq!(mode, CloneModeArg::Destructive);
+            }
+            other => panic!("unexpected parsed command: {:?}", other),
+        }
+
+        let from_plan_no_target = Cli::try_parse_from([
+            "spoiberia",
+            "clone",
+            "--from-plan",
+            "/tmp/plan.json",
+            "--dry-run",
+        ])
+        .unwrap();
+        match from_plan_no_target.command {
+            Some(Commands::Clone {
+                source_site,
+                target_site,
+                from_plan,
+                dry_run,
+                confirm_destructive,
+                ..
+            }) => {
+                assert!(source_site.is_none());
+                assert!(target_site.is_none());
+                assert_eq!(
+                    from_plan.as_deref(),
+                    Some(std::path::Path::new("/tmp/plan.json"))
+                );
+                assert!(dry_run);
+                assert!(!confirm_destructive);
+            }
+            other => panic!("unexpected parsed command: {:?}", other),
+        }
+
+        let from_plan_with_target = Cli::try_parse_from([
+            "spoiberia",
+            "clone",
+            "--from-plan",
+            "/tmp/plan.json",
+            "--target-site",
+            "https://contoso.sharepoint.com/sites/Tgt",
+            "--confirm-destructive",
+            "--log-file",
+            "/tmp/from-plan.log",
+        ])
+        .unwrap();
+        match from_plan_with_target.command {
+            Some(Commands::Clone {
+                target_site,
+                from_plan,
+                confirm_destructive,
+                log_file,
+                ..
+            }) => {
+                assert_eq!(
+                    target_site.as_deref(),
+                    Some("https://contoso.sharepoint.com/sites/Tgt")
+                );
+                assert_eq!(
+                    from_plan.as_deref(),
+                    Some(std::path::Path::new("/tmp/plan.json"))
+                );
+                assert!(confirm_destructive);
+                assert_eq!(
+                    log_file.as_deref(),
+                    Some(std::path::Path::new("/tmp/from-plan.log"))
                 );
             }
             other => panic!("unexpected parsed command: {:?}", other),

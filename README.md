@@ -33,7 +33,8 @@ Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Int
   1. Mapeo automático bilingüe ES/EN de grupos estándar (`Owners`/`Propietarios`, `Members`/`Integrantes`/`Miembros`, `Visitors`/`Visitantes`), clonado de niveles de permiso personalizados faltantes (`RoleDefinitions`, reversible en SQLite), sincronización de miembros y *Site Collection Administrators*, y creación de grupos personalizados con sus miembros y roles de sitio.
   2. Creación de bibliotecas de documentos faltantes y **copia Server-Side (`SP.MoveCopyUtil`)** de todas las carpetas y archivos conservando su historial de versiones sin descargar datos por la máquina local.
   3. Replicación *top-down* de los **permisos únicos (herencia rota)** a nivel de carpeta (y a nivel de biblioteca `SP.List` en modo destructivo) hacia los grupos y usuarios equivalentes del destino, con resolución entre idiomas de niveles integrados (*Vista restringida*/*Restricted View*, *Solo ver*/*View Only*, etc.).
-  4. **Log de ejecución en vivo, verificación post-paso en destino, tiempo total y exportación `.log`**: comprueba automáticamente cada paso en destino e incluye la duración total (`Duración Total` / `total_duration_ms`) en el modal TUI (accesible con `L` y exportable con `e`), resumen final, salida CLI y `--log-file`.
+  4. **Planificación visual en vivo y Exportación/Importación de Plan JSON (`clone-plan.json`)**: tanto al planificar (`Enter`) como al exportar (`e`) en la pestaña 3 de la TUI se muestra un monitor en vivo por fases con barra de progreso, contador de operaciones y actividad reciente. Además puedes exportar el plan completo a JSON (`--export-plan` / `e`) e importarlo posteriormente (`--from-plan` / `i`) con validación estricta de `target_site`, rutas, GUIDs y doble confirmación si contiene operaciones destructivas.
+  5. **Log de ejecución en vivo, verificación post-paso en destino, tiempo total y exportación `.log`**: comprueba automáticamente cada paso en destino e incluye la duración total (`Duración Total` / `total_duration_ms`) en el modal TUI (accesible con `L` y exportable con `e`), resumen final, salida CLI y `--log-file`.
 
 ### Control de Sincronización SharePoint, Accesos Directos a OneDrive y Compartir por Miembros
 - Gestión separada en menús TUI (`o` / `O`) y CLI (`spoiberia sync` / `spoiberia sharing`):
@@ -72,7 +73,7 @@ spoiberia
 - **Selector de Sitios**: `↑`/`↓` (Navegar), `Enter` (Abrir sitio), `/` (Filtrar local), `s` (Buscar en el tenant), `u` (Abrir URL manual), `c` (Fijar como sitio Origen para Clonado).
 - **Pestaña 1 (Grupos y Usuarios)**: `Tab`/`←`/`→` (Cambiar panel), `a` (Buscar usuario en directorio M365 y asignar al grupo o a `[SCA]`), `d` (Remover usuario del grupo o de `[SCA]`), `g` (Crear grupo), `p` (Editar niveles de permiso del grupo en el sitio).
 - **Pestaña 2 (Bibliotecas y Carpetas)**: `Enter` (Entrar en carpeta / subir si `..`), `Backspace`/`u` (Subir nivel), `o` (Menú Sync SharePoint / Accesos OneDrive en biblioteca seleccionada), `O` (Menú en sitio y todas sus bibliotecas, incluyendo `MembersCanShare`), `n` (Nueva carpeta en nivel actual), `b` (Nueva biblioteca), `p`/`d` (Gestionar permisos de carpeta o de biblioteca raíz si el foco está en Bibliotecas: tabla de grupos, `←`/`→` cambiar nivel, `a` añadir grupo, `d` quitar grupo), `P` (Permisos avanzados de herencia en carpeta o biblioteca raíz), `x` (Restaurar herencia del padre / sitio en biblioteca raíz), `i` (Importar matriz CSV/JSON), `e` (Exportar matriz CSV/JSON).
-- **Pestaña 3 (Clonar Sitio)**: `Espacio` (Marcar/desmarcar opciones), `s` (URL Sitio Origen), `Enter` (Generar plan de clonado en Staging), `L` (Abrir log de ejecución y verificación; `f` auto-scroll, `e` exportar `.log`).
+- **Pestaña 3 (Clonar Sitio)**: `Espacio` (Marcar/desmarcar opciones), `s` (URL Sitio Origen), `Enter` (Planificar con progreso en vivo en Staging), `e` (Exportar plan completo a `.json` con progreso en vivo), `i` (Importar plan `.json` validado a Staging), `L` (Abrir log de ejecución y verificación; `f` auto-scroll, `e` exportar `.log`).
 - **Pestaña 4 (Otros)**: `↑`/`↓` (Cambiar entre *Métrica de almacenamiento*, *Comprobar permisos de usuario*, *Papelera de reciclaje* y *Niveles de permiso (Roles)*), `Enter` (Entrar en biblioteca/carpeta, elegir usuario, restaurar en papelera o editar rol), `Backspace` (Subir nivel), `u` (Buscar usuario), `s` (Cambiar ámbito o etapa), `t` (Filtrar carpetas/ficheros), `/` (Filtrar texto), `o`/`d` (Ordenar papelera por fecha/nombre/tamaño/ubicación y sentido), `Espacio` (Marcar en papelera / alternar permiso en editor de rol), `n`/`e`/`d`/`x`/`i` (Nuevo/Editar/Eliminar/Exportar JSON/Importar JSON en Roles), `R` (Restaurar), `r` (Actualizar/recomprobar).
 - **Pestaña 5 (Staging e Historial SQLite)**: `A` (Aplicar cola Staging), `R` (**Revertir transacción completa**), `r` (**Revertir operación individual**), `d` (Descartar ítem de Staging), `X` (Vaciar Staging), `L` (Reabrir último log de ejecución de clonado).
 
@@ -207,6 +208,17 @@ spoiberia clone \
   --mode destructive \
   --dry-run --json
 
+# Exportar e importar un plan completo de clonado en JSON (con validación estricta de destino y protección destructiva)
+spoiberia clone \
+  --source-site "https://contoso.sharepoint.com/sites/PlantillaObra" \
+  --target-site "https://contoso.sharepoint.com/sites/NuevaObra" \
+  --export-plan ./clone-plan.json --json
+
+spoiberia clone \
+  --from-plan ./clone-plan.json \
+  --target-site "https://contoso.sharepoint.com/sites/NuevaObra" \
+  --dry-run --json
+
 # 8. Control de Sincronización SharePoint y Accesos Directos a OneDrive
 spoiberia sync status \
   --site "https://contoso.sharepoint.com/sites/MiSitio" \
@@ -290,9 +302,63 @@ spoiberia roles import \
 
 ---
 
+### Formato del Plan de Clonado JSON (`clone-plan.json`)
+
+El plan exportado (`--export-plan` en CLI o `e` en TUI) guarda la lista ordenada y auditable de operaciones (`StagingOp`) que se ejecutarán en el sitio destino. Ejemplo completo en [`examples/sample-clone-plan.json`](examples/sample-clone-plan.json) y referencia exhaustiva de las 28 variantes `op_type` en [`.agents/skills/spoiberia/references/clone-plan-schema.md`](.agents/skills/spoiberia/references/clone-plan-schema.md).
+
+```json
+{
+  "version": 1,
+  "generated_at": "2026-12-14T12:00:00Z",
+  "source_site": "https://contoso.sharepoint.com/sites/PlantillaObra",
+  "target_site": "https://contoso.sharepoint.com/sites/NuevaObra",
+  "mode": "Additive",
+  "note": "Clonado de plantilla estándar de obra",
+  "summary": {
+    "total_ops": 2,
+    "destructive_ops": 0,
+    "groups": 1,
+    "roles": 0,
+    "libraries": 0,
+    "folders_and_files": 1,
+    "folder_permissions": 0,
+    "settings": 0
+  },
+  "ops": [
+    {
+      "op_type": "CreateGroup",
+      "params": {
+        "site_url": "https://contoso.sharepoint.com/sites/NuevaObra",
+        "group_title": "SPO_Jefes_Obra",
+        "description": "Responsables técnicos de obra"
+      }
+    },
+    {
+      "op_type": "ServerSideCopy",
+      "params": {
+        "source_site_url": "https://contoso.sharepoint.com/sites/PlantillaObra",
+        "target_site_url": "https://contoso.sharepoint.com/sites/NuevaObra",
+        "source_server_relative_url": "/sites/PlantillaObra/Planos/01_Vigentes",
+        "target_folder_server_relative_url": "/sites/NuevaObra/Planos",
+        "is_folder": true,
+        "overwrite": false
+      }
+    }
+  ]
+}
+```
+
+- **Campos principales**: `version` (`1`), `generated_at` (RFC3339 UTC), `source_site`, `target_site`, `mode` (`"Additive"` o `"Destructive"`), `note` (opcional), `summary` (contadores por categoría) y `ops` (array de objetos `{ "op_type": "<Variante>", "params": { ... } }`).
+- **Validaciones de seguridad al importar (`--from-plan` / `i`)**:
+  - Comprueba `version == 1` y valida todas las URLs (`https://*.sharepoint.com...` sin credenciales ni puertos), rutas relativas (sin `..` ni bytes NUL) y GUIDs (`library_id`).
+  - Exige coincidencia canónica estricta entre `plan.target_site`, `--target-site` (o el sitio activo en TUI) y el `site_url` de **cada operación** en `ops`.
+  - Recalcula `summary` a partir de `ops` al cargar el fichero: si existen operaciones destructivas (`DeleteLibrary`, `DeleteFolder`, `DeleteFile`, `DeleteGroup`, `DeleteRoleDefinition`) o `mode == "Destructive"`, exige `--confirm-destructive` en CLI (salvo `--dry-run`) o escribir `BORRAR`/`DELETE` en TUI.
+
+---
+
 ## Skill para Agentes Autónomos
 
-El repositorio incluye una skill operativa lista para agentes en `.agents/skills/spoiberia/SKILL.md` (con el esquema detallado de matrices CSV/JSON en `.agents/skills/spoiberia/references/matrix-schemas.md`).
+El repositorio incluye una skill operativa lista para agentes en `.agents/skills/spoiberia/SKILL.md` (con el esquema detallado de matrices CSV/JSON en `.agents/skills/spoiberia/references/matrix-schemas.md` y el del plan de clonado JSON en `.agents/skills/spoiberia/references/clone-plan-schema.md`).
 
 Si deseas que esté disponible globalmente fuera de este repositorio, puedes enlazar o copiar `.agents/skills/spoiberia` a `~/.gemini/config/skills/spoiberia`.
 

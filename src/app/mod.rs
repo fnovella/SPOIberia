@@ -157,6 +157,14 @@ pub enum Modal {
         target_url: String,
         typed_confirm: String,
     },
+    ConfirmDestructiveCloneImport {
+        plan_path: String,
+        source_url: String,
+        target_url: String,
+        ops: Vec<StagingOp>,
+        destructive_count: usize,
+        typed_confirm: String,
+    },
     CheckUserPermissionsPicker {
         query: String,
         results: Vec<DirectoryUser>,
@@ -178,6 +186,7 @@ pub enum Modal {
         cursor: usize,
         editing_field: Option<RoleEditField>,
     },
+    ClonePlanningProgress,
     CloneExecutionLog,
 }
 
@@ -223,6 +232,8 @@ pub enum TextInputKind {
     ExportCloneLogPath,
     ExportRoleDefinitions,
     ImportRoleDefinitions,
+    ExportClonePlanPath,
+    ImportClonePlanPath,
 }
 
 pub const STANDARD_ROLES: &[&str] = &["Read", "Contribute", "Edit", "Full Control"];
@@ -274,9 +285,15 @@ pub enum AsyncEvent {
         count: usize,
         path: String,
     },
+    ClonePlanProgress(crate::clone_log::ClonePlanProgressEvent),
     ClonePlanned {
         queue_ops: Vec<StagingOp>,
         source_url: String,
+    },
+    ClonePlanExported {
+        path: String,
+        total_ops: usize,
+        destructive_ops: usize,
     },
     StagingApplied {
         report: ExecutionReport,
@@ -328,6 +345,7 @@ pub struct App {
     pub rx_receiver: UnboundedReceiver<AsyncEvent>,
 
     pub busy_message: Option<String>,
+    pub clone_plan_state: Option<crate::clone_log::ClonePlanningState>,
     pub status_toast: Option<(String, bool)>, // (message, is_error)
 
     // Auth state
@@ -467,6 +485,7 @@ impl App {
             tx_sender,
             rx_receiver,
             busy_message: None,
+            clone_plan_state: None,
             status_toast: None,
             user_upn: upn,
             user_display_name: disp,
@@ -1726,11 +1745,20 @@ impl App {
                     false,
                 ));
             }
+            AsyncEvent::ClonePlanProgress(ev) => {
+                if let Some(ref mut state) = self.clone_plan_state {
+                    state.apply_event(ev, self.lang);
+                }
+            }
             AsyncEvent::ClonePlanned {
                 queue_ops,
                 source_url,
             } => {
                 self.busy_message = None;
+                self.clone_plan_state = None;
+                if matches!(self.modal, Modal::ClonePlanningProgress) {
+                    self.modal = Modal::None;
+                }
                 let count = queue_ops.len();
                 for op in queue_ops {
                     self.staging.push(op);
@@ -1751,6 +1779,46 @@ impl App {
                     },
                     false,
                 ));
+            }
+            AsyncEvent::ClonePlanExported {
+                path,
+                total_ops,
+                destructive_ops,
+            } => {
+                self.busy_message = None;
+                self.clone_plan_state = None;
+                if matches!(self.modal, Modal::ClonePlanningProgress) {
+                    self.modal = Modal::None;
+                }
+                let msg = match self.lang {
+                    Lang::Es => {
+                        if destructive_ops > 0 {
+                            format!(
+                                "✓ Plan exportado en '{}' ({} ops, ⚠ {} destructiva(s))",
+                                path, total_ops, destructive_ops
+                            )
+                        } else {
+                            format!(
+                                "✓ Plan de clonado exportado en '{}' ({} operaciones)",
+                                path, total_ops
+                            )
+                        }
+                    }
+                    Lang::En => {
+                        if destructive_ops > 0 {
+                            format!(
+                                "✓ Plan exported to '{}' ({} ops, ⚠ {} destructive)",
+                                path, total_ops, destructive_ops
+                            )
+                        } else {
+                            format!(
+                                "✓ Clone plan exported to '{}' ({} operation(s))",
+                                path, total_ops
+                            )
+                        }
+                    }
+                };
+                self.status_toast = Some((msg, false));
             }
             AsyncEvent::StagingApplied { report } => {
                 self.busy_message = None;
@@ -1931,6 +1999,10 @@ impl App {
             }
             AsyncEvent::Error(err) => {
                 self.busy_message = None;
+                self.clone_plan_state = None;
+                if matches!(self.modal, Modal::ClonePlanningProgress) {
+                    self.modal = Modal::None;
+                }
                 self.status_toast = Some((format!("✗ {}", err), true));
             }
         }

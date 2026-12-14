@@ -33,7 +33,8 @@ Cross-platform **Rust** application with a **dual architecture** (**interactive 
   1. Automatic bilingual ES/EN mapping of standard groups (`Owners`/`Propietarios`, `Members`/`Integrantes`/`Miembros`, `Visitors`/`Visitantes`), cloning of missing custom permission levels (`RoleDefinitions`, reversible in SQLite), synchronization of members and *Site Collection Administrators*, and creation of custom groups with their members and site roles.
   2. Creates missing document libraries and performs **Server-Side Copy (`SP.MoveCopyUtil`)** of all folders and files while preserving version history without downloading data locally.
   3. Replicates *top-down* **unique permissions (broken inheritance)** at folder level (and library level `SP.List` in destructive mode) to the equivalent target groups and users, with cross-language resolution of built-in permission levels (*Restricted View*/*Vista restringida*, *View Only*/*Solo ver*, etc.).
-  4. **Live execution log, post-step destination verification, total elapsed time & `.log` export**: automatically verifies each step on the target site and reports total duration (`Total Duration` / `total_duration_ms`) in the TUI modal (via `L`, exportable with `e`), completion summary, CLI output, and `--log-file`.
+  4. **Live visual planning & JSON Clone Plan Export/Import (`clone-plan.json`)**: both planning (`Enter`) and exporting (`e`) in TUI Tab 3 display a live phase-by-phase progress modal with progress bar, operation counters, and recent activity. You can also export the full clone plan to JSON (`--export-plan` / `e`) and re-import it later (`--from-plan` / `i`) with strict `target_site`, path, and GUID validation plus double confirmation if destructive operations are present.
+  5. **Live execution log, post-step destination verification, total elapsed time & `.log` export**: automatically verifies each step on the target site and reports total duration (`Total Duration` / `total_duration_ms`) in the TUI modal (via `L`, exportable with `e`), completion summary, CLI output, and `--log-file`.
 
 ### SharePoint Offline Sync, OneDrive Shortcuts & Member Sharing Control
 - Managed across TUI menus (`o` / `O`) and CLI (`spoiberia sync` / `spoiberia sharing`):
@@ -72,7 +73,7 @@ spoiberia
 - **Site Selector**: `↑`/`↓` (Navigate), `Enter` (Open site), `/` (Local filter), `s` (Search tenant), `u` (Open manual URL), `c` (Set as Clone Source).
 - **Tab 1 (Groups & Users)**: `Tab`/`←`/`→` (Switch pane), `a` (Search M365 user & queue add to group or `[SCA]`), `d` (Remove user from group or `[SCA]`), `g` (Create group), `p` (Edit site permission levels for selected group).
 - **Tab 2 (Libraries & Folders)**: `Enter` (Open folder / go up if `..`), `Backspace`/`u` (Go up one level), `o` (Open SharePoint Sync / OneDrive Shortcuts menu for selected library), `O` (Site + all libraries, including `MembersCanShare`), `n` (New folder at current level), `b` (New library), `p`/`d` (Manage folder permissions, or root library permissions when focused on Libraries pane: group table, `←`/`→` change access level, `a` add group, `d` remove group), `P` (Advanced inheritance options on folder or root library), `x` (Reset parent / site inheritance), `i` (Import CSV/JSON matrix), `e` (Export CSV/JSON matrix).
-- **Tab 3 (Clone Site)**: `Space` (Toggle options, including Additive vs Destructive mode), `s` (Set Source URL), `Enter` (Generate Clone Plan in Staging), `L` (Open clone execution & verification log; `f` auto-scroll, `e` export `.log`).
+- **Tab 3 (Clone Site)**: `Space` (Toggle options, including Additive vs Destructive mode), `s` (Set Source URL), `Enter` (Build Clone Plan with live progress in Staging), `e` (Export full clone plan to `.json` with live progress), `i` (Import validated `.json` plan into Staging), `L` (Open clone execution & verification log; `f` auto-scroll, `e` export `.log`).
 - **Tab 4 (Other)**: `↑`/`↓` (Switch between *Storage Metrics*, *Check User Permissions*, *Recycle Bin*, and *Permission Levels (Roles)*), `Enter` (Drill into library/folder, pick user, restore from Recycle Bin, or edit role), `Backspace` (Go up), `u` (Search user), `s` (Cycle scope or stage), `t` (Filter folders/files), `/` (Text filter), `o`/`d` (Sort Recycle Bin by date/name/size/location and direction), `Space` (Mark in Recycle Bin / toggle permission bit in role editor), `n`/`e`/`d`/`x`/`i` (New/Edit/Delete/Export JSON/Import JSON in Roles), `R` (Restore), `r` (Refresh/recheck).
 - **Tab 5 (Staging & SQLite History)**: `A` (Apply Staging queue), `R` (**Revert full transaction**), `r` (**Revert single operation**), `d` (Remove item from Staging), `X` (Clear Staging), `L` (Reopen last clone execution log).
 
@@ -207,6 +208,17 @@ spoiberia clone \
   --mode destructive \
   --dry-run --json
 
+# Export and import a full clone plan in JSON (with strict target-site validation & destructive confirmation)
+spoiberia clone \
+  --source-site "https://contoso.sharepoint.com/sites/TemplateSite" \
+  --target-site "https://contoso.sharepoint.com/sites/NewSite" \
+  --export-plan ./clone-plan.json --json
+
+spoiberia clone \
+  --from-plan ./clone-plan.json \
+  --target-site "https://contoso.sharepoint.com/sites/NewSite" \
+  --dry-run --json
+
 # 8. SharePoint Offline Sync & OneDrive Shortcuts Control
 spoiberia sync status \
   --site "https://contoso.sharepoint.com/sites/MySite" \
@@ -290,9 +302,63 @@ spoiberia roles import \
 
 ---
 
+### Clone Plan JSON Format (`clone-plan.json`)
+
+The exported plan (`--export-plan` in CLI or `e` in TUI) stores the ordered, auditable list of atomic operations (`StagingOp`) to run against the target site. See [`examples/sample-clone-plan.json`](examples/sample-clone-plan.json) for a full example and [`.agents/skills/spoiberia/references/clone-plan-schema.md`](.agents/skills/spoiberia/references/clone-plan-schema.md) for all 28 `op_type` variants.
+
+```json
+{
+  "version": 1,
+  "generated_at": "2026-12-14T12:00:00Z",
+  "source_site": "https://contoso.sharepoint.com/sites/TemplateSite",
+  "target_site": "https://contoso.sharepoint.com/sites/NewSite",
+  "mode": "Additive",
+  "note": "Standard site template clone",
+  "summary": {
+    "total_ops": 2,
+    "destructive_ops": 0,
+    "groups": 1,
+    "roles": 0,
+    "libraries": 0,
+    "folders_and_files": 1,
+    "folder_permissions": 0,
+    "settings": 0
+  },
+  "ops": [
+    {
+      "op_type": "CreateGroup",
+      "params": {
+        "site_url": "https://contoso.sharepoint.com/sites/NewSite",
+        "group_title": "SPO_Project_Leads",
+        "description": "Site project leads"
+      }
+    },
+    {
+      "op_type": "ServerSideCopy",
+      "params": {
+        "source_site_url": "https://contoso.sharepoint.com/sites/TemplateSite",
+        "target_site_url": "https://contoso.sharepoint.com/sites/NewSite",
+        "source_server_relative_url": "/sites/TemplateSite/Documents/01_Active",
+        "target_folder_server_relative_url": "/sites/NewSite/Documents",
+        "is_folder": true,
+        "overwrite": false
+      }
+    }
+  ]
+}
+```
+
+- **Top-level fields**: `version` (`1`), `generated_at` (UTC RFC3339), `source_site`, `target_site`, `mode` (`"Additive"` or `"Destructive"`), `note` (optional), `summary` (per-category counters), and `ops` (array of `{ "op_type": "<Variant>", "params": { ... } }`).
+- **Security validations on import (`--from-plan` / `i`)**:
+  - Enforces `version == 1` and validates all SharePoint URLs (`https://*.sharepoint.com...`, no embedded credentials or custom ports), relative paths (no `..` traversal or NUL bytes), and GUIDs (`library_id`).
+  - Requires canonical equality between `plan.target_site`, `--target-site` (or the active TUI site), and the `site_url` of **every operation** in `ops`.
+  - Recomputes `summary` directly from `ops` on load: if destructive operations (`DeleteLibrary`, `DeleteFolder`, `DeleteFile`, `DeleteGroup`, `DeleteRoleDefinition`) or `mode == "Destructive"` are present, CLI requires `--confirm-destructive` (unless `--dry-run`) and TUI requires typing `BORRAR`/`DELETE`.
+
+---
+
 ## Agent Skill
 
-The repository bundles an agent-ready operational skill at `.agents/skills/spoiberia/SKILL.md` (with CSV/JSON matrix schemas in `.agents/skills/spoiberia/references/matrix-schemas.md`).
+The repository bundles an agent-ready operational skill at `.agents/skills/spoiberia/SKILL.md` (with CSV/JSON matrix schemas in `.agents/skills/spoiberia/references/matrix-schemas.md` and the clone plan JSON schema in `.agents/skills/spoiberia/references/clone-plan-schema.md`).
 
 To make it globally available outside this repository, symlink or copy `.agents/skills/spoiberia` to `~/.gemini/config/skills/spoiberia`.
 

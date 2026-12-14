@@ -456,8 +456,8 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("↑/↓", "Opción"),
                 ("Espacio", "Alternar"),
                 ("s", "URL Origen"),
-                ("b", "Carpeta Base"),
                 ("Enter", "Planificar"),
+                ("e/i", "Exp/Imp Plan"),
                 ("A", "APLICAR"),
                 ("L", "Log Clon"),
                 ("?", "Ayuda"),
@@ -579,8 +579,8 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("↑/↓", "Option"),
                 ("Space", "Toggle"),
                 ("s", "Source URL"),
-                ("b", "Base Folder"),
                 ("Enter", "Plan"),
+                ("e/i", "Exp/Imp Plan"),
                 ("A", "APPLY"),
                 ("L", "Clone Log"),
                 ("?", "Help"),
@@ -954,6 +954,52 @@ mod tests {
         terminal.draw(|f| draw_ui(f, &app)).unwrap();
         let modal_txt = buffer_text(terminal.backend().buffer());
         assert!(modal_txt.contains("Type DELETE to generate the Staging plan"));
+    }
+
+    #[test]
+    fn test_clone_plan_export_import_tui_rendering() {
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::CloneSite;
+        let site_url = "https://contoso.sharepoint.com/sites/Target".to_string();
+        app.current_site = Some(SpoSite {
+            title: "Target".to_string(),
+            url: site_url.clone(),
+            description: None,
+            role: SiteRole::SiteAdmin,
+            is_site_admin: true,
+        });
+
+        let backend = TestBackend::new(140, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let tab_es = buffer_text(terminal.backend().buffer());
+        assert!(tab_es.contains("Exportar Plan JSON"));
+        assert!(tab_es.contains("Importar Plan JSON"));
+
+        app.modal = Modal::ConfirmDestructiveCloneImport {
+            plan_path: "/tmp/plan.json".to_string(),
+            source_url: "https://contoso.sharepoint.com/sites/Source".to_string(),
+            target_url: site_url.clone(),
+            ops: vec![crate::models::StagingOp::DeleteLibrary {
+                site_url: site_url.clone(),
+                library_id: "11111111-2222-3333-4444-555555555555".to_string(),
+                library_title: "Old".to_string(),
+            }],
+            destructive_count: 1,
+            typed_confirm: String::new(),
+        };
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let modal_es = buffer_text(terminal.backend().buffer());
+        assert!(modal_es.contains("CONFIRMAR IMPORTACIÓN DESTRUCTIVA"));
+        assert!(modal_es.contains("Escribe BORRAR"));
+
+        app.lang = Lang::En;
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let modal_en = buffer_text(terminal.backend().buffer());
+        assert!(modal_en.contains("CONFIRM DESTRUCTIVE IMPORT"));
+        assert!(modal_en.contains("Type DELETE"));
     }
 
     #[test]
@@ -2398,5 +2444,83 @@ mod tests {
             .ops
             .iter()
             .any(|op| matches!(op, StagingOp::AssignLibraryRole { library_title, role_name, .. } if library_title == "Documentos" && role_name == "Read")));
+    }
+
+    #[test]
+    fn test_clone_planning_progress_modal_rendering() {
+        use crate::clone_log::{ClonePlanProgressEvent, ClonePlanningState};
+        use crate::models::{CloneConfig, CloneMode};
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::CloneSite;
+        app.current_site = Some(SpoSite {
+            title: "Target".to_string(),
+            url: "https://contoso.sharepoint.com/sites/Target".to_string(),
+            description: None,
+            role: SiteRole::SiteAdmin,
+            is_site_admin: true,
+        });
+
+        let cfg = CloneConfig {
+            source_site_url: "https://contoso.sharepoint.com/sites/Source".to_string(),
+            target_site_url: "https://contoso.sharepoint.com/sites/Target".to_string(),
+            libraries_filter: None,
+            target_base_folder: String::new(),
+            include_groups: true,
+            include_files: true,
+            include_unique_permissions: true,
+            overwrite: false,
+            note: None,
+            mode: CloneMode::Additive,
+            current_actor_upn: None,
+        };
+        let mut plan_state = ClonePlanningState::new(&cfg, None);
+        plan_state.apply_event(
+            ClonePlanProgressEvent::PhaseCompleted {
+                key: "metadata",
+                detail_es: "Origen: 3 grupo(s), 2 biblioteca(s)".to_string(),
+                detail_en: "Source: 3 group(s), 2 library(ies)".to_string(),
+                ops_total: 0,
+                destructive_total: 0,
+                duration_ms: 210,
+            },
+            Lang::Es,
+        );
+        plan_state.apply_event(
+            ClonePlanProgressEvent::PhaseStarted {
+                key: "libraries",
+                detail_es: "[1/2] Biblioteca 'Documentos' — escaneando permisos únicos...".to_string(),
+                detail_en: "[1/2] Library 'Documents' — scanning unique permissions...".to_string(),
+                ops_total: 7,
+                destructive_total: 0,
+            },
+            Lang::Es,
+        );
+
+        app.clone_plan_state = Some(plan_state);
+        app.modal = Modal::ClonePlanningProgress;
+        app.busy_message = None;
+
+        let backend = TestBackend::new(130, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let es_txt = buffer_text(terminal.backend().buffer());
+        assert!(!es_txt.contains("PROCESANDO"));
+        assert!(es_txt.contains("Planificando Clonado SharePoint (EN VIVO)"));
+        assert!(es_txt.contains("1/4 fases completadas"));
+        assert!(
+            es_txt.contains("7 operación(es) encolada(s)"),
+            "missing queued ops count in:\n{es_txt}"
+        );
+        assert!(es_txt.contains("Documentos"));
+
+        app.lang = Lang::En;
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let en_txt = buffer_text(terminal.backend().buffer());
+        assert!(!en_txt.contains("PROCESSING"));
+        assert!(en_txt.contains("Planning SharePoint Clone (LIVE)"));
+        assert!(en_txt.contains("1/4 phases completed"));
+        assert!(en_txt.contains("7 operation(s) queued"));
     }
 }
