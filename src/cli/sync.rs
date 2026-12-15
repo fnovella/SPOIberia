@@ -423,3 +423,188 @@ pub(super) fn print_members_library_restriction_table(
     }
 }
 
+
+pub(super) async fn run_sync_command(ctx: &CliContext, action: &SyncCommand) -> Result<()> {
+    match action {
+        SyncCommand::Status {
+            site,
+            include_subsites,
+        } => {
+            let status = ctx.spo.get_site_sync_status(site, *include_subsites).await?;
+            print_output(&status, ctx.format, || {
+                print_site_sync_status_table(&status, 0);
+            })?;
+        }
+        SyncCommand::Sharepoint { action } => match action {
+            SharepointSyncCommand::Disable {
+                site,
+                library,
+                site_only,
+                libraries_only,
+                include_subsites,
+                note,
+                dry_run,
+            } => {
+                handle_sync_toggle(
+                    &ctx.spo,
+                    &ctx.executor,
+                    &ctx.actor_upn,
+                    site,
+                    library,
+                    *site_only,
+                    *libraries_only,
+                    *include_subsites,
+                    SyncTarget::Sharepoint,
+                    note,
+                    *dry_run,
+                    true,
+                    ctx.format,
+                )
+                .await?;
+            }
+            SharepointSyncCommand::Enable {
+                site,
+                library,
+                site_only,
+                libraries_only,
+                include_subsites,
+                note,
+                dry_run,
+            } => {
+                handle_sync_toggle(
+                    &ctx.spo,
+                    &ctx.executor,
+                    &ctx.actor_upn,
+                    site,
+                    library,
+                    *site_only,
+                    *libraries_only,
+                    *include_subsites,
+                    SyncTarget::Sharepoint,
+                    note,
+                    *dry_run,
+                    false,
+                    ctx.format,
+                )
+                .await?;
+            }
+        },
+        SyncCommand::Onedrive { action } => match action {
+            OneDriveShortcutsCommand::Disable {
+                site,
+                library,
+                include_subsites,
+                note,
+                dry_run,
+            } => {
+                handle_sync_toggle(
+                    &ctx.spo,
+                    &ctx.executor,
+                    &ctx.actor_upn,
+                    site,
+                    library,
+                    false,
+                    true,
+                    *include_subsites,
+                    SyncTarget::Onedrive,
+                    note,
+                    *dry_run,
+                    true,
+                    ctx.format,
+                )
+                .await?;
+            }
+            OneDriveShortcutsCommand::Enable {
+                site,
+                library,
+                include_subsites,
+                note,
+                dry_run,
+            } => {
+                handle_sync_toggle(
+                    &ctx.spo,
+                    &ctx.executor,
+                    &ctx.actor_upn,
+                    site,
+                    library,
+                    false,
+                    true,
+                    *include_subsites,
+                    SyncTarget::Onedrive,
+                    note,
+                    *dry_run,
+                    false,
+                    ctx.format,
+                )
+                .await?;
+            }
+        },
+        SyncCommand::Disable {
+            site,
+            library,
+            site_only,
+            libraries_only,
+            include_subsites,
+            target,
+            skip_view_formatting,
+            note,
+            dry_run,
+        } => {
+            let effective_target = if *skip_view_formatting {
+                SyncTarget::Sharepoint
+            } else {
+                *target
+            };
+            handle_sync_toggle(
+                &ctx.spo,
+                &ctx.executor,
+                &ctx.actor_upn,
+                site,
+                library,
+                *site_only,
+                *libraries_only,
+                *include_subsites,
+                effective_target,
+                note,
+                *dry_run,
+                true,
+                ctx.format,
+            )
+            .await?;
+        }
+        SyncCommand::Enable {
+            site,
+            library,
+            site_only,
+            libraries_only,
+            include_subsites,
+            target,
+            skip_view_formatting,
+            note,
+            dry_run,
+        } => {
+            let effective_target = if *skip_view_formatting {
+                SyncTarget::Sharepoint
+            } else {
+                *target
+            };
+            handle_sync_toggle(
+                &ctx.spo,
+                &ctx.executor,
+                &ctx.actor_upn,
+                site,
+                library,
+                *site_only,
+                *libraries_only,
+                *include_subsites,
+                effective_target,
+                note,
+                *dry_run,
+                false,
+                ctx.format,
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}

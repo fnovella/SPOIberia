@@ -1,12 +1,11 @@
 use super::output::print_output;
-use super::{apply_and_print_queue, OutputFormat};
-use crate::api::spo::SpoClient;
+use super::{CliContext, OutputFormat};
 use crate::models::{SpoRoleDefinition, StagingOp};
 use crate::roles::{
     apply_permission_deltas, decode_permission_bits, export_role_definitions_to_file,
     load_role_definitions_from_file, plan_role_definitions_import, RoleDefinitionSpec,
 };
-use crate::staging::{StagingQueue, TransactionExecutor};
+use crate::staging::StagingQueue;
 use anyhow::{anyhow, Result};
 use clap::Subcommand;
 use serde_json::json;
@@ -119,14 +118,9 @@ pub enum RolesCommand {
     },
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn run_roles_command(
-    spo: &SpoClient,
-    executor: &TransactionExecutor,
-    actor_upn: &str,
-    action: &RolesCommand,
-    format: OutputFormat,
-) -> Result<()> {
+pub(super) async fn run_roles_command(ctx: &CliContext, action: &RolesCommand) -> Result<()> {
+    let spo = &ctx.spo;
+    let format = ctx.format;
     match action {
         RolesCommand::List { site, custom_only } => {
             let mut defs = spo.get_role_definitions(site).await?;
@@ -240,17 +234,8 @@ pub(super) async fn run_roles_command(
                 base_permissions_high: final_h,
                 base_permissions_low: final_l,
             });
-            apply_and_print_queue(
-                executor,
-                &q,
-                actor_upn,
-                site,
-                "CLI_ROLES",
-                note.as_deref(),
-                *dry_run,
-                format,
-            )
-            .await
+            ctx.apply_and_print(&q, site, "CLI_ROLES", note.as_deref(), *dry_run)
+                .await
         }
         RolesCommand::Update {
             site,
@@ -294,17 +279,8 @@ pub(super) async fn run_roles_command(
                 base_permissions_high: final_h,
                 base_permissions_low: final_l,
             });
-            apply_and_print_queue(
-                executor,
-                &q,
-                actor_upn,
-                site,
-                "CLI_ROLES",
-                note.as_deref(),
-                *dry_run,
-                format,
-            )
-            .await
+            ctx.apply_and_print(&q, site, "CLI_ROLES", note.as_deref(), *dry_run)
+                .await
         }
         RolesCommand::Delete {
             site,
@@ -329,17 +305,8 @@ pub(super) async fn run_roles_command(
                 role_def_id: Some(existing.id),
                 role_name: existing.name.clone(),
             });
-            apply_and_print_queue(
-                executor,
-                &q,
-                actor_upn,
-                site,
-                "CLI_ROLES",
-                note.as_deref(),
-                *dry_run,
-                format,
-            )
-            .await
+            ctx.apply_and_print(&q, site, "CLI_ROLES", note.as_deref(), *dry_run)
+                .await
         }
         RolesCommand::Export {
             site,
@@ -393,17 +360,8 @@ pub(super) async fn run_roles_command(
             for op in ops {
                 q.push(op);
             }
-            apply_and_print_queue(
-                executor,
-                &q,
-                actor_upn,
-                site,
-                "CLI_ROLES_IMPORT",
-                note.as_deref(),
-                *dry_run,
-                format,
-            )
-            .await
+            ctx.apply_and_print(&q, site, "CLI_ROLES_IMPORT", note.as_deref(), *dry_run)
+                .await
         }
     }
 }

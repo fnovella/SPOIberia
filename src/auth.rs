@@ -51,6 +51,7 @@ pub struct AuthSession {
     pub user_display_name: Option<String>,
     pub root_site_url: Option<String>,
     pub refresh_token: String,
+    #[serde(default)]
     pub tokens: HashMap<String, CachedAccessToken>, // resource -> token
 }
 
@@ -121,6 +122,7 @@ pub struct AuthManager {
     http: reqwest::Client,
     session_path: PathBuf,
     refresh_lock: Arc<Mutex<()>>,
+    token_cache: Arc<std::sync::Mutex<HashMap<String, CachedAccessToken>>>,
     use_keyring: bool,
 }
 
@@ -139,6 +141,7 @@ impl AuthManager {
             http,
             session_path,
             refresh_lock: Arc::new(Mutex::new(())),
+            token_cache: Arc::new(std::sync::Mutex::new(HashMap::new())),
             use_keyring: true,
         })
     }
@@ -149,6 +152,7 @@ impl AuthManager {
             http: reqwest::Client::new(),
             session_path,
             refresh_lock: Arc::new(Mutex::new(())),
+            token_cache: Arc::new(std::sync::Mutex::new(HashMap::new())),
             use_keyring: false,
         }
     }
@@ -410,6 +414,11 @@ impl AuthManager {
                 _ => return Ok(None),
             }
         }
+        if let Ok(cache) = self.token_cache.lock() {
+            for (k, v) in cache.iter() {
+                session.tokens.insert(k.clone(), v.clone());
+            }
+        }
         Ok(Some(session))
     }
 
@@ -423,15 +432,31 @@ impl AuthManager {
             }
         }
 
+        if let Ok(mut cache) = self.token_cache.lock() {
+            for (k, v) in &session.tokens {
+                cache.insert(k.clone(), v.clone());
+            }
+        }
+
         let mut to_store = session.clone();
+        // Never persist short-lived bearer access tokens in plaintext on disk.
+        to_store.tokens.clear();
         if self.use_keyring
             && !session.refresh_token.is_empty()
             && session.refresh_token != KEYRING_SENTINEL
         {
             let account = Self::keyring_account(&session.tenant_id, &session.client_id);
-            if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &account) {
-                if entry.set_password(&session.refresh_token).is_ok() {
+            match keyring::Entry::new(KEYRING_SERVICE, &account)
+                .and_then(|entry| entry.set_password(&session.refresh_token))
+            {
+                Ok(()) => {
                     to_store.refresh_token = KEYRING_SENTINEL.to_string();
+                }
+                Err(e) => {
+                    eprintln!(
+                        "Aviso: no se pudo guardar el refresh_token en el keyring del sistema ({}); se guardará en session.json con permisos 0600.",
+                        e
+                    );
                 }
             }
         }
@@ -485,6 +510,9 @@ impl AuthManager {
     }
 
     pub fn logout(&self) -> Result<()> {
+        if let Ok(mut cache) = self.token_cache.lock() {
+            cache.clear();
+        }
         if self.use_keyring {
             if let Ok(Some(session)) = self.load_session_raw() {
                 let account = Self::keyring_account(&session.tenant_id, &session.client_id);
@@ -643,7 +671,7 @@ impl AuthManager {
             return Err(anyhow!("Identificador de tenant inválido: '{}'", tenant));
         }
         let token_url = format!("https://login.microsoftonline.com/{}/oauth2/v2.0/token", tenant);
-        let interval = std::time::Duration::from_secs(prompt.interval.max(3));
+        let mut interval = std::time::Duration::from_secs(prompt.interval.max(3));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(prompt.expires_in);
 
         while std::time::Instant::now() < deadline {
@@ -682,7 +710,11 @@ impl AuthManager {
                     error_description: None,
                 });
                 match err.error.as_str() {
-                    "authorization_pending" | "slow_down" => {
+                    "authorization_pending" => {
+                        continue;
+                    }
+                    "slow_down" => {
+                        interval += std::time::Duration::from_secs(5);
                         continue;
                     }
                     _ => {
@@ -832,7 +864,11 @@ pub(crate) async fn accept_oauth_callback(
             .context("Tiempo de espera agotado esperando la autenticación en el navegador")??;
 
         let mut buf = vec![0u8; 8192];
-        let n = stream.read(&mut buf).await?;
+        let read_timeout = remaining.min(std::time::Duration::from_secs(5));
+        let n = match tokio::time::timeout(read_timeout, stream.read(&mut buf)).await {
+            Ok(Ok(n)) if n > 0 => n,
+            _ => continue,
+        };
         let request_str = String::from_utf8_lossy(&buf[..n]);
         let first_line = request_str.lines().next().unwrap_or("");
         let path = first_line.split_whitespace().nth(1).unwrap_or("/");
@@ -1158,5 +1194,68 @@ mod tests {
     async fn test_keyring_probe_does_not_panic_inside_tokio_runtime() {
         let entry = keyring::Entry::new(KEYRING_SERVICE, "spoiberia-tokio-probe").unwrap();
         let _ = entry.get_password();
+    }
+
+    #[test]
+    fn test_save_session_does_not_persist_access_tokens_to_disk() {
+        let dir = std::env::temp_dir().join(format!("spo_auth_notok_{}", std::process::id()));
+        let session_path = dir.join("session.json");
+        let auth = AuthManager::with_session_path(session_path.clone());
+        let session = AuthSession {
+            tenant_id: "contoso.com".into(),
+            client_id: DEFAULT_CLIENT_ID.into(),
+            user_upn: Some("alice@contoso.com".into()),
+            user_display_name: Some("Alice".into()),
+            root_site_url: None,
+            refresh_token: "rt-secret".into(),
+            tokens: HashMap::from([(
+                "https://graph.microsoft.com".into(),
+                CachedAccessToken {
+                    access_token: "bearer-jwt-never-on-disk".into(),
+                    expires_at: Utc::now() + Duration::hours(1),
+                },
+            )]),
+        };
+        auth.save_session(&session).unwrap();
+        let raw_disk = std::fs::read_to_string(&session_path).unwrap();
+        assert!(!raw_disk.contains("bearer-jwt-never-on-disk"));
+
+        let loaded = auth.load_session().unwrap().unwrap();
+        assert_eq!(
+            loaded
+                .tokens
+                .get("https://graph.microsoft.com")
+                .map(|t| t.access_token.as_str()),
+            Some("bearer-jwt-never-on-disk")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_oauth_callback_recovers_from_empty_or_stalled_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let client_task = tokio::spawn(async move {
+            // 1. Connect and close immediately without sending bytes
+            let s1 = tokio::net::TcpStream::connect(addr).await.unwrap();
+            drop(s1);
+
+            // 2. Send a valid OAuth2 callback
+            let mut s2 = tokio::net::TcpStream::connect(addr).await.unwrap();
+            s2.write_all(b"GET /?code=recovered_code&state=ok_state HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
+            let mut buf = [0u8; 2048];
+            let n = s2.read(&mut buf).await.unwrap();
+            let resp = String::from_utf8_lossy(&buf[..n]);
+            assert!(resp.starts_with("HTTP/1.1 200"));
+        });
+
+        let code = accept_oauth_callback(&listener, "ok_state", std::time::Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(code, "recovered_code");
+        client_task.await.unwrap();
     }
 }

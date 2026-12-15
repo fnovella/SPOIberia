@@ -5,6 +5,8 @@ use crate::models::SpoLibrary;
 use anyhow::{anyhow, Result};
 use serde_json::json;
 
+const MAX_HOMEPAGE_ASSET_BYTES: u64 = 25 * 1024 * 1024;
+
 #[derive(Debug, Clone)]
 pub struct CopyHomePageResult {
     pub source_welcome_page: String,
@@ -619,7 +621,25 @@ impl SpoClient {
         if !dl_resp.status().is_success() {
             return Err(anyhow!("Error descargando asset '{}'", src_file_srv_rel));
         }
+        if let Some(len) = dl_resp.content_length() {
+            if len > MAX_HOMEPAGE_ASSET_BYTES {
+                return Err(anyhow!(
+                    "Asset '{}' excede el tamaño máximo permitido ({} > {} bytes)",
+                    src_file_srv_rel,
+                    len,
+                    MAX_HOMEPAGE_ASSET_BYTES
+                ));
+            }
+        }
         let bytes = dl_resp.bytes().await?;
+        if bytes.len() as u64 > MAX_HOMEPAGE_ASSET_BYTES {
+            return Err(anyhow!(
+                "Asset '{}' excede el tamaño máximo permitido ({} > {} bytes)",
+                src_file_srv_rel,
+                bytes.len(),
+                MAX_HOMEPAGE_ASSET_BYTES
+            ));
+        }
 
         let tgt_token = self.token(tgt_site_url).await?;
         let tgt_folder_enc = encode_odata_str(tgt_folder_srv_rel);
@@ -631,14 +651,14 @@ impl SpoClient {
             tgt_file_enc,
             if overwrite { "true" } else { "false" }
         );
-        let up_resp = self
-            .http
-            .post(&up_url)
-            .bearer_auth(&tgt_token)
-            .header("Accept", SPO_JSON_ACCEPT)
-            .body(bytes)
-            .send()
-            .await?;
+        let up_resp = send_with_retry(|| {
+            self.http
+                .post(&up_url)
+                .bearer_auth(&tgt_token)
+                .header("Accept", SPO_JSON_ACCEPT)
+                .body(bytes.clone())
+        })
+        .await?;
         if !up_resp.status().is_success() {
             return Err(anyhow!("Error subiendo asset '{}' a destino", file_name));
         }

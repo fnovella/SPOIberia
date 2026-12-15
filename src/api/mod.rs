@@ -248,6 +248,34 @@ pub async fn check_json_response<T: serde::de::DeserializeOwned>(
     })
 }
 
+/// Write `contents` to `path`, creating parent directories if needed and restricting
+/// permissions to `0o600` on Unix so sensitive exports are never world-readable.
+pub fn write_private_file(path: &std::path::Path, contents: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        f.write_all(contents)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, contents)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,5 +379,22 @@ mod tests {
         let body = resp.text().await.unwrap();
         assert_eq!(body, "{\"ok\":true}");
         server.await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_write_private_file_sets_0600_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("spo_priv_file_{}", std::process::id()));
+        let file_path = dir.join("nested").join("secret.json");
+        write_private_file(&file_path, b"{\"secret\":true}").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file_path).unwrap(),
+            "{\"secret\":true}"
+        );
+        let mode = std::fs::metadata(&file_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

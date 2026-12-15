@@ -123,19 +123,9 @@ impl ClonePlanFile {
 }
 
 pub fn export_clone_plan_to_file(path: &Path, plan: &ClonePlanFile) -> Result<String> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).with_context(|| {
-                format!(
-                    "No se pudo crear el directorio para exportar el plan '{}'",
-                    path.display()
-                )
-            })?;
-        }
-    }
     let json = serde_json::to_string_pretty(plan)
         .context("No se pudo serializar el plan de clonado a JSON")?;
-    fs::write(path, json).with_context(|| {
+    crate::api::write_private_file(path, json.as_bytes()).with_context(|| {
         format!(
             "No se pudo escribir el fichero de plan de clonado '{}'",
             path.display()

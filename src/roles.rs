@@ -364,10 +364,8 @@ pub fn export_role_definitions_to_file(
         roles: specs,
     };
     let json = serde_json::to_string_pretty(&payload)?;
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, json).with_context(|| format!("Error escribiendo '{}'", path.display()))?;
+    crate::api::write_private_file(path, json.as_bytes())
+        .with_context(|| format!("Error escribiendo '{}'", path.display()))?;
     Ok(count)
 }
 
