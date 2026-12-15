@@ -324,7 +324,13 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
         .map(|(idx, g)| {
             let pending_cnt = app.staging.count_for_group(site_url, g.id)
                 + app.staging.count_site_role_ops_for_group(site_url, &g.title);
-            let pending_tag = if pending_cnt > 0 {
+            let pending_delete = app.staging.has_pending_group_delete(site_url, g.id);
+            let pending_tag = if pending_delete {
+                match app.lang {
+                    Lang::Es => " [BORRAR]".to_string(),
+                    Lang::En => " [DELETE]".to_string(),
+                }
+            } else if pending_cnt > 0 {
                 format!(" (*{})", pending_cnt)
             } else {
                 String::new()
@@ -358,11 +364,22 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    format!("{}{}", g.title, pending_tag),
+                    g.title.clone(),
                     Style::default()
                         .fg(Color::White)
                         .bg(bg)
                         .add_modifier(if is_sel { Modifier::BOLD } else { Modifier::empty() }),
+                ),
+                Span::styled(
+                    pending_tag,
+                    Style::default()
+                        .fg(if pending_delete { Color::LightRed } else { Color::White })
+                        .bg(bg)
+                        .add_modifier(if pending_delete || is_sel {
+                            Modifier::BOLD
+                        } else {
+                            Modifier::empty()
+                        }),
                 ),
                 Span::styled(perms, Style::default().fg(Color::Cyan).bg(bg)),
             ]);
@@ -373,11 +390,11 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
     let groups_block = pane_block(
         match app.lang {
             Lang::Es => format!(
-                " Grupos del Sitio ({}) [g: Nuevo Grupo | p: Permisos] ",
+                " Grupos del Sitio ({}) [g: Nuevo | d: Borrar custom | p: Permisos] ",
                 app.groups.len()
             ),
             Lang::En => format!(
-                " Site Groups ({}) [g: New Group | p: Perms] ",
+                " Site Groups ({}) [g: New | d: Del custom | p: Perms] ",
                 app.groups.len()
             ),
         },

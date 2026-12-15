@@ -958,6 +958,38 @@ pub(super) fn handle_modal_key(app: &mut App, key: KeyEvent) {
                 app.trigger_revert_transaction(tx_id, only_op_id);
             }
         }
+        Modal::ConfirmDeleteGroup {
+            site_url,
+            group_id,
+            group_title,
+        } => {
+            if is_cancel_key(key.code) {
+                app.modal = Modal::None;
+            } else if is_confirm_key(key.code, app.lang) {
+                let site_url = site_url.clone();
+                let group_id = *group_id;
+                let group_title = group_title.clone();
+                app.modal = Modal::None;
+                app.staging.push(StagingOp::DeleteGroup {
+                    site_url,
+                    group_id,
+                    group_title: group_title.clone(),
+                });
+                app.status_toast = Some((
+                    match app.lang {
+                        Lang::Es => format!(
+                            "Encolado borrado del grupo '{}'. Pulsa 'A' para Aplicar.",
+                            group_title
+                        ),
+                        Lang::En => format!(
+                            "Queued deletion of group '{}'. Press 'A' to Apply.",
+                            group_title
+                        ),
+                    },
+                    false,
+                ));
+            }
+        }
         Modal::SyncControlMenu {
             scope,
             selected_idx,

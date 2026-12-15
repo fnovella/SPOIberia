@@ -153,6 +153,32 @@ fn handle_tab_groups_keys(app: &mut App, key: KeyEvent) {
             let Some(grp) = app.selected_group().cloned() else {
                 return;
             };
+            if app.focus == PaneFocus::Left {
+                if grp.kind != crate::models::GroupKind::Custom {
+                    app.status_toast = Some((
+                        match app.lang {
+                            Lang::Es => format!(
+                                "No se puede borrar '{}' ({}): solo se pueden eliminar grupos custom.",
+                                grp.title,
+                                grp.kind.badge()
+                            ),
+                            Lang::En => format!(
+                                "Cannot delete '{}' ({}): only custom groups can be deleted.",
+                                grp.title,
+                                grp.kind.badge()
+                            ),
+                        },
+                        true,
+                    ));
+                    return;
+                }
+                app.modal = Modal::ConfirmDeleteGroup {
+                    site_url: site.url.clone(),
+                    group_id: grp.id,
+                    group_title: grp.title.clone(),
+                };
+                return;
+            }
             if let Some(member) = app.group_members.get(app.selected_member_idx).cloned() {
                 let ident = member.clean_identifier();
                 if grp.id == crate::models::SITE_COLLECTION_ADMINS_GROUP_ID {

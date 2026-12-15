@@ -504,12 +504,46 @@ impl StagingQueue {
                     return;
                 }
             }
+            StagingOp::DeleteGroup {
+                site_url,
+                group_id,
+                ..
+            } => {
+                let target_site = site_url.trim_end_matches('/');
+                if self.ops.iter().any(|existing| {
+                    matches!(
+                        existing,
+                        StagingOp::DeleteGroup {
+                            site_url: s,
+                            group_id: g,
+                            ..
+                        } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site) && *g == *group_id
+                    )
+                }) {
+                    return;
+                }
+            }
             _ => {}
         }
 
         if !self.ops.contains(&op) {
             self.ops.push(op);
         }
+    }
+
+    /// Return `true` if a `StagingOp::DeleteGroup` is queued for `(site_url, group_id)`.
+    pub fn has_pending_group_delete(&self, site_url: &str, group_id: i64) -> bool {
+        let target_site = site_url.trim_end_matches('/');
+        self.ops.iter().any(|op| {
+            matches!(
+                op,
+                StagingOp::DeleteGroup {
+                    site_url: s,
+                    group_id: g,
+                    ..
+                } if s.trim_end_matches('/').eq_ignore_ascii_case(target_site) && *g == group_id
+            )
+        })
     }
 
     /// Return the staged `ExcludeFromOfflineClient` target for the site, if a site-level sync change is pending.

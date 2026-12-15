@@ -148,6 +148,11 @@ pub enum Modal {
         only_op_id: Option<i64>,
         summary: String,
     },
+    ConfirmDeleteGroup {
+        site_url: String,
+        group_id: i64,
+        group_title: String,
+    },
     SyncControlMenu {
         scope: SyncMenuScope,
         selected_idx: usize, // 0 = Sincronización SharePoint, 1 = Accesos directos OneDrive, 2 = Ambos

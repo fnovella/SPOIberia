@@ -439,6 +439,19 @@ pub enum GroupsCommand {
         #[arg(long = "dry-run")]
         dry_run: bool,
     },
+    /// Elimina un grupo custom de SharePoint del sitio (protege Owners, Members, Visitors y SCA)
+    Delete {
+        #[arg(long = "site")]
+        site: String,
+        /// ID numérico o nombre exacto del grupo custom a eliminar
+        #[arg(long = "group")]
+        group: String,
+        /// Nota descriptiva para la transacción en SQLite
+        #[arg(long = "note")]
+        note: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -2033,6 +2046,32 @@ mod tests {
                 include_homepage: true,
                 dry_run: true,
                 ..
+            })
+        ));
+    }
+
+    #[test]
+    fn test_groups_delete_cli_parsing() {
+        let cli = Cli::try_parse_from([
+            "spoiberia",
+            "groups",
+            "delete",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Obra1",
+            "--group",
+            "Custom_Subcontratas",
+            "--note",
+            "Limpieza",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Groups {
+                action: GroupsCommand::Delete {
+                    dry_run: true,
+                    ..
+                }
             })
         ));
     }

@@ -413,7 +413,7 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("g", "Grupo"),
                 ("p", "Perms"),
                 ("a", "Alta"),
-                ("d", "Baja"),
+                ("d", "Borrar grp"),
                 ("O", "Sync Sitio"),
                 ("A", "APLICAR"),
                 ("H", "Historial"),
@@ -536,7 +536,7 @@ fn context_help_items(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("g", "New Group"),
                 ("p", "Perms"),
                 ("a", "Add User"),
-                ("d", "Remove"),
+                ("d", "Del grp"),
                 ("O", "Site Sync"),
                 ("A", "APPLY"),
                 ("H", "History"),
@@ -2615,5 +2615,79 @@ mod tests {
         assert_eq!(app.effective_site_members_can_manage_lists(), Some(true));
         assert!(!app.site_members_manage_lists_staged());
         assert!(app.staging.is_empty());
+    }
+
+    #[test]
+    fn test_delete_custom_group_modal_and_default_group_protection() {
+        use crate::models::{GroupKind, SpoGroup};
+        use crossterm::event::{KeyCode, KeyEvent};
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::GroupsAndUsers;
+        app.focus = PaneFocus::Left;
+        app.current_site = Some(SpoSite {
+            title: "Obra 1".to_string(),
+            url: "https://contoso.sharepoint.com/sites/Obra1".to_string(),
+            description: None,
+            role: SiteRole::Owner,
+            is_site_admin: true,
+        });
+        app.groups = vec![
+            SpoGroup {
+                id: 3,
+                title: "Propietarios de Obra 1".to_string(),
+                description: String::new(),
+                owner_title: String::new(),
+                kind: GroupKind::AssociatedOwner,
+                permission_levels: vec!["Full Control".to_string()],
+            },
+            SpoGroup {
+                id: 12,
+                title: "Custom_Subcontratas".to_string(),
+                description: String::new(),
+                owner_title: String::new(),
+                kind: GroupKind::Custom,
+                permission_levels: vec!["Contribute".to_string()],
+            },
+        ];
+
+        // 1. Non-custom group is protected
+        app.selected_group_idx = 0;
+        crate::tui_input::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('d')));
+        assert!(matches!(app.modal, Modal::None));
+        assert!(app.status_toast.as_ref().is_some_and(|(_, is_err)| *is_err));
+        assert!(app.staging.is_empty());
+
+        // 2. Custom group opens confirmation modal, renders cleanly, and queues DeleteGroup on Enter
+        app.selected_group_idx = 1;
+        crate::tui_input::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('d')));
+        assert!(matches!(
+            app.modal,
+            Modal::ConfirmDeleteGroup { group_id: 12, .. }
+        ));
+
+        let backend = TestBackend::new(110, 34);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let modal_txt = buffer_text(terminal.backend().buffer());
+        assert!(modal_txt.contains("Custom_Subcontratas"));
+
+        crate::tui_input::handle_key_event(&mut app, KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(app.modal, Modal::None));
+        assert_eq!(app.staging.ops.len(), 1);
+        assert!(app
+            .staging
+            .has_pending_group_delete("https://contoso.sharepoint.com/sites/Obra1", 12));
+
+        // 3. Re-confirming does not duplicate DeleteGroup in staging
+        crate::tui_input::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('d')));
+        crate::tui_input::handle_key_event(&mut app, KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.staging.ops.len(), 1);
+
+        // 4. Group row displays [BORRAR] badge
+        terminal.draw(|f| draw_ui(f, &app)).unwrap();
+        let ws_txt = buffer_text(terminal.backend().buffer());
+        assert!(ws_txt.contains("[BORRAR]"));
     }
 }

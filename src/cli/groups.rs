@@ -134,6 +134,29 @@ pub(super) async fn run_groups_command(ctx: &CliContext, action: &GroupsCommand)
                 .await?;
             }
         }
+        GroupsCommand::Delete {
+            site,
+            group,
+            note,
+            dry_run,
+        } => {
+            let grp = ctx.spo.resolve_group(site, group).await?;
+            if grp.kind != crate::models::GroupKind::Custom {
+                return Err(anyhow::anyhow!(
+                    "No se puede eliminar el grupo '{}' ({}): solo se permite borrar grupos custom.",
+                    grp.title,
+                    grp.kind.badge()
+                ));
+            }
+            let mut q = StagingQueue::new();
+            q.push(StagingOp::DeleteGroup {
+                site_url: site.clone(),
+                group_id: grp.id,
+                group_title: grp.title.clone(),
+            });
+            ctx.apply_and_print(&q, site, "CLI_GROUP_DELETE", note.as_deref(), *dry_run)
+                .await?;
+        }
     }
     Ok(())
 }

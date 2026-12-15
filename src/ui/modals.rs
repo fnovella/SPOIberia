@@ -167,6 +167,11 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             only_op_id,
             summary,
         } => draw_confirm_revert_modal(f, lang, *tx_id, *only_op_id, summary),
+        Modal::ConfirmDeleteGroup {
+            group_id,
+            group_title,
+            ..
+        } => draw_confirm_delete_group_modal(f, lang, *group_id, group_title),
         Modal::SyncControlMenu {
             scope,
             selected_idx,
@@ -277,7 +282,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from(""),
             Line::from("• Módulo 1 — Grupos y Usuarios (Pestaña 1):"),
             Line::from("  a           Buscar usuario M365 y encolar alta en el grupo (o en [SCA])"),
-            Line::from("  d / Supr    Encolar baja del usuario seleccionado del grupo (o de [SCA])"),
+            Line::from("  d / Supr    Borrar grupo custom (panel izq., con confirmación; protege estándar/SCA) o baja de usuario (panel der.)"),
             Line::from("  g           Crear nuevo grupo de SharePoint en el sitio"),
             Line::from("  p           Editar niveles de permiso del grupo en el sitio (Leer, Editar, ...)"),
             Line::from(""),
@@ -326,7 +331,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from(""),
             Line::from("• Module 1 — Groups & Users (Tab 1):"),
             Line::from("  a           Search M365 user and queue addition to group (or [SCA])"),
-            Line::from("  d / Del     Queue removal of selected user from group (or [SCA])"),
+            Line::from("  d / Del     Delete custom group (left pane, with confirmation; protects standard/SCA) or remove user (right pane)"),
             Line::from("  g           Create new SharePoint group on site"),
             Line::from("  p           Edit site permission levels for the selected group (Read, Edit, ...)"),
             Line::from(""),
@@ -1511,6 +1516,50 @@ fn draw_confirm_revert_modal(
             " Confirmar Reversión (Rollback) ",
             " Confirm Revert (Rollback) ",
         ),
+        Color::LightRed,
+    );
+    f.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn draw_confirm_delete_group_modal(
+    f: &mut Frame<'_>,
+    lang: Lang,
+    group_id: i64,
+    group_title: &str,
+) {
+    let area = centered_rect(65, 34, f.area());
+    f.render_widget(Clear, area);
+    let lines = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            match lang {
+                Lang::Es => format!(
+                    "  ¿Seguro que deseas ELIMINAR el grupo custom '{}' (ID: {})?",
+                    group_title, group_id
+                ),
+                Lang::En => format!(
+                    "  Are you sure you want to DELETE custom group '{}' (ID: {})?",
+                    group_title, group_id
+                ),
+            },
+            Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+        Line::from(lang.tr(
+            "  Acción DESTRUCTIVA: esta operación no es reversible desde SQLite.",
+            "  DESTRUCTIVE action: this operation is not reversible from SQLite.",
+        )),
+        Line::from(""),
+        Line::from(Span::styled(
+            lang.tr(
+                "  [Enter / y / s] Sí, encolar borrado   [Esc / n] Cancelar",
+                "  [Enter / y] Yes, queue deletion   [Esc / n] Cancel",
+            ),
+            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        )),
+    ];
+    let block = modal_block(
+        lang.tr(" Confirmar Borrado de Grupo ", " Confirm Group Deletion "),
         Color::LightRed,
     );
     f.render_widget(Paragraph::new(lines).block(block), area);

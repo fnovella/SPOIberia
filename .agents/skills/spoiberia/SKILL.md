@@ -91,6 +91,7 @@ spoiberia groups members --site "<URL>" --group "<NOMBRE_O_ID>" --json --non-int
 spoiberia groups set-role --site "<URL>" --group "<GRUPO>" --role "Contribute" --note "<motivo>" --dry-run --json --non-interactive
 spoiberia groups grant --site "<URL>" --group "<GRUPO>" --role "<ROL>" --note "<motivo>" --dry-run --json --non-interactive
 spoiberia groups revoke --site "<URL>" --group "<GRUPO>" --role "<ROL>" --note "<motivo>" --dry-run --json --non-interactive
+spoiberia groups delete --site "<URL>" --group "<GRUPO_CUSTOM>" --note "<motivo>" --dry-run --json --non-interactive   # Solo grupos custom; protege Owners/Members/Visitors/SCA
 spoiberia members add --site "<URL>" --group "<GRUPO>" --users "a@dom.com,b@dom.com" --note "<motivo>" --dry-run --json --non-interactive
 ```
 
