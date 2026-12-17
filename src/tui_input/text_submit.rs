@@ -379,6 +379,11 @@ pub(super) fn submit_text_input_modal(app: &mut App, trimmed: String, kind: Text
                 }
             }
         }
+        TextInputKind::ExportGroupMembersFilePath { all_groups } => {
+            if !trimmed.is_empty() {
+                app.trigger_export_group_members(trimmed, all_groups);
+            }
+        }
     }
 }
 

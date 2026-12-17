@@ -317,11 +317,18 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
 
     // Left Pane: SharePoint Groups
     let left_focused = app.focus == PaneFocus::Left;
+    let has_any_marked = app.groups.iter().any(|g| app.marked_group_ids.contains(&g.id));
+    let marked_count = app
+        .groups
+        .iter()
+        .filter(|g| app.marked_group_ids.contains(&g.id))
+        .count();
     let group_items: Vec<ListItem<'_>> = app
         .groups
         .iter()
         .enumerate()
         .map(|(idx, g)| {
+            let is_marked = app.marked_group_ids.contains(&g.id);
             let pending_cnt = app.staging.count_for_group(site_url, g.id)
                 + app.staging.count_site_role_ops_for_group(site_url, &g.title);
             let pending_delete = app.staging.has_pending_group_delete(site_url, g.id);
@@ -355,7 +362,17 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
                 Color::Reset
             };
 
-            let line = Line::from(vec![
+            let mut spans = Vec::new();
+            if has_any_marked {
+                spans.push(Span::styled(
+                    if is_marked { "[x] " } else { "[ ] " },
+                    Style::default()
+                        .fg(if is_marked { Color::LightGreen } else { Color::DarkGray })
+                        .bg(bg)
+                        .add_modifier(if is_marked { Modifier::BOLD } else { Modifier::empty() }),
+                ));
+            }
+            spans.extend([
                 Span::styled(
                     format!("{:<9} ", g.kind.badge()),
                     Style::default()
@@ -383,20 +400,41 @@ fn draw_tab_groups_and_users(f: &mut Frame<'_>, app: &App, area: Rect) {
                 ),
                 Span::styled(perms, Style::default().fg(Color::Cyan).bg(bg)),
             ]);
+            let line = Line::from(spans);
             ListItem::new(line)
         })
         .collect();
 
     let groups_block = pane_block(
         match app.lang {
-            Lang::Es => format!(
-                " Grupos del Sitio ({}) [g: Nuevo | d: Borrar custom | p: Permisos] ",
-                app.groups.len()
-            ),
-            Lang::En => format!(
-                " Site Groups ({}) [g: New | d: Del custom | p: Perms] ",
-                app.groups.len()
-            ),
+            Lang::Es => {
+                if marked_count > 0 {
+                    format!(
+                        " Grupos ({}, {} marcados) [Esp: Marcar | e/E: Exportar] ",
+                        app.groups.len(),
+                        marked_count
+                    )
+                } else {
+                    format!(
+                        " Grupos ({}) [g: Nuevo | d: Borrar | p: Perms | e/E: Export] ",
+                        app.groups.len()
+                    )
+                }
+            }
+            Lang::En => {
+                if marked_count > 0 {
+                    format!(
+                        " Groups ({}, {} marked) [Space: Mark | e/E: Export] ",
+                        app.groups.len(),
+                        marked_count
+                    )
+                } else {
+                    format!(
+                        " Groups ({}) [g: New | d: Del | p: Perms | e/E: Export] ",
+                        app.groups.len()
+                    )
+                }
+            }
         },
         left_focused,
     );

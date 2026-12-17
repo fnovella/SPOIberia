@@ -190,6 +190,7 @@ impl App {
         self.tab = WorkspaceTab::GroupsAndUsers;
         self.focus = PaneFocus::Left;
         self.groups.clear();
+        self.marked_group_ids.clear();
         self.group_members.clear();
         self.site_role_definitions.clear();
         self.libraries.clear();
@@ -543,6 +544,79 @@ impl App {
                         count,
                         path: path.display().to_string(),
                     });
+                }
+                Err(e) => {
+                    let _ = tx.send(AsyncEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn trigger_export_group_members(&mut self, file_path: String, all_groups: bool) {
+        let Some(ref site) = self.current_site else {
+            return;
+        };
+        let target_groups: Vec<SpoGroup> = if all_groups {
+            self.groups.clone()
+        } else if !self.marked_group_ids.is_empty() {
+            self.groups
+                .iter()
+                .filter(|g| self.marked_group_ids.contains(&g.id))
+                .cloned()
+                .collect()
+        } else {
+            self.selected_group().into_iter().cloned().collect()
+        };
+
+        if target_groups.is_empty() {
+            self.status_toast = Some((
+                self.lang
+                    .tr(
+                        "No hay grupos seleccionados para exportar.",
+                        "No groups selected to export.",
+                    )
+                    .to_string(),
+                true,
+            ));
+            return;
+        }
+
+        let site_url = site.url.clone();
+        let count = target_groups.len();
+        self.busy_message = Some(match self.lang {
+            Lang::Es => format!(
+                "Exportando miembros de {} grupo(s) a '{}'...",
+                count, file_path
+            ),
+            Lang::En => format!(
+                "Exporting members of {} group(s) to '{}'...",
+                count, file_path
+            ),
+        });
+        let spo = self.spo.clone();
+        let tx = self.tx_sender.clone();
+
+        tokio::spawn(async move {
+            let path = PathBuf::from(file_path.trim());
+            match crate::group_export::collect_groups_members(&spo, &site_url, &target_groups).await
+            {
+                Ok(report) => {
+                    let opts = crate::group_export::GroupExportOptions::default();
+                    match crate::group_export::write_group_members_export(
+                        &report, &path, None, &opts,
+                    ) {
+                        Ok(summary) => {
+                            let _ = tx.send(AsyncEvent::GroupMembersExported {
+                                groups_count: summary.groups_count,
+                                total_rows: summary.total_rows,
+                                unique_users: summary.unique_users,
+                                path: summary.path,
+                            });
+                        }
+                        Err(e) => {
+                            let _ = tx.send(AsyncEvent::Error(e.to_string()));
+                        }
+                    }
                 }
                 Err(e) => {
                     let _ = tx.send(AsyncEvent::Error(e.to_string()));

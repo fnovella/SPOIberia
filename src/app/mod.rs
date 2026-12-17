@@ -239,6 +239,7 @@ pub enum TextInputKind {
     ImportRoleDefinitions,
     ExportClonePlanPath,
     ImportClonePlanPath,
+    ExportGroupMembersFilePath { all_groups: bool },
 }
 
 pub const STANDARD_ROLES: &[&str] = &["Read", "Contribute", "Edit", "Full Control"];
@@ -288,6 +289,12 @@ pub enum AsyncEvent {
     },
     MatrixExported {
         count: usize,
+        path: String,
+    },
+    GroupMembersExported {
+        groups_count: usize,
+        total_rows: usize,
+        unique_users: usize,
         path: String,
     },
     ClonePlanProgress(crate::clone_log::ClonePlanProgressEvent),
@@ -375,6 +382,7 @@ pub struct App {
     // Tab 1: Groups & Users state
     pub groups: Vec<SpoGroup>,
     pub selected_group_idx: usize,
+    pub marked_group_ids: HashSet<i64>,
     pub group_members: Vec<SpoUser>,
     pub selected_member_idx: usize,
     pub pane_filter: String,
@@ -510,6 +518,7 @@ impl App {
             site_members_can_share: None,
             groups: Vec::new(),
             selected_group_idx: 0,
+            marked_group_ids: HashSet::new(),
             group_members: Vec::new(),
             selected_member_idx: 0,
             pane_filter: String::new(),
@@ -1599,6 +1608,8 @@ impl App {
                 self.busy_message = None;
                 self.site_role_definitions = role_definitions;
                 self.groups = groups;
+                self.marked_group_ids
+                    .retain(|id| self.groups.iter().any(|g| g.id == *id));
                 self.selected_group_idx = loaded_group_id
                     .and_then(|id| self.groups.iter().position(|g| g.id == id))
                     .unwrap_or(0);
@@ -1751,6 +1762,27 @@ impl App {
                         Lang::En => format!(
                             "✓ Exported {} folder(s) with unique permissions to '{}'",
                             count, path
+                        ),
+                    },
+                    false,
+                ));
+            }
+            AsyncEvent::GroupMembersExported {
+                groups_count,
+                total_rows,
+                unique_users,
+                path,
+            } => {
+                self.busy_message = None;
+                self.status_toast = Some((
+                    match self.lang {
+                        Lang::Es => format!(
+                            "✓ Exportados {} usuario(s) único(s) ({} fila(s), {} grupo(s)) en '{}'",
+                            unique_users, total_rows, groups_count, path
+                        ),
+                        Lang::En => format!(
+                            "✓ Exported {} unique user(s) ({} row(s), {} group(s)) to '{}'",
+                            unique_users, total_rows, groups_count, path
                         ),
                     },
                     false,
@@ -2189,5 +2221,65 @@ mod tests {
 
         assert_eq!(app.selected_group_idx, 0);
         assert_eq!(app.selected_member_idx, 1);
+    }
+
+    #[test]
+    fn test_tab_groups_space_mark_and_export_modals() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut app = make_test_app();
+        app.screen = Screen::SiteWorkspace;
+        app.tab = WorkspaceTab::GroupsAndUsers;
+        app.focus = PaneFocus::Left;
+        app.current_site = Some(SpoSite {
+            title: "TestSite".to_string(),
+            url: "https://contoso.sharepoint.com/sites/TestSite".to_string(),
+            description: None,
+            role: crate::models::SiteRole::SiteAdmin,
+            is_site_admin: true,
+        });
+        app.groups = vec![sample_group(10, "Owners"), sample_group(20, "Members")];
+        app.selected_group_idx = 0;
+
+        // Space toggles mark on selected group
+        crate::tui_input::handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
+        );
+        assert!(app.marked_group_ids.contains(&10));
+
+        // Pressing Space again unmarks it
+        crate::tui_input::handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
+        );
+        assert!(!app.marked_group_ids.contains(&10));
+
+        // 'e' opens ExportGroupMembersFilePath { all_groups: false }
+        crate::tui_input::handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE),
+        );
+        assert!(matches!(
+            app.modal,
+            Modal::TextInput {
+                kind: TextInputKind::ExportGroupMembersFilePath { all_groups: false },
+                ..
+            }
+        ));
+
+        app.modal = Modal::None;
+        // 'E' opens ExportGroupMembersFilePath { all_groups: true }
+        crate::tui_input::handle_key_event(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('E'), KeyModifiers::SHIFT),
+        );
+        assert!(matches!(
+            app.modal,
+            Modal::TextInput {
+                kind: TextInputKind::ExportGroupMembersFilePath { all_groups: true },
+                ..
+            }
+        ));
     }
 }

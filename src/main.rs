@@ -6,6 +6,7 @@ pub mod clone_log;
 pub mod clone_plan;
 pub mod cloner;
 pub mod db;
+pub mod group_export;
 pub mod i18n;
 pub mod importer;
 pub mod models;

@@ -236,6 +236,94 @@ fn handle_tab_groups_keys(app: &mut App, key: KeyEvent) {
         KeyCode::Char('p') => {
             app.open_manage_group_site_roles_modal();
         }
+        KeyCode::Char(' ') if app.focus == PaneFocus::Left => {
+            if let Some(grp_id) = app.selected_group().map(|g| g.id) {
+                if !app.marked_group_ids.remove(&grp_id) {
+                    app.marked_group_ids.insert(grp_id);
+                }
+            }
+        }
+        KeyCode::Char('e') => {
+            let Some(ref site) = app.current_site else {
+                return;
+            };
+            let marked_count = app
+                .groups
+                .iter()
+                .filter(|g| app.marked_group_ids.contains(&g.id))
+                .count();
+            let single_title = if marked_count == 0 {
+                app.selected_group().map(|g| g.title.as_str())
+            } else {
+                None
+            };
+            let default_path =
+                crate::group_export::default_export_filename(&site.url, single_title);
+            let prompt = if marked_count > 0 {
+                match app.lang {
+                    Lang::Es => format!(
+                        "Exportar miembros de {} grupo(s) marcado(s) a CSV o JSON (.csv / .json):",
+                        marked_count
+                    ),
+                    Lang::En => format!(
+                        "Export members of {} marked group(s) to CSV or JSON (.csv / .json):",
+                        marked_count
+                    ),
+                }
+            } else if let Some(grp) = app.selected_group() {
+                match app.lang {
+                    Lang::Es => format!(
+                        "Exportar miembros de '{}' a CSV o JSON (.csv / .json):",
+                        grp.title
+                    ),
+                    Lang::En => format!(
+                        "Export members of '{}' to CSV or JSON (.csv / .json):",
+                        grp.title
+                    ),
+                }
+            } else {
+                return;
+            };
+            app.modal = Modal::TextInput {
+                title: app
+                    .lang
+                    .tr("Exportar Usuarios de Grupo(s)", "Export Group Members")
+                    .to_string(),
+                prompt,
+                value: default_path,
+                kind: TextInputKind::ExportGroupMembersFilePath { all_groups: false },
+            };
+        }
+        KeyCode::Char('E') => {
+            let Some(ref site) = app.current_site else {
+                return;
+            };
+            if app.groups.is_empty() {
+                return;
+            }
+            let default_path = crate::group_export::default_export_filename(&site.url, None);
+            app.modal = Modal::TextInput {
+                title: app
+                    .lang
+                    .tr(
+                        "Exportar Usuarios de Todos los Grupos",
+                        "Export All Site Group Members",
+                    )
+                    .to_string(),
+                prompt: match app.lang {
+                    Lang::Es => format!(
+                        "Exportar miembros de los {} grupos del sitio (incl. [SCA]) a CSV o JSON (.csv / .json):",
+                        app.groups.len()
+                    ),
+                    Lang::En => format!(
+                        "Export members of all {} site groups (incl. [SCA]) to CSV or JSON (.csv / .json):",
+                        app.groups.len()
+                    ),
+                },
+                value: default_path,
+                kind: TextInputKind::ExportGroupMembersFilePath { all_groups: true },
+            };
+        }
         KeyCode::Char('r') => {
             if let Some(site_url) = app.current_site.as_ref().map(|s| s.url.clone()) {
                 app.trigger_reload_workspace(&site_url);

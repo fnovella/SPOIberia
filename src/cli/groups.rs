@@ -157,6 +157,93 @@ pub(super) async fn run_groups_command(ctx: &CliContext, action: &GroupsCommand)
             ctx.apply_and_print(&q, site, "CLI_GROUP_DELETE", note.as_deref(), *dry_run)
                 .await?;
         }
+        GroupsCommand::Export {
+            site,
+            groups,
+            all,
+            include_sca,
+            include_empty,
+            unique,
+            out,
+            export_format,
+        } => {
+            if !*all && groups.is_empty() && !*include_sca {
+                return Err(anyhow::anyhow!(
+                    "Debes especificar al menos un grupo (--group <NOMBRE_O_ID>), --all o --include-sca."
+                ));
+            }
+
+            let site_groups = ctx.spo.get_site_groups(site).await?;
+            let mut selected_groups = Vec::new();
+            let mut seen_ids = std::collections::HashSet::new();
+
+            if *include_sca {
+                let sca = crate::group_export::virtual_sca_group();
+                seen_ids.insert(sca.id);
+                selected_groups.push(sca);
+            }
+
+            if *all {
+                for g in &site_groups {
+                    if seen_ids.insert(g.id) {
+                        selected_groups.push(g.clone());
+                    }
+                }
+            }
+
+            for spec in groups {
+                if crate::group_export::is_sca_selector(spec) {
+                    let sca = crate::group_export::virtual_sca_group();
+                    if seen_ids.insert(sca.id) {
+                        selected_groups.push(sca);
+                    }
+                    continue;
+                }
+                let matched = if let Ok(id) = spec.trim().parse::<i64>() {
+                    site_groups.iter().find(|g| g.id == id)
+                } else {
+                    site_groups
+                        .iter()
+                        .find(|g| g.title.eq_ignore_ascii_case(spec.trim()))
+                };
+                let grp = matched.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "No se encontró el grupo '{}' en '{}'. Usa `spoiberia groups list --site {}` para ver los grupos disponibles.",
+                        spec,
+                        site,
+                        site
+                    )
+                })?;
+                if seen_ids.insert(grp.id) {
+                    selected_groups.push(grp.clone());
+                }
+            }
+
+            let report =
+                crate::group_export::collect_groups_members(&ctx.spo, site, &selected_groups)
+                    .await?;
+            let opts = crate::group_export::GroupExportOptions {
+                include_empty: *include_empty,
+                unique: *unique,
+            };
+            let summary = crate::group_export::write_group_members_export(
+                &report,
+                out,
+                export_format.map(Into::into),
+                &opts,
+            )?;
+
+            print_output(&summary, ctx.format, || {
+                println!(
+                    "✓ Exportados {} usuario(s) único(s) ({} fila(s), {} grupo(s)) en '{}' [{}].",
+                    summary.unique_users,
+                    summary.total_rows,
+                    summary.groups_count,
+                    summary.path,
+                    summary.format.as_str()
+                );
+            })?;
+        }
     }
     Ok(())
 }

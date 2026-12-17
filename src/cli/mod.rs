@@ -452,6 +452,47 @@ pub enum GroupsCommand {
         #[arg(long = "dry-run")]
         dry_run: bool,
     },
+    /// Exporta los miembros de uno, varios o todos los grupos del sitio a CSV o JSON
+    Export {
+        #[arg(long = "site")]
+        site: String,
+        /// ID numérico, nombre exacto del grupo, o `[SCA]` (repetible: --group A --group B)
+        #[arg(long = "group")]
+        groups: Vec<String>,
+        /// Exportar todos los grupos del sitio
+        #[arg(long = "all")]
+        all: bool,
+        /// Incluir también los Administradores de Colección de Sitios (`[SCA]`)
+        #[arg(long = "include-sca")]
+        include_sca: bool,
+        /// Incluir grupos vacíos en CSV (una fila sin usuario)
+        #[arg(long = "include-empty")]
+        include_empty: bool,
+        /// Deduplicar usuarios entre varios grupos (agrupando sus grupos en una columna/lista)
+        #[arg(long = "unique")]
+        unique: bool,
+        /// Ruta del fichero de salida (.csv o .json)
+        #[arg(long = "out")]
+        out: PathBuf,
+        /// Formato explícito (`csv` o `json`; por defecto se infiere de la extensión de `--out`)
+        #[arg(long = "export-format", visible_alias = "type", value_enum)]
+        export_format: Option<GroupExportFormatArg>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum GroupExportFormatArg {
+    Csv,
+    Json,
+}
+
+impl From<GroupExportFormatArg> for crate::group_export::GroupExportFormat {
+    fn from(arg: GroupExportFormatArg) -> Self {
+        match arg {
+            GroupExportFormatArg::Csv => crate::group_export::GroupExportFormat::Csv,
+            GroupExportFormatArg::Json => crate::group_export::GroupExportFormat::Json,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -1074,6 +1115,70 @@ mod tests {
     #[test]
     fn verify_cli_structure() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn test_groups_export_cli_parsing() {
+        let multi = Cli::try_parse_from([
+            "spoiberia",
+            "groups",
+            "export",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--group",
+            "Integrantes",
+            "--group",
+            "[SCA]",
+            "--out",
+            "usuarios.csv",
+            "--unique",
+        ])
+        .unwrap();
+        match multi.command {
+            Some(Commands::Groups {
+                action:
+                    GroupsCommand::Export {
+                        groups,
+                        all,
+                        include_sca,
+                        unique,
+                        out,
+                        ..
+                    },
+            }) => {
+                assert_eq!(groups, vec!["Integrantes", "[SCA]"]);
+                assert!(!all);
+                assert!(!include_sca);
+                assert!(unique);
+                assert_eq!(out, PathBuf::from("usuarios.csv"));
+            }
+            other => panic!("Unexpected command: {:?}", other),
+        }
+
+        let all_cli = Cli::try_parse_from([
+            "spoiberia",
+            "groups",
+            "export",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--all",
+            "--include-sca",
+            "--include-empty",
+            "--out",
+            "report.json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            all_cli.command,
+            Some(Commands::Groups {
+                action: GroupsCommand::Export {
+                    all: true,
+                    include_sca: true,
+                    include_empty: true,
+                    ..
+                }
+            })
+        ));
     }
 
     #[test]

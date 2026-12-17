@@ -337,7 +337,7 @@ impl MatrixImporter {
 
 /// Prefix cells that begin with formula-triggering characters (`=`, `+`, `-`, `@`, `\t`, `\r`)
 /// with `'` to prevent CSV formula injection in spreadsheet applications.
-fn sanitize_csv_cell(val: &str) -> String {
+pub(crate) fn sanitize_csv_cell(val: &str) -> String {
     if val.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{}", val)
     } else {
