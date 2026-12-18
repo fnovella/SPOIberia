@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "android"))]
 use crate::auth::AuthManager;
 use crate::models::{ReversePayload, SpoSite, TransactionOpRecord, TransactionRecord};
 use anyhow::Result;
@@ -13,8 +14,13 @@ pub struct Database {
 }
 
 impl Database {
+    #[cfg(not(target_os = "android"))]
     pub fn open_default() -> Result<Self> {
         let path = Self::default_db_path()?;
+        Self::open_at(path)
+    }
+
+    pub fn open_at(path: PathBuf) -> Result<Self> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
             #[cfg(unix)]
@@ -60,6 +66,7 @@ impl Database {
         Ok(db)
     }
 
+    #[cfg(not(target_os = "android"))]
     pub fn default_db_path() -> Result<PathBuf> {
         if let Ok(custom) = std::env::var("SPOIBERIA_DB_PATH") {
             return Ok(PathBuf::from(custom));

@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "android"))]
 use clap::ValueEnum;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -7,7 +8,8 @@ pub enum Lang {
     En,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "android"), derive(ValueEnum))]
 pub enum LangArg {
     /// Detecta automáticamente el idioma del sistema operativo / Auto-detect OS language
     Auto,

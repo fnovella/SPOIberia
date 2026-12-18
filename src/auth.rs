@@ -19,6 +19,7 @@ use url::Url;
 pub const LEGACY_AZURE_CLI_CLIENT_ID: &str = "04b07795-8ddb-461a-bbee-02f9e1bf7b46";
 /// Default Public Client ID (admin-consented in the tenant for Microsoft Graph + SharePoint Online `AllSites.FullControl`).
 pub const DEFAULT_CLIENT_ID: &str = "6cdea627-9710-4946-9544-afa7d24fd12f";
+#[cfg(not(target_os = "android"))]
 const KEYRING_SERVICE: &str = "spoiberia";
 const KEYRING_SENTINEL: &str = "__KEYRING__";
 
@@ -67,6 +68,18 @@ impl fmt::Debug for AuthSession {
             .field("tokens", &self.tokens)
             .finish()
     }
+}
+
+pub struct PendingPkceLogin {
+    pub listener: TcpListener,
+    pub port: u16,
+    pub tenant_id: String,
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub verifier: String,
+    pub state: String,
+    pub login_hint: Option<String>,
+    pub auth_url: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -127,22 +140,27 @@ pub struct AuthManager {
 }
 
 impl AuthManager {
+    #[cfg(not(target_os = "android"))]
     pub fn new() -> Result<Self> {
         let config_dir = Self::config_dir()?;
-        fs::create_dir_all(&config_dir)?;
+        Self::new_with_data_dir(config_dir)
+    }
+
+    pub fn new_with_data_dir(data_dir: PathBuf) -> Result<Self> {
+        fs::create_dir_all(&data_dir)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&config_dir, fs::Permissions::from_mode(0o700));
+            let _ = fs::set_permissions(&data_dir, fs::Permissions::from_mode(0o700));
         }
-        let session_path = config_dir.join("session.json");
+        let session_path = data_dir.join("session.json");
         let http = crate::api::build_safe_http_client()?;
         Ok(Self {
             http,
             session_path,
             refresh_lock: Arc::new(Mutex::new(())),
             token_cache: Arc::new(std::sync::Mutex::new(HashMap::new())),
-            use_keyring: true,
+            use_keyring: cfg!(not(target_os = "android")),
         })
     }
 
@@ -157,10 +175,12 @@ impl AuthManager {
         }
     }
 
+    #[cfg(not(target_os = "android"))]
     fn keyring_account(tenant_id: &str, client_id: &str) -> String {
         format!("refresh_token:{}:{}", tenant_id, client_id)
     }
 
+    #[cfg(not(target_os = "android"))]
     pub fn config_dir() -> Result<PathBuf> {
         if let Ok(custom) = std::env::var("SPOIBERIA_CONFIG_DIR") {
             return Ok(PathBuf::from(custom));
@@ -172,6 +192,7 @@ impl AuthManager {
         Ok(base.join("spoiberia"))
     }
 
+    #[cfg(not(target_os = "android"))]
     pub fn data_dir() -> Result<PathBuf> {
         if let Ok(custom) = std::env::var("SPOIBERIA_DATA_DIR") {
             return Ok(PathBuf::from(custom));
@@ -263,6 +284,7 @@ impl AuthManager {
                 return trimmed.to_string();
             }
         }
+        #[cfg(not(target_os = "android"))]
         if let Some(home) = dirs::home_dir() {
             let m365_conn = home.join(".cli-m365-connection.json");
             if let Ok(raw) = fs::read_to_string(m365_conn) {
@@ -304,6 +326,7 @@ impl AuthManager {
             }
         }
 
+        #[cfg(not(target_os = "android"))]
         if let Some(home) = dirs::home_dir() {
             let m365_conn = home.join(".cli-m365-connection.json");
             if let Ok(raw) = fs::read_to_string(m365_conn) {
@@ -405,14 +428,19 @@ impl AuthManager {
             if !self.use_keyring {
                 return Ok(None);
             }
-            let account = Self::keyring_account(&session.tenant_id, &session.client_id);
-            let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &account) else {
-                return Ok(None);
-            };
-            match entry.get_password() {
-                Ok(secret) if !secret.is_empty() => session.refresh_token = secret,
-                _ => return Ok(None),
+            #[cfg(not(target_os = "android"))]
+            {
+                let account = Self::keyring_account(&session.tenant_id, &session.client_id);
+                let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &account) else {
+                    return Ok(None);
+                };
+                match entry.get_password() {
+                    Ok(secret) if !secret.is_empty() => session.refresh_token = secret,
+                    _ => return Ok(None),
+                }
             }
+            #[cfg(target_os = "android")]
+            return Ok(None);
         }
         if let Ok(cache) = self.token_cache.lock() {
             for (k, v) in cache.iter() {
@@ -441,6 +469,7 @@ impl AuthManager {
         let mut to_store = session.clone();
         // Never persist short-lived bearer access tokens in plaintext on disk.
         to_store.tokens.clear();
+        #[cfg(not(target_os = "android"))]
         if self.use_keyring
             && !session.refresh_token.is_empty()
             && session.refresh_token != KEYRING_SENTINEL
@@ -513,6 +542,7 @@ impl AuthManager {
         if let Ok(mut cache) = self.token_cache.lock() {
             cache.clear();
         }
+        #[cfg(not(target_os = "android"))]
         if self.use_keyring {
             if let Ok(Some(session)) = self.load_session_raw() {
                 let account = Self::keyring_account(&session.tenant_id, &session.client_id);
@@ -542,39 +572,48 @@ impl AuthManager {
         (verifier, challenge)
     }
 
-    /// Interactive Browser OAuth2 login with PKCE over localhost loopback.
-    pub async fn login_interactive_browser(
+    /// State for an in-progress Authorization Code + PKCE loopback login.
+    pub fn pkce_auth_url(pending: &PendingPkceLogin) -> &str {
+        &pending.auth_url
+    }
+
+    /// Start an Authorization Code + PKCE loopback flow without opening a browser.
+    /// Useful for Android (Chrome Custom Tabs) and desktop interactive login alike.
+    pub async fn start_pkce_browser_login(
         &self,
         tenant_or_email: Option<&str>,
-        client_id: Option<&str>
-    ) -> Result<AuthSession> {
+        client_id: Option<&str>,
+    ) -> Result<PendingPkceLogin> {
         let (tenant_id, login_hint) = self.resolve_tenant_id(tenant_or_email).await?;
         let def_client = Self::default_client_id();
-        let client_id = client_id.unwrap_or(&def_client);
+        let client_id = client_id.unwrap_or(&def_client).to_string();
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let redirect_uri = format!("http://localhost:{}", port);
 
         let (verifier, challenge) = Self::generate_pkce();
-        let state: String = rand
-            ::thread_rng()
+        let state: String = rand::thread_rng()
             .sample_iter(&Alphanumeric)
             .take(24)
             .map(char::from)
             .collect();
 
-        let mut auth_url = Url::parse(
-            &format!("https://login.microsoftonline.com/{}/oauth2/v2.0/authorize", tenant_id)
-        )?;
+        let mut auth_url = Url::parse(&format!(
+            "https://login.microsoftonline.com/{}/oauth2/v2.0/authorize",
+            tenant_id
+        ))?;
         {
             let mut pairs = auth_url.query_pairs_mut();
             pairs
-                .append_pair("client_id", client_id)
+                .append_pair("client_id", &client_id)
                 .append_pair("response_type", "code")
                 .append_pair("redirect_uri", &redirect_uri)
                 .append_pair("response_mode", "query")
-                .append_pair("scope", "https://graph.microsoft.com/.default offline_access openid profile")
+                .append_pair(
+                    "scope",
+                    "https://graph.microsoft.com/.default offline_access openid profile",
+                )
                 .append_pair("code_challenge", &challenge)
                 .append_pair("code_challenge_method", "S256")
                 .append_pair("state", &state)
@@ -584,19 +623,42 @@ impl AuthManager {
             }
         }
 
-        let _ = open::that(auth_url.as_str());
+        Ok(PendingPkceLogin {
+            listener,
+            port,
+            tenant_id,
+            client_id,
+            redirect_uri,
+            verifier,
+            state,
+            login_hint,
+            auth_url: auth_url.into(),
+        })
+    }
 
+    /// Wait for the OAuth2 loopback callback and exchange the authorization code for tokens.
+    pub async fn complete_pkce_browser_login(
+        &self,
+        pending: PendingPkceLogin,
+        timeout: std::time::Duration,
+    ) -> Result<AuthSession> {
         let auth_code =
-            accept_oauth_callback(&listener, &state, std::time::Duration::from_secs(180)).await?;
+            accept_oauth_callback(&pending.listener, &pending.state, timeout).await?;
 
-        let token_url = format!("https://login.microsoftonline.com/{}/oauth2/v2.0/token", tenant_id);
+        let token_url = format!(
+            "https://login.microsoftonline.com/{}/oauth2/v2.0/token",
+            pending.tenant_id
+        );
         let params = [
-            ("client_id", client_id),
+            ("client_id", pending.client_id.as_str()),
             ("grant_type", "authorization_code"),
             ("code", auth_code.as_str()),
-            ("redirect_uri", redirect_uri.as_str()),
-            ("code_verifier", verifier.as_str()),
-            ("scope", "https://graph.microsoft.com/.default offline_access openid profile"),
+            ("redirect_uri", pending.redirect_uri.as_str()),
+            ("code_verifier", pending.verifier.as_str()),
+            (
+                "scope",
+                "https://graph.microsoft.com/.default offline_access openid profile",
+            ),
         ];
 
         let resp = self.http.post(&token_url).form(&params).send().await?;
@@ -614,15 +676,18 @@ impl AuthManager {
         })?;
 
         let mut tokens = HashMap::new();
-        tokens.insert("https://graph.microsoft.com".to_string(), CachedAccessToken {
-            access_token: tok.access_token,
-            expires_at: Utc::now() + Duration::seconds(tok.expires_in),
-        });
+        tokens.insert(
+            "https://graph.microsoft.com".to_string(),
+            CachedAccessToken {
+                access_token: tok.access_token,
+                expires_at: Utc::now() + Duration::seconds(tok.expires_in),
+            },
+        );
 
         let session = AuthSession {
-            tenant_id,
-            client_id: client_id.to_string(),
-            user_upn: login_hint,
+            tenant_id: pending.tenant_id,
+            client_id: pending.client_id,
+            user_upn: pending.login_hint,
             user_display_name: None,
             root_site_url: None,
             refresh_token,
@@ -630,6 +695,21 @@ impl AuthManager {
         };
         self.save_session(&session)?;
         Ok(session)
+    }
+
+    /// Interactive Browser OAuth2 login with PKCE over localhost loopback.
+    #[cfg(not(target_os = "android"))]
+    pub async fn login_interactive_browser(
+        &self,
+        tenant_or_email: Option<&str>,
+        client_id: Option<&str>,
+    ) -> Result<AuthSession> {
+        let pending = self
+            .start_pkce_browser_login(tenant_or_email, client_id)
+            .await?;
+        let _ = open::that(&pending.auth_url);
+        self.complete_pkce_browser_login(pending, std::time::Duration::from_secs(180))
+            .await
     }
 
     /// Request a Device Code from Microsoft Entra ID.
@@ -917,15 +997,37 @@ pub(crate) async fn accept_oauth_callback(
             && code.is_some();
 
         let html_body = if state_ok {
-            "<html><head><meta charset='utf-8'><title>SPOIberia - Autenticación Completada</title></head>\
-            <body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;'>\
-            <div style='background:#1e293b;padding:32px;border-radius:12px;border:1px solid #334155;text-align:center;'>\
-            <h2 style='color:#4ade80;margin-top:0;'>✓ Autenticación completada en SPOIberia</h2>\
-            <p>Ya puedes cerrar esta pestaña y volver a la terminal.</p></div></body></html>"
+            #[cfg(target_os = "android")]
+            {
+                "<html><head><meta charset='utf-8'><meta http-equiv='refresh' content='0;url=spoiberia://auth-complete'><title>SPOIberia - Autenticación Completada</title></head>\
+                <body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;'>\
+                <div style='background:#1e293b;padding:32px;border-radius:12px;border:1px solid #334155;text-align:center;'>\
+                <h2 style='color:#4ade80;margin-top:0;'>✓ Autenticación completada en SPOIberia</h2>\
+                <p>Volviendo a la aplicación...</p>\
+                <p style='margin-top:20px;'><a href='spoiberia://auth-complete' style='background:#2563eb;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600;'>Volver a SPOIberia</a></p></div></body></html>"
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                "<html><head><meta charset='utf-8'><title>SPOIberia - Autenticación Completada</title></head>\
+                <body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;'>\
+                <div style='background:#1e293b;padding:32px;border-radius:12px;border:1px solid #334155;text-align:center;'>\
+                <h2 style='color:#4ade80;margin-top:0;'>✓ Autenticación completada en SPOIberia</h2>\
+                <p>Ya puedes cerrar esta pestaña y volver a la terminal.</p></div></body></html>"
+            }
         } else {
-            "<html><head><meta charset='utf-8'><title>SPOIberia - Error</title></head>\
-            <body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;'>\
-            <h2 style='color:#f87171;'>✗ Error en la autenticación</h2><p>Vuelve a la terminal para más detalles.</p></body></html>"
+            #[cfg(target_os = "android")]
+            {
+                "<html><head><meta charset='utf-8'><meta http-equiv='refresh' content='2;url=spoiberia://auth-complete'><title>SPOIberia - Error</title></head>\
+                <body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;'>\
+                <h2 style='color:#f87171;'>✗ Error en la autenticación</h2><p>Vuelve a SPOIberia para más detalles.</p>\
+                <p><a href='spoiberia://auth-complete' style='color:#60a5fa;'>Volver a SPOIberia</a></p></body></html>"
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                "<html><head><meta charset='utf-8'><title>SPOIberia - Error</title></head>\
+                <body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;'>\
+                <h2 style='color:#f87171;'>✗ Error en la autenticación</h2><p>Vuelve a la terminal para más detalles.</p></body></html>"
+            }
         };
 
         let response = format!(
@@ -1190,6 +1292,7 @@ mod tests {
         client_task.await.unwrap();
     }
 
+    #[cfg(not(target_os = "android"))]
     #[tokio::test]
     async fn test_keyring_probe_does_not_panic_inside_tokio_runtime() {
         let entry = keyring::Entry::new(KEYRING_SERVICE, "spoiberia-tokio-probe").unwrap();

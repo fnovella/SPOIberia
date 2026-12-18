@@ -1519,7 +1519,7 @@ impl SpoClient {
     }
 }
 
-pub(crate) fn role_names_equivalent(a: &str, b: &str) -> bool {
+pub fn role_names_equivalent(a: &str, b: &str) -> bool {
     let ca = a.trim();
     let cb = b.trim();
     if ca.eq_ignore_ascii_case(cb) {
