@@ -193,6 +193,13 @@ pub enum Modal {
     },
     ClonePlanningProgress,
     CloneExecutionLog,
+    ConfirmSendAccessEmail {
+        to: String,
+        cc: String,
+        subject: String,
+        method: crate::access_email::EmailSendMethod,
+        active_field: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,6 +247,7 @@ pub enum TextInputKind {
     ExportClonePlanPath,
     ImportClonePlanPath,
     ExportGroupMembersFilePath { all_groups: bool },
+    ExportUserPermissionsFilePath,
 }
 
 pub const STANDARD_ROLES: &[&str] = &["Read", "Contribute", "Edit", "Full Control"];
@@ -332,6 +340,11 @@ pub enum AsyncEvent {
         select_entry_name: Option<String>,
     },
     UserPermissionsChecked(UserEffectivePermissionsReport),
+    AccessEmailSent {
+        to: String,
+        method_used: String,
+        fallback_note: Option<String>,
+    },
     RecycleBinLoaded(RecycleBinReport),
     RecycleBinItemsRestored {
         restored_count: usize,
@@ -426,6 +439,8 @@ pub struct App {
     pub info_perm_user_query: String,
     pub info_perm_scope_library_idx: Option<usize>,
     pub info_perm_scope_path: String,
+    pub info_perm_include_folders: bool,
+    pub info_perm_include_inherited: bool,
     pub info_perm_report: Option<UserEffectivePermissionsReport>,
     pub info_recycle_bin: Option<RecycleBinReport>,
     pub info_recycle_bin_selected_idx: usize,
@@ -554,6 +569,8 @@ impl App {
             info_perm_user_query: String::new(),
             info_perm_scope_library_idx: None,
             info_perm_scope_path: String::new(),
+            info_perm_include_folders: false,
+            info_perm_include_inherited: false,
             info_perm_report: None,
             info_recycle_bin: None,
             info_recycle_bin_selected_idx: 0,
@@ -1983,6 +2000,24 @@ impl App {
                 self.busy_message = None;
                 self.scroll.info_perms.set(0);
                 self.info_perm_report = Some(report);
+            }
+            AsyncEvent::AccessEmailSent {
+                to,
+                method_used,
+                fallback_note,
+            } => {
+                self.busy_message = None;
+                let msg = match self.lang {
+                    Lang::Es => match fallback_note {
+                        Some(note) => format!("✓ Correo enviado a {} ({}) — {}", to, method_used, note),
+                        None => format!("✓ Correo enviado a {} vía {}", to, method_used),
+                    },
+                    Lang::En => match fallback_note {
+                        Some(note) => format!("✓ Email sent to {} ({}) — {}", to, method_used, note),
+                        None => format!("✓ Email sent to {} via {}", to, method_used),
+                    },
+                };
+                self.status_toast = Some((msg, false));
             }
             AsyncEvent::RecycleBinLoaded(report) => {
                 self.busy_message = None;

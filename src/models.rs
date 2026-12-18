@@ -1649,6 +1649,19 @@ pub struct PermissionSource {
     pub roles: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserFolderAccessEntry {
+    pub library: String,
+    pub relative_path: String,
+    #[serde(default)]
+    pub web_url: String,
+    pub scope_kind: String, // "Library" or "Folder"
+    pub has_unique_permissions: bool,
+    pub has_access: bool,
+    pub effective_level: String,
+    pub granted_via: Vec<String>,
+}
+
 /// Effective permissions report for a user on a site, library, or folder.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserEffectivePermissionsReport {
@@ -1669,6 +1682,10 @@ pub struct UserEffectivePermissionsReport {
     #[serde(default)]
     pub other_user_groups: Vec<String>,
     pub notes: Vec<String>,
+    #[serde(default)]
+    pub folder_scan_mode: Option<String>,
+    #[serde(default)]
+    pub accessible_folders: Vec<UserFolderAccessEntry>,
 }
 
 /// Entry in a SharePoint site or web Recycle Bin.

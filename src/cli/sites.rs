@@ -159,15 +159,73 @@ pub(super) async fn run_sites_command(ctx: &CliContext, action: &SitesCommand) -
             user,
             library,
             path,
+            include_folders,
+            include_inherited,
+            max_depth,
+            out,
+            export_format,
+            send_email,
+            email_to,
+            email_cc,
+            email_subject,
+            email_method,
+            dry_run,
         } => {
             if path.is_some() && library.is_none() {
                 return Err(anyhow::anyhow!(
                     "Debes especificar --library cuando uses --path"
                 ));
             }
+            let effective_include_folders = *include_folders || *include_inherited || *send_email;
             let report = ctx.spo
-                .check_user_permissions(site, user, library.as_deref(), path.as_deref())
+                .check_user_permissions_with_folders(
+                    site,
+                    user,
+                    library.as_deref(),
+                    path.as_deref(),
+                    effective_include_folders,
+                    *include_inherited,
+                    *max_depth,
+                )
                 .await?;
+            let export_summary = if let Some(out_path) = out {
+                Some(crate::group_export::write_user_permissions_export(
+                    &report,
+                    out_path,
+                    export_format.map(Into::into),
+                )?)
+            } else {
+                None
+            };
+            let email_draft = if *send_email {
+                Some(crate::access_email::build_access_email_draft(
+                    &report,
+                    crate::i18n::Lang::Es,
+                    email_to.as_deref(),
+                    email_cc.as_deref(),
+                    email_subject.as_deref(),
+                )?)
+            } else {
+                None
+            };
+            let email_result = if let Some(ref draft) = email_draft {
+                if *dry_run {
+                    None
+                } else {
+                    Some(
+                        crate::access_email::send_access_email(
+                            &ctx.graph,
+                            &ctx.spo,
+                            site,
+                            draft,
+                            (*email_method).into(),
+                        )
+                        .await?,
+                    )
+                }
+            } else {
+                None
+            };
             print_output(&report, ctx.format, || {
                 println!("Sitio:           {}", report.site_url);
                 println!(
@@ -210,6 +268,47 @@ pub(super) async fn run_sites_command(ctx: &CliContext, action: &SitesCommand) -
                         println!("  - {}", grp);
                     }
                 }
+                if let Some(ref mode) = report.folder_scan_mode {
+                    let mode_label = if mode == "all" {
+                        "todas las carpetas (incl. heredadas)"
+                    } else {
+                        "bibliotecas y carpetas con permisos propios"
+                    };
+                    println!(
+                        "Bibliotecas y carpetas con acceso ({} — {}):",
+                        report.accessible_folders.len(),
+                        mode_label
+                    );
+                    if report.accessible_folders.is_empty() {
+                        println!("  (Ninguna biblioteca o carpeta con acceso)");
+                    } else {
+                        for entry in &report.accessible_folders {
+                            let tag = if !entry.has_access {
+                                "[Revocada]"
+                            } else if entry.scope_kind == "Library" {
+                                "[Biblioteca]"
+                            } else if entry.has_unique_permissions {
+                                "[Única]"
+                            } else {
+                                "[Heredada]"
+                            };
+                            let target = if entry.relative_path.is_empty() {
+                                entry.library.clone()
+                            } else {
+                                format!("{}/{}", entry.library, entry.relative_path)
+                            };
+                            let via = if entry.granted_via.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({})", entry.granted_via.join(", "))
+                            };
+                            println!(
+                                "  - {:<12} {:<45} => {}{}",
+                                tag, target, entry.effective_level, via
+                            );
+                        }
+                    }
+                }
                 println!("Permisos decodificados:");
                 if report.effective_permissions.is_empty() {
                     println!("  (Ninguno)");
@@ -218,6 +317,39 @@ pub(super) async fn run_sites_command(ctx: &CliContext, action: &SitesCommand) -
                 }
                 for n in &report.notes {
                     println!("ℹ {}", n);
+                }
+                if let Some(ref sum) = export_summary {
+                    println!(
+                        "✓ Exportadas {} fila(s) en '{}' [{}].",
+                        sum.rows_written,
+                        sum.path,
+                        sum.format.as_str()
+                    );
+                }
+                if let Some(ref draft) = email_draft {
+                    println!("{}", "-".repeat(90));
+                    if let Some(ref res) = email_result {
+                        println!(
+                            "✓ Correo enviado a [{}] vía {} (Asunto: '{}').",
+                            res.to.join(", "),
+                            res.method_used,
+                            res.subject
+                        );
+                        if let Some(ref note) = res.fallback_note {
+                            println!("ℹ {}", note);
+                        }
+                    } else {
+                        println!(
+                            "[DRY-RUN] Vista previa del correo (método: {}):",
+                            crate::access_email::EmailSendMethod::from(*email_method).as_str()
+                        );
+                        println!("  Para:   {}", draft.to.join(", "));
+                        if !draft.cc.is_empty() {
+                            println!("  CC:     {}", draft.cc.join(", "));
+                        }
+                        println!("  Asunto: {}", draft.subject);
+                        println!("{}", draft.plain_preview);
+                    }
                 }
             })?;
         }

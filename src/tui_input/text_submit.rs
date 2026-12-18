@@ -384,6 +384,40 @@ pub(super) fn submit_text_input_modal(app: &mut App, trimmed: String, kind: Text
                 app.trigger_export_group_members(trimmed, all_groups);
             }
         }
+        TextInputKind::ExportUserPermissionsFilePath => {
+            if !trimmed.is_empty() {
+                if let Some(ref rep) = app.info_perm_report {
+                    match crate::group_export::write_user_permissions_export(
+                        rep,
+                        std::path::Path::new(&trimmed),
+                        None,
+                    ) {
+                        Ok(sum) => {
+                            app.status_toast = Some((
+                                match app.lang {
+                                    Lang::Es => format!(
+                                        "✓ Exportadas {} fila(s) en '{}' [{}]",
+                                        sum.rows_written,
+                                        sum.path,
+                                        sum.format.as_str()
+                                    ),
+                                    Lang::En => format!(
+                                        "✓ Exported {} row(s) to '{}' [{}]",
+                                        sum.rows_written,
+                                        sum.path,
+                                        sum.format.as_str()
+                                    ),
+                                },
+                                false,
+                            ));
+                        }
+                        Err(e) => {
+                            app.status_toast = Some((format!("✗ {}", e), true));
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

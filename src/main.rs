@@ -1,3 +1,4 @@
+pub mod access_email;
 pub mod api;
 pub mod app;
 pub mod auth;

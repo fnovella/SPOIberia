@@ -269,6 +269,23 @@ pub enum AuthCommand {
     Logout,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum EmailMethodArg {
+    Auto,
+    Graph,
+    Sharepoint,
+}
+
+impl From<EmailMethodArg> for crate::access_email::EmailSendMethod {
+    fn from(arg: EmailMethodArg) -> Self {
+        match arg {
+            EmailMethodArg::Auto => crate::access_email::EmailSendMethod::Auto,
+            EmailMethodArg::Graph => crate::access_email::EmailSendMethod::Graph,
+            EmailMethodArg::Sharepoint => crate::access_email::EmailSendMethod::SharePoint,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub enum SitesCommand {
     /// Lista los sitios SharePoint donde eres Administrador o Propietario
@@ -318,6 +335,39 @@ pub enum SitesCommand {
         /// Ruta relativa de carpeta dentro de la biblioteca (requiere --library)
         #[arg(long = "path")]
         path: Option<String>,
+        /// Incluir bibliotecas y carpetas con permisos propios a las que el usuario tiene acceso (Modo 1)
+        #[arg(long = "include-folders")]
+        include_folders: bool,
+        /// Incluir también subcarpetas que heredan permisos (Modo 2; activa --include-folders)
+        #[arg(long = "include-inherited")]
+        include_inherited: bool,
+        /// Profundidad máxima de carpetas al escanear con --include-folders (por defecto: 2 en bibliotecas >5000 ítems, 3 en el resto; 0 = sin límite)
+        #[arg(long = "max-depth")]
+        max_depth: Option<usize>,
+        /// Exportar el informe a un fichero `.csv` o `.json`
+        #[arg(long = "out")]
+        out: Option<PathBuf>,
+        /// Formato explícito de exportación (`csv` o `json`; por defecto se infiere de `--out`)
+        #[arg(long = "export-format", visible_alias = "type", value_enum)]
+        export_format: Option<GroupExportFormatArg>,
+        /// Enviar por correo al usuario el resumen con enlaces a bibliotecas y carpetas con acceso
+        #[arg(long = "send-email")]
+        send_email: bool,
+        /// Destinatario(s) alternativos separados por coma (por defecto, el email del usuario consultado)
+        #[arg(long = "email-to")]
+        email_to: Option<String>,
+        /// Destinatario(s) en copia (CC) separados por coma
+        #[arg(long = "email-cc")]
+        email_cc: Option<String>,
+        /// Asunto personalizado del correo
+        #[arg(long = "email-subject")]
+        email_subject: Option<String>,
+        /// Método de envío: auto (Graph -> SharePoint), graph o sharepoint
+        #[arg(long = "email-method", value_enum, default_value_t = EmailMethodArg::Auto)]
+        email_method: EmailMethodArg,
+        /// Previsualizar el correo sin enviarlo
+        #[arg(long = "dry-run")]
+        dry_run: bool,
     },
     /// Lista los elementos (ficheros y carpetas) de la papelera de reciclaje del sitio
     #[command(name = "recycle-bin")]
@@ -1909,6 +1959,45 @@ mod tests {
                     ..
                 }
             }) if user == "ana@contoso.com" && lib == "Documentos" && p == "01_Dir"
+        ));
+
+        let check_folders = Cli::try_parse_from([
+            "spoiberia",
+            "sites",
+            "check-permissions",
+            "--site",
+            "https://contoso.sharepoint.com/sites/Test",
+            "--user",
+            "ana@contoso.com",
+            "--include-folders",
+            "--include-inherited",
+            "--max-depth",
+            "4",
+            "--out",
+            "perms.csv",
+            "--send-email",
+            "--email-to",
+            "otro@contoso.com",
+            "--email-cc",
+            "jefe@contoso.com",
+            "--email-method",
+            "auto",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            check_folders.command,
+            Some(Commands::Sites {
+                action: SitesCommand::CheckPermissions {
+                    include_folders: true,
+                    include_inherited: true,
+                    max_depth: Some(4),
+                    out: Some(_),
+                    send_email: true,
+                    dry_run: true,
+                    ..
+                }
+            })
         ));
     }
 

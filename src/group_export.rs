@@ -465,6 +465,149 @@ pub fn default_export_filename(site_url: &str, group_title_if_single: Option<&st
     format!("exported-group-members-{}.csv", site_slug)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserPermExportSummary {
+    pub rows_written: usize,
+    pub path: String,
+    pub format: GroupExportFormat,
+}
+
+#[derive(Debug, Serialize)]
+struct CsvUserPermissionRow {
+    site_url: String,
+    user_title: String,
+    user_email: String,
+    user_login_name: String,
+    is_site_admin: String,
+    scope_kind: String,
+    library: String,
+    relative_path: String,
+    web_url: String,
+    has_unique_permissions: String,
+    has_access: String,
+    effective_level: String,
+    granted_via: String,
+}
+
+/// Generate a default `.csv` filename for user permissions export (`exported-user-perms-...csv`).
+pub fn default_user_perms_export_filename(site_url: &str, user_identifier: &str) -> String {
+    let site_slug = site_url
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .map(sanitize_filename_segment)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "site".to_string());
+    let user_slug = sanitize_filename_segment(user_identifier);
+    if user_slug.is_empty() {
+        format!("exported-user-perms-{}.csv", site_slug)
+    } else {
+        format!("exported-user-perms-{}-{}.csv", site_slug, user_slug)
+    }
+}
+
+/// Write a `UserEffectivePermissionsReport` (including `accessible_folders` when present)
+/// to `.csv` or `.json` with CSV formula-injection sanitization and `0o600` Unix permissions.
+pub fn write_user_permissions_export(
+    report: &crate::models::UserEffectivePermissionsReport,
+    output_path: &Path,
+    format_override: Option<GroupExportFormat>,
+) -> Result<UserPermExportSummary> {
+    if let Some(parent) = output_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).with_context(|| {
+                format!("No se pudo crear el directorio '{}'", parent.display())
+            })?;
+        }
+    }
+
+    let format = GroupExportFormat::from_path_or_override(output_path, format_override);
+    let rows_written = match format {
+        GroupExportFormat::Json => {
+            let json = serde_json::to_string_pretty(report)?;
+            fs::write(output_path, json)?;
+            if report.accessible_folders.is_empty() {
+                1
+            } else {
+                report.accessible_folders.len()
+            }
+        }
+        GroupExportFormat::Csv => {
+            let mut wtr = csv::Writer::from_path(output_path)
+                .with_context(|| format!("No se pudo crear '{}'", output_path.display()))?;
+            let mut count = 0usize;
+            if report.accessible_folders.is_empty() {
+                let via = report
+                    .sources
+                    .iter()
+                    .map(|s| format!("[{}] {} ({})", s.source_type, s.source_name, s.roles.join(", ")))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                wtr.serialize(CsvUserPermissionRow {
+                    site_url: sanitize_csv_cell(&report.site_url),
+                    user_title: sanitize_csv_cell(&report.user_title),
+                    user_email: sanitize_csv_cell(&report.user_email),
+                    user_login_name: sanitize_csv_cell(&report.user_login_name),
+                    is_site_admin: report.is_site_admin.to_string(),
+                    scope_kind: sanitize_csv_cell(&report.scope_kind),
+                    library: if report.scope_kind == "Library" {
+                        sanitize_csv_cell(&report.scope_target)
+                    } else {
+                        String::new()
+                    },
+                    relative_path: if report.scope_kind == "Folder" {
+                        sanitize_csv_cell(&report.scope_target)
+                    } else {
+                        String::new()
+                    },
+                    web_url: sanitize_csv_cell(&report.site_url),
+                    has_unique_permissions: report
+                        .has_unique_role_assignments
+                        .map(|b| b.to_string())
+                        .unwrap_or_default(),
+                    has_access: report.has_any_access.to_string(),
+                    effective_level: sanitize_csv_cell(&report.effective_level_summary),
+                    granted_via: sanitize_csv_cell(&via),
+                })?;
+                count = 1;
+            } else {
+                for entry in &report.accessible_folders {
+                    wtr.serialize(CsvUserPermissionRow {
+                        site_url: sanitize_csv_cell(&report.site_url),
+                        user_title: sanitize_csv_cell(&report.user_title),
+                        user_email: sanitize_csv_cell(&report.user_email),
+                        user_login_name: sanitize_csv_cell(&report.user_login_name),
+                        is_site_admin: report.is_site_admin.to_string(),
+                        scope_kind: sanitize_csv_cell(&entry.scope_kind),
+                        library: sanitize_csv_cell(&entry.library),
+                        relative_path: sanitize_csv_cell(&entry.relative_path),
+                        web_url: sanitize_csv_cell(&entry.web_url),
+                        has_unique_permissions: entry.has_unique_permissions.to_string(),
+                        has_access: entry.has_access.to_string(),
+                        effective_level: sanitize_csv_cell(&entry.effective_level),
+                        granted_via: sanitize_csv_cell(&entry.granted_via.join(" | ")),
+                    })?;
+                    count += 1;
+                }
+            }
+            wtr.flush()?;
+            count
+        }
+    };
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(output_path, fs::Permissions::from_mode(0o600));
+    }
+
+    Ok(UserPermExportSummary {
+        rows_written,
+        path: output_path.display().to_string(),
+        format,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -658,5 +801,75 @@ mod tests {
             ),
             "exported-group-members-testspo-integrantes-de-testspo.csv"
         );
+    }
+
+    #[test]
+    fn test_user_permissions_csv_and_json_export() {
+        use crate::models::{PermissionSource, UserEffectivePermissionsReport, UserFolderAccessEntry};
+
+        let report = UserEffectivePermissionsReport {
+            site_url: "https://contoso.sharepoint.com/sites/TestSite".to_string(),
+            scope_kind: "Site".to_string(),
+            scope_target: "https://contoso.sharepoint.com/sites/TestSite".to_string(),
+            has_unique_role_assignments: None,
+            user_title: "=Ana García".to_string(),
+            user_email: "ana@contoso.com".to_string(),
+            user_login_name: "i:0#.f|membership|ana@contoso.com".to_string(),
+            is_site_admin: false,
+            has_any_access: true,
+            effective_level_summary: "Read".to_string(),
+            effective_permissions: vec!["ViewListItems".to_string()],
+            permission_mask_high: 0,
+            permission_mask_low: 1,
+            sources: vec![PermissionSource {
+                source_type: "SharePointGroup".to_string(),
+                source_name: "Visitors".to_string(),
+                roles: vec!["Read".to_string()],
+            }],
+            other_user_groups: vec![],
+            notes: vec![],
+            folder_scan_mode: Some("unique".to_string()),
+            accessible_folders: vec![
+                UserFolderAccessEntry {
+                    library: "Documentos".to_string(),
+                    relative_path: String::new(),
+                    web_url: "https://contoso.sharepoint.com/sites/TestSite/Documentos%20compartidos".to_string(),
+                    scope_kind: "Library".to_string(),
+                    has_unique_permissions: false,
+                    has_access: true,
+                    effective_level: "Read".to_string(),
+                    granted_via: vec!["Visitors (Read)".to_string()],
+                },
+                UserFolderAccessEntry {
+                    library: "Documentos".to_string(),
+                    relative_path: "01_Private".to_string(),
+                    web_url: "https://contoso.sharepoint.com/sites/TestSite/Documentos%20compartidos/01_Private".to_string(),
+                    scope_kind: "Folder".to_string(),
+                    has_unique_permissions: true,
+                    has_access: true,
+                    effective_level: "Contribute".to_string(),
+                    granted_via: vec!["+TeamA (Contribute)".to_string()],
+                },
+            ],
+        };
+
+        let csv_path = temp_file("user_perms.csv");
+        let csv_sum = write_user_permissions_export(&report, &csv_path, None).unwrap();
+        assert_eq!(csv_sum.format, GroupExportFormat::Csv);
+        assert_eq!(csv_sum.rows_written, 2);
+        let csv_content = fs::read_to_string(&csv_path).unwrap();
+        let _ = fs::remove_file(&csv_path);
+        assert!(csv_content.contains("'=Ana García"));
+        assert!(csv_content.contains("'+TeamA (Contribute)"));
+        assert!(csv_content.contains("Documentos,01_Private,https://contoso.sharepoint.com/sites/TestSite/Documentos%20compartidos/01_Private,true,true,Contribute"));
+
+        let json_path = temp_file("user_perms.json");
+        let json_sum = write_user_permissions_export(&report, &json_path, None).unwrap();
+        assert_eq!(json_sum.format, GroupExportFormat::Json);
+        let parsed: UserEffectivePermissionsReport =
+            serde_json::from_str(&fs::read_to_string(&json_path).unwrap()).unwrap();
+        let _ = fs::remove_file(&json_path);
+        assert_eq!(parsed.accessible_folders.len(), 2);
+        assert_eq!(parsed.folder_scan_mode.as_deref(), Some("unique"));
     }
 }

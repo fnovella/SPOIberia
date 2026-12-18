@@ -235,6 +235,116 @@ pub(super) fn handle_tab_site_info_keys(app: &mut App, key: KeyEvent) {
                     ));
                 }
             }
+            KeyCode::Char('f') => {
+                app.info_perm_include_folders = !app.info_perm_include_folders;
+                if !app.info_perm_include_folders {
+                    app.info_perm_include_inherited = false;
+                }
+                if !app.info_perm_user_query.trim().is_empty() {
+                    let lib = app
+                        .info_perm_scope_library_idx
+                        .and_then(|idx| app.libraries.get(idx))
+                        .map(|l| l.title.clone());
+                    let path = if app.info_perm_scope_path.trim().is_empty() {
+                        None
+                    } else {
+                        Some(app.info_perm_scope_path.trim().to_string())
+                    };
+                    app.trigger_check_user_permissions(
+                        app.info_perm_user_query.clone(),
+                        lib,
+                        path,
+                    );
+                }
+            }
+            KeyCode::Char('i') => {
+                app.info_perm_include_inherited = !app.info_perm_include_inherited;
+                if app.info_perm_include_inherited {
+                    app.info_perm_include_folders = true;
+                }
+                if !app.info_perm_user_query.trim().is_empty() {
+                    let lib = app
+                        .info_perm_scope_library_idx
+                        .and_then(|idx| app.libraries.get(idx))
+                        .map(|l| l.title.clone());
+                    let path = if app.info_perm_scope_path.trim().is_empty() {
+                        None
+                    } else {
+                        Some(app.info_perm_scope_path.trim().to_string())
+                    };
+                    app.trigger_check_user_permissions(
+                        app.info_perm_user_query.clone(),
+                        lib,
+                        path,
+                    );
+                }
+            }
+            KeyCode::Char('e') => {
+                if let Some(ref rep) = app.info_perm_report {
+                    let user_slug = if rep.user_email.trim().is_empty() {
+                        rep.user_title.as_str()
+                    } else {
+                        rep.user_email.as_str()
+                    };
+                    let default_path = crate::group_export::default_user_perms_export_filename(
+                        &rep.site_url,
+                        user_slug,
+                    );
+                    app.modal = Modal::TextInput {
+                        title: app
+                            .lang
+                            .tr(
+                                "Exportar Permisos de Usuario",
+                                "Export User Permissions",
+                            )
+                            .to_string(),
+                        prompt: app
+                            .lang
+                            .tr(
+                                "Ruta del fichero de salida (.csv o .json):",
+                                "Output file path (.csv or .json):",
+                            )
+                            .to_string(),
+                        value: default_path,
+                        kind: TextInputKind::ExportUserPermissionsFilePath,
+                    };
+                } else {
+                    app.status_toast = Some((
+                        app.lang
+                            .tr(
+                                "Comprueba primero los permisos de un usuario (pulsa 'u')",
+                                "Check a user's permissions first (press 'u')",
+                            )
+                            .to_string(),
+                        true,
+                    ));
+                }
+            }
+            KeyCode::Char('m') => {
+                if let Some(ref rep) = app.info_perm_report {
+                    let default_subject = crate::access_email::default_access_email_subject(
+                        &rep.site_url,
+                        app.lang,
+                    );
+                    app.modal = Modal::ConfirmSendAccessEmail {
+                        to: rep.user_email.clone(),
+                        cc: String::new(),
+                        subject: default_subject,
+                        method: crate::access_email::EmailSendMethod::Auto,
+                        active_field: 0,
+                    };
+                } else {
+                    app.status_toast = Some((
+                        app.lang
+                            .tr(
+                                "Comprueba primero los permisos de un usuario (pulsa 'u')",
+                                "Check a user's permissions first (press 'u')",
+                            )
+                            .to_string(),
+                        true,
+                    ));
+                }
+            }
             KeyCode::Char('r') if !app.info_perm_user_query.trim().is_empty() => {
                 let lib = app
                     .info_perm_scope_library_idx

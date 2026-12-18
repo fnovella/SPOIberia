@@ -53,7 +53,7 @@ description: >-
   - Si la carpeta ya tiene permisos únicos, `folders grant` omite `BreakFolderInheritance` salvo que pases `--clear-subscopes`.
 - **Nombres de `--role` dependientes del idioma**: los niveles integrados estándar en español e inglés (`Read`/`Leer`, `Contribute`/`Colaborar`, `Edit`/`Editar`, `Full Control`/`Control total`, `Restricted View`/`Vista restringida`, `Restricted Read`/`Lectura restringida`, `View Only`/`Solo ver`, `Design`/`Diseño`, `Approve`/`Aprobar`, `Manage Hierarchy`/`Administrar jerarquía`) se resuelven automáticamente entre idiomas, pero consulta siempre `spoiberia folders roles --site <url> --json --non-interactive` para verificar niveles personalizados o nombres exactos del sitio.
 - **Permisos de grupo a nivel de sitio y `[SCA]`**: tanto la TUI (pestaña 1 `p`) como la CLI (`spoiberia groups grant|revoke|set-role`) permiten editar los roles de un grupo sobre el sitio completo (`AssignSiteRole`/`RemoveSiteRole`), y `spoiberia libraries member-manage status|disable|enable` automatiza bajar `AssociatedMember` y grupos personalizados no-Propietario con `ManageLists` (`Edit`/`Design` → `Contribute`, protegiendo `Full Control`; usa `--members-only` para tocar solo `AssociatedMember`) en sitio, bibliotecas con herencia rota y subsitios. `spoiberia sites admins` audita *Site Collection Administrators*, propietarios de sitio (`AssociatedOwner`) y propietarios del grupo M365 asociado.
-- **`sites storage` y `sites check-permissions`**: si pasas `--path`, es obligatorio especificar `--library`.
+- **`sites storage` y `sites check-permissions`**: si pasas `--path`, es obligatorio especificar `--library`. En `sites check-permissions`, `--include-folders` añade bibliotecas raíz y carpetas con permisos propios a las que accede el usuario (Modo 1), `--include-inherited` propaga además las subcarpetas heredadas (Modo 2), `--max-depth <N>` controla la profundidad (por defecto 2 en bibliotecas >5000 ítems, 3 en el resto; `0` sin límite, con tope de seguridad) y `--out <ruta.csv|.json>` (`--export-format csv|json`) exporta el informe. Con `--send-email` (o `--email-to`, `--email-cc`, `--email-subject`, `--email-method auto|graph|sharepoint`) envía un correo HTML con enlaces directos (intenta Graph `me/sendMail` y hace respaldo a SharePoint `SendEmail`); usa siempre `--dry-run` antes para previsualizar.
 - **`sites restore-recycle-bin` no genera transacción SQLite**: restaura directamente en SharePoint; `tx revert` no puede deshacerlo. Lista primero con `sites recycle-bin` y valida con `--dry-run`.
 - **`clone`**:
   - Modo por defecto: `additive` (añade *Site Collection Administrators* del origen que falten en destino).
@@ -79,7 +79,7 @@ spoiberia sites admins --site "<URL>" --json --non-interactive
 ### 2. Diagnóstico de almacenamiento y permisos efectivos
 ```bash
 spoiberia sites storage --site "<URL>" [--library "<LIB>" --path "<RUTA>"] --json --non-interactive
-spoiberia sites check-permissions --site "<URL>" --user "<UPN>" [--library "<LIB>" --path "<RUTA>"] --json --non-interactive
+spoiberia sites check-permissions --site "<URL>" --user "<UPN>" [--library "<LIB>" --path "<RUTA>"] [--include-folders] [--include-inherited] [--max-depth <N>] [--out "<ruta.csv|.json>"] [--send-email --dry-run] --json --non-interactive
 spoiberia folders roles --site "<URL>" --json --non-interactive
 ```
 
@@ -88,6 +88,7 @@ spoiberia folders roles --site "<URL>" --json --non-interactive
 spoiberia users search -q "<texto>" --site "<URL>" --json --non-interactive
 spoiberia groups list --site "<URL>" --json --non-interactive
 spoiberia groups members --site "<URL>" --group "<NOMBRE_O_ID>" --json --non-interactive
+spoiberia groups export --site "<URL>" [--group "<GRUPO>" ... | --all] [--include-sca] [--include-empty] [--unique] --out "<ruta.csv|.json>" --json --non-interactive
 spoiberia groups set-role --site "<URL>" --group "<GRUPO>" --role "Contribute" --note "<motivo>" --dry-run --json --non-interactive
 spoiberia groups grant --site "<URL>" --group "<GRUPO>" --role "<ROL>" --note "<motivo>" --dry-run --json --non-interactive
 spoiberia groups revoke --site "<URL>" --group "<GRUPO>" --role "<ROL>" --note "<motivo>" --dry-run --json --non-interactive

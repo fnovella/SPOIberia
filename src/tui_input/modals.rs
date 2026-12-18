@@ -1125,6 +1125,59 @@ pub(super) fn handle_modal_key(app: &mut App, key: KeyEvent) {
         Modal::EditRoleDefinition { .. } => handle_edit_role_definition_modal_key(app, key),
         Modal::ClonePlanningProgress => {}
         Modal::CloneExecutionLog => {}
+        Modal::ConfirmSendAccessEmail {
+            to,
+            cc,
+            subject,
+            method,
+            active_field,
+        } => match key.code {
+            KeyCode::Esc => {
+                app.modal = Modal::None;
+            }
+            KeyCode::Tab | KeyCode::Down => {
+                *active_field = (*active_field + 1) % 4;
+            }
+            KeyCode::BackTab | KeyCode::Up => {
+                *active_field = (*active_field + 3) % 4;
+            }
+            KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if *active_field == 3 => {
+                *method = method.cycle();
+            }
+            KeyCode::Backspace => match *active_field {
+                0 => {
+                    to.pop();
+                }
+                1 => {
+                    cc.pop();
+                }
+                2 => {
+                    subject.pop();
+                }
+                _ => {}
+            },
+            KeyCode::Enter => {
+                let to_val = to.clone();
+                let cc_val = cc.clone();
+                let subject_val = subject.clone();
+                let method_val = *method;
+                app.modal = Modal::None;
+                app.trigger_send_access_email(to_val, cc_val, subject_val, method_val);
+            }
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                match *active_field {
+                    0 => to.push(c),
+                    1 => cc.push(c),
+                    2 => subject.push(c),
+                    _ => {}
+                }
+            }
+            _ => {}
+        },
     }
 }
 

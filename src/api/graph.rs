@@ -394,6 +394,57 @@ impl GraphClient {
             .collect())
     }
 
+    /// Send an HTML email from the signed-in user's M365 mailbox via Microsoft Graph `/me/sendMail`.
+    pub async fn send_mail(
+        &self,
+        to: &[String],
+        cc: &[String],
+        subject: &str,
+        html_body: &str,
+    ) -> Result<()> {
+        let token = self.graph_token().await?;
+        let to_recipients: Vec<serde_json::Value> = to
+            .iter()
+            .map(|addr| serde_json::json!({ "emailAddress": { "address": addr } }))
+            .collect();
+        let cc_recipients: Vec<serde_json::Value> = cc
+            .iter()
+            .map(|addr| serde_json::json!({ "emailAddress": { "address": addr } }))
+            .collect();
+
+        let payload = serde_json::json!({
+            "message": {
+                "subject": subject,
+                "body": {
+                    "contentType": "HTML",
+                    "content": html_body
+                },
+                "toRecipients": to_recipients,
+                "ccRecipients": cc_recipients
+            },
+            "saveToSentItems": true
+        });
+
+        let resp = send_with_retry(|| {
+            self.http
+                .post("https://graph.microsoft.com/v1.0/me/sendMail")
+                .bearer_auth(&token)
+                .json(&payload)
+        })
+        .await?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(anyhow::anyhow!(
+                "Error enviando correo vía Microsoft Graph (HTTP {}): {}",
+                status,
+                crate::api::truncate_error_body(&body)
+            ));
+        }
+        Ok(())
+    }
+
     fn map_users(items: Vec<GraphUserItem>) -> Vec<DirectoryUser> {
         items
             .into_iter()

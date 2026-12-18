@@ -260,6 +260,21 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
         ),
         Modal::ClonePlanningProgress => draw_clone_planning_modal(f, app),
         Modal::CloneExecutionLog => draw_clone_execution_modal(f, app),
+        Modal::ConfirmSendAccessEmail {
+            to,
+            cc,
+            subject,
+            method,
+            active_field,
+        } => draw_confirm_send_access_email_modal(
+            f,
+            app,
+            to,
+            cc,
+            subject,
+            *method,
+            *active_field,
+        ),
     }
 }
 
@@ -305,6 +320,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from(""),
             Line::from("• Módulo 4 — Otros (Pestaña 4):"),
             Line::from("  ↑ / ↓ (j/k) Métrica de almacenamiento, Comprobar permisos, Papelera y Roles (Niveles de permiso)"),
+            Line::from("              Permisos: u usuario, s ámbito, p carpeta, f carpetas (únicas), i heredadas, e exportar CSV/JSON, m enviar correo"),
             Line::from("              Papelera: Espacio marcar, Enter/R restaurar, / filtrar, s etapa, t tipo, o/d ordenar, r recargar"),
             Line::from("              Roles: n nuevo, Enter/e editar, d eliminar, x exportar JSON, i importar JSON"),
             Line::from(""),
@@ -356,6 +372,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from(""),
             Line::from("• Module 4 — Other (Tab 4):"),
             Line::from("  ↑ / ↓ (j/k) Storage metrics, Check permissions, Recycle Bin, and Roles (Permission levels)"),
+            Line::from("              Perms: u user, s scope, p folder, f folders (unique), i inherited, e export CSV/JSON, m send email"),
             Line::from("              Recycle Bin: Space mark, Enter/R restore, / filter, s stage, t type, o/d sort, r refresh"),
             Line::from("              Roles: n new, Enter/e edit, d delete, x export JSON, i import JSON"),
             Line::from(""),
@@ -2977,4 +2994,110 @@ fn draw_edit_role_definition_modal(
             .wrap(Wrap { trim: true }),
         chunks[2],
     );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_confirm_send_access_email_modal(
+    f: &mut Frame<'_>,
+    app: &App,
+    to: &str,
+    cc: &str,
+    subject: &str,
+    method: crate::access_email::EmailSendMethod,
+    active_field: usize,
+) {
+    let lang = app.lang;
+    let area = centered_rect(72, 56, f.area());
+    f.render_widget(Clear, area);
+
+    let block = Block::default()
+        .title(lang.tr(
+            " Enviar Correo con Accesos y Enlaces ",
+            " Send Access Summary Email ",
+        ))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Cyan));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    let field_style = |idx: usize| {
+        if active_field == idx {
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::White)
+        }
+    };
+    let cursor = |idx: usize| if active_field == idx { "_" } else { "" };
+
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(lang.tr("Para:   ", "To:     "), Style::default().fg(Color::Cyan)),
+            Span::styled(format!("{}{}", to, cursor(0)), field_style(0)),
+        ]),
+        Line::from(vec![
+            Span::styled("CC:     ", Style::default().fg(Color::Cyan)),
+            Span::styled(format!("{}{}", cc, cursor(1)), field_style(1)),
+        ]),
+        Line::from(vec![
+            Span::styled(lang.tr("Asunto: ", "Subject:"), Style::default().fg(Color::Cyan)),
+            Span::styled(format!("{}{}", subject, cursor(2)), field_style(2)),
+        ]),
+        Line::from(vec![
+            Span::styled(lang.tr("Método: ", "Method: "), Style::default().fg(Color::Cyan)),
+            Span::styled(
+                format!("< {} >", method.as_str()),
+                field_style(3),
+            ),
+        ]),
+        Line::from(""),
+    ];
+
+    if let Some(ref rep) = app.info_perm_report {
+        let libs_cnt = rep
+            .accessible_folders
+            .iter()
+            .filter(|e| e.scope_kind == "Library" && e.has_access)
+            .count();
+        let fld_cnt = rep
+            .accessible_folders
+            .iter()
+            .filter(|e| e.scope_kind == "Folder" && e.has_access)
+            .count();
+        if rep.folder_scan_mode.is_none() {
+            lines.push(Line::from(Span::styled(
+                lang.tr(
+                    "ℹ Aún no has escaneado carpetas (pulsa 'f' antes si quieres incluir el listado de carpetas).",
+                    "ℹ Folders not scanned yet (press 'f' first if you want to include the folder list).",
+                ),
+                Style::default().fg(Color::Yellow),
+            )));
+        } else {
+            lines.push(Line::from(Span::styled(
+                match lang {
+                    Lang::Es => format!(
+                        "Contenido: {} biblioteca(s) y {} carpeta(s) con enlace directo.",
+                        libs_cnt, fld_cnt
+                    ),
+                    Lang::En => format!(
+                        "Content: {} library(ies) and {} folder(s) with direct links.",
+                        libs_cnt, fld_cnt
+                    ),
+                },
+                Style::default().fg(Color::LightGreen),
+            )));
+        }
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        lang.tr(
+            "[Enter] Enviar | [Tab/↑↓] Campo | [←/→/Espacio] Cambiar método | [Esc] Cancelar",
+            "[Enter] Send | [Tab/↑↓] Field | [←/→/Space] Switch method | [Esc] Cancel",
+        ),
+        Style::default().fg(Color::DarkGray),
+    )));
+
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
 }

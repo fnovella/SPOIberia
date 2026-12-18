@@ -1007,14 +1007,24 @@ impl App {
         let Some(site) = self.current_site.clone() else {
             return;
         };
+        let include_folders = self.info_perm_include_folders;
+        let include_inherited = self.info_perm_include_inherited;
         self.info_perm_user_query = user_identifier.clone();
         self.busy_message = Some(
-            match self.lang {
-                Lang::Es => format!(
+            match (self.lang, include_folders || include_inherited) {
+                (Lang::Es, true) => format!(
+                    "Comprobando permisos efectivos y carpetas accesibles de '{}'...",
+                    user_identifier
+                ),
+                (Lang::En, true) => format!(
+                    "Checking effective permissions and accessible folders for '{}'...",
+                    user_identifier
+                ),
+                (Lang::Es, false) => format!(
                     "Comprobando permisos efectivos de '{}'...",
                     user_identifier
                 ),
-                Lang::En => format!(
+                (Lang::En, false) => format!(
                     "Checking effective permissions for '{}'...",
                     user_identifier
                 ),
@@ -1024,16 +1034,68 @@ impl App {
         let tx = self.tx_sender.clone();
         tokio::spawn(async move {
             match spo
-                .check_user_permissions(
+                .check_user_permissions_with_folders(
                     &site.url,
                     &user_identifier,
                     library.as_deref(),
                     relative_path.as_deref(),
+                    include_folders,
+                    include_inherited,
+                    None,
                 )
                 .await
             {
                 Ok(report) => {
                     let _ = tx.send(AsyncEvent::UserPermissionsChecked(report));
+                }
+                Err(e) => {
+                    let _ = tx.send(AsyncEvent::Error(e.to_string()));
+                }
+            }
+        });
+    }
+
+    pub fn trigger_send_access_email(
+        &mut self,
+        to: String,
+        cc: String,
+        subject: String,
+        method: crate::access_email::EmailSendMethod,
+    ) {
+        let Some(ref report) = self.info_perm_report else {
+            return;
+        };
+        let draft = match crate::access_email::build_access_email_draft(
+            report,
+            self.lang,
+            Some(&to),
+            Some(&cc),
+            Some(&subject),
+        ) {
+            Ok(d) => d,
+            Err(e) => {
+                self.status_toast = Some((format!("✗ {}", e), true));
+                return;
+            }
+        };
+        let site_url = report.site_url.clone();
+        self.busy_message = Some(match self.lang {
+            Lang::Es => format!("Enviando correo de accesos a {}...", draft.to.join(", ")),
+            Lang::En => format!("Sending access email to {}...", draft.to.join(", ")),
+        });
+        let graph = self.graph.clone();
+        let spo = self.spo.clone();
+        let tx = self.tx_sender.clone();
+        tokio::spawn(async move {
+            match crate::access_email::send_access_email(&graph, &spo, &site_url, &draft, method)
+                .await
+            {
+                Ok(res) => {
+                    let _ = tx.send(AsyncEvent::AccessEmailSent {
+                        to: res.to.join(", "),
+                        method_used: res.method_used,
+                        fallback_note: res.fallback_note,
+                    });
                 }
                 Err(e) => {
                     let _ = tx.send(AsyncEvent::Error(e.to_string()));

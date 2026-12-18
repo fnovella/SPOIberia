@@ -1734,6 +1734,12 @@ fn draw_info_check_permissions_pane(f: &mut Frame<'_>, app: &App, area: Rect, fo
         app.info_perm_user_query.clone()
     };
 
+    let folder_mode_label = match (app.info_perm_include_folders, app.info_perm_include_inherited) {
+        (false, false) => lang.tr("No", "Off"),
+        (_, true) => lang.tr("Todas (+heredadas)", "All (+inherited)"),
+        (true, false) => lang.tr("Únicas", "Unique only"),
+    };
+
     let header_lines = vec![
         Line::from(vec![
             Span::styled(
@@ -1743,6 +1749,18 @@ fn draw_info_check_permissions_pane(f: &mut Frame<'_>, app: &App, area: Rect, fo
             Span::styled(
                 scope_label,
                 Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                lang.tr("  |  Carpetas: ", "  |  Folders: "),
+                Style::default().fg(Color::DarkGray),
+            ),
+            Span::styled(
+                folder_mode_label,
+                Style::default().fg(if app.info_perm_include_folders || app.info_perm_include_inherited {
+                    Color::LightGreen
+                } else {
+                    Color::Gray
+                }),
             ),
         ]),
         Line::from(vec![
@@ -1754,8 +1772,8 @@ fn draw_info_check_permissions_pane(f: &mut Frame<'_>, app: &App, area: Rect, fo
         ]),
         Line::from(Span::styled(
             lang.tr(
-                "u: buscar usuario | s: cambiar ámbito (Sitio/Biblioteca) | p: carpeta | r: recomprobar",
-                "u: pick user | s: cycle scope (Site/Library) | p: folder path | r: recheck",
+                "u: usuario | s: ámbito | p: carpeta | f: carpetas | i: heredadas | e: exportar | m: correo | r: recomprobar",
+                "u: user | s: scope | p: folder | f: folders | i: inherited | e: export | m: email | r: recheck",
             ),
             Style::default().fg(Color::DarkGray),
         )),
@@ -1864,6 +1882,71 @@ fn draw_info_check_permissions_pane(f: &mut Frame<'_>, app: &App, area: Rect, fo
                     Span::styled("  • ", Style::default().fg(Color::DarkGray)),
                     Span::styled(grp, Style::default().fg(Color::Gray)),
                 ]));
+            }
+        }
+        if let Some(ref mode) = rep.folder_scan_mode {
+            report_lines.push(Line::from(""));
+            let mode_str = if mode == "all" {
+                lang.tr("todas las carpetas", "all folders")
+            } else {
+                lang.tr("permisos propios", "unique permissions")
+            };
+            report_lines.push(Line::from(Span::styled(
+                format!(
+                    "{} ({} — {}):",
+                    lang.tr(
+                        "Bibliotecas y carpetas con acceso",
+                        "Accessible libraries & folders",
+                    ),
+                    rep.accessible_folders.len(),
+                    mode_str
+                ),
+                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            )));
+            if rep.accessible_folders.is_empty() {
+                report_lines.push(Line::from(Span::styled(
+                    lang.tr(
+                        "  (Ninguna biblioteca o carpeta con acceso)",
+                        "  (No accessible library or folder)",
+                    ),
+                    Style::default().fg(Color::DarkGray),
+                )));
+            } else {
+                for entry in &rep.accessible_folders {
+                    let (tag, tag_color) = if !entry.has_access {
+                        (lang.tr("[Revocada]", "[Revoked]"), Color::LightRed)
+                    } else if entry.scope_kind == "Library" {
+                        (lang.tr("[Biblioteca]", "[Library]"), Color::Cyan)
+                    } else if entry.has_unique_permissions {
+                        (lang.tr("[Única]", "[Unique]"), Color::Yellow)
+                    } else {
+                        (lang.tr("[Heredada]", "[Inherited]"), Color::Gray)
+                    };
+                    let target = if entry.relative_path.is_empty() {
+                        entry.library.clone()
+                    } else {
+                        format!("{}/{}", entry.library, entry.relative_path)
+                    };
+                    let mut spans = vec![
+                        Span::styled(format!("  {} ", tag), Style::default().fg(tag_color)),
+                        Span::styled(target, Style::default().fg(Color::White)),
+                        Span::styled(
+                            format!(" => {}", entry.effective_level),
+                            Style::default().fg(if entry.has_access {
+                                Color::LightGreen
+                            } else {
+                                Color::LightRed
+                            }),
+                        ),
+                    ];
+                    if !entry.granted_via.is_empty() {
+                        spans.push(Span::styled(
+                            format!(" ({})", entry.granted_via.join(", ")),
+                            Style::default().fg(Color::DarkGray),
+                        ));
+                    }
+                    report_lines.push(Line::from(spans));
+                }
             }
         }
         report_lines.push(Line::from(""));
