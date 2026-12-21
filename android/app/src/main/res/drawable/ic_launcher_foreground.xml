@@ -10,7 +10,7 @@
         android:pivotY="256"
         android:scaleX="0.72"
         android:scaleY="0.72">
-        <!-- Subtle shadow backing for contrast on Acciona Red -->
+        <!-- Subtle shadow backing for contrast on red background -->
         <path
             android:fillColor="#40330006"
             android:pathData="M268,86 A102,102 0 1,0 267.9,86 Z" />

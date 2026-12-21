@@ -1921,14 +1921,14 @@ mod tests {
         app.info_section = InfoSection::RecycleBin;
         app.current_site = Some(SpoSite {
             title: "C4003E Amazon".to_string(),
-            url: "https://acciona365.sharepoint.com/sites/C4003E".to_string(),
+            url: "https://contoso.sharepoint.com/sites/DemoSite".to_string(),
             description: None,
             role: SiteRole::SiteAdmin,
             is_site_admin: true,
         });
 
         app.handle_async_event(AsyncEvent::RecycleBinLoaded(RecycleBinReport {
-            site_url: "https://acciona365.sharepoint.com/sites/C4003E".to_string(),
+            site_url: "https://contoso.sharepoint.com/sites/DemoSite".to_string(),
             scope: "Site".to_string(),
             total_items: 2,
             total_size_bytes: 2048,
@@ -1947,7 +1947,7 @@ mod tests {
                     size_bytes: 0,
                     deleted_date: "2026-12-01T10:00:00Z".to_string(),
                     deleted_by_name: "Aranda Cordoba, Hector".to_string(),
-                    deleted_by_email: "haranda@acciona.com".to_string(),
+                    deleted_by_email: "alice@contoso.com".to_string(),
                     author_name: "Aranda Cordoba, Hector".to_string(),
                 },
                 RecycleBinItem {
@@ -1962,7 +1962,7 @@ mod tests {
                     size_bytes: 2048,
                     deleted_date: "2026-12-01T11:00:00Z".to_string(),
                     deleted_by_name: "Novella".to_string(),
-                    deleted_by_email: "novella@acciona.com".to_string(),
+                    deleted_by_email: "bob@contoso.com".to_string(),
                     author_name: "Novella".to_string(),
                 },
             ],

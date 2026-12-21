@@ -381,7 +381,7 @@ Si deseas que esté disponible globalmente fuera de este repositorio, puedes enl
 
 ## Aplicación Android (`arm64-v8a`)
 
-Aplicación nativa en **Kotlin / Jetpack Compose** respaldada por el mismo núcleo Rust (`libspoiberia.so` vía JNI), con soporte multilenguaje reactivo (**Auto**, **Español**, **English**), **Ayuda interna** en cada pantalla, navegación nativa con el botón **«Atrás»** e icono adaptativo de SharePoint sobre fondo rojo Acciona.
+Aplicación nativa en **Kotlin / Jetpack Compose** respaldada por el mismo núcleo Rust (`libspoiberia.so` vía JNI), con soporte multilenguaje reactivo (**Auto**, **Español**, **English**), **Ayuda interna** en cada pantalla, navegación nativa con el botón **«Atrás»** e icono adaptativo de SharePoint sobre fondo rojo.
 
 - **Funcionalidades incluidas** (paridad completa salvo clonación de sitios, exclusiva de escritorio/CLI):
   - **Login OAuth2 + PKCE** mediante Chrome Custom Tabs (sin Device Code).

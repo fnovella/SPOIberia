@@ -1719,7 +1719,7 @@ mod tests {
             "Size": "204800",
             "DeletedDate": "2026-12-01T10:00:00Z",
             "DeletedByName": "Aranda Cordoba, Hector",
-            "DeletedByEmail": "haranda@acciona.com",
+            "DeletedByEmail": "alice@contoso.com",
             "AuthorName": "Novella Benavent, Francisco Javier"
         });
         let file_item = parse_recycle_bin_item_json(&file_json).unwrap();
@@ -1740,7 +1740,7 @@ mod tests {
             "Size": 4096,
             "DeletedDate": "2026-12-01T11:30:00Z",
             "DeletedByName": "Usuario Prueba",
-            "DeletedByEmail": "prueba@acciona.com",
+            "DeletedByEmail": "bob@contoso.com",
             "AuthorName": "Usuario Prueba"
         });
         let folder_item = parse_recycle_bin_item_json(&folder_json).unwrap();

@@ -791,12 +791,12 @@ mod tests {
         assert!(!is_sca_selector("Integrantes"));
 
         assert_eq!(
-            default_export_filename("https://acciona365.sharepoint.com/sites/TESTSPO/", None),
+            default_export_filename("https://contoso.sharepoint.com/sites/TESTSPO/", None),
             "exported-group-members-testspo.csv"
         );
         assert_eq!(
             default_export_filename(
-                "https://acciona365.sharepoint.com/sites/TESTSPO",
+                "https://contoso.sharepoint.com/sites/TESTSPO",
                 Some("Integrantes de TESTSPO")
             ),
             "exported-group-members-testspo-integrantes-de-testspo.csv"

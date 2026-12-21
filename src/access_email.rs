@@ -348,8 +348,8 @@ mod tests {
             scope_target: "https://contoso.sharepoint.com/sites/C3078E".to_string(),
             has_unique_role_assignments: None,
             user_title: "Jaime <script>alert(1)</script>".to_string(),
-            user_email: "jareinoso@acciona.com".to_string(),
-            user_login_name: "i:0#.f|membership|jareinoso@acciona.com".to_string(),
+            user_email: "user@contoso.com".to_string(),
+            user_login_name: "i:0#.f|membership|user@contoso.com".to_string(),
             is_site_admin: false,
             has_any_access: true,
             effective_level_summary: "Edit".to_string(),
@@ -396,13 +396,13 @@ mod tests {
             &rep,
             Lang::Es,
             None,
-            Some("boss@acciona.com; admin@acciona.com"),
+            Some("boss@contoso.com; admin@contoso.com"),
             None,
         )
         .unwrap();
 
-        assert_eq!(draft.to, vec!["jareinoso@acciona.com"]);
-        assert_eq!(draft.cc, vec!["boss@acciona.com", "admin@acciona.com"]);
+        assert_eq!(draft.to, vec!["user@contoso.com"]);
+        assert_eq!(draft.cc, vec!["boss@contoso.com", "admin@contoso.com"]);
         assert_eq!(draft.subject, "Accesos en SharePoint — C3078E");
         assert!(!draft.html_body.contains("<script>"));
         assert!(draft.html_body.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));

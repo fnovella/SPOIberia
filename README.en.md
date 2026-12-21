@@ -381,7 +381,7 @@ To make it globally available outside this repository, symlink or copy `.agents/
 
 ## Android App (`arm64-v8a`)
 
-Native **Kotlin / Jetpack Compose** app powered by the same Rust core (`libspoiberia.so` via JNI), featuring instant multi-language switching (**Auto**, **Español**, **English**), built-in **Help** on every screen, native system **Back** navigation, and an adaptive SharePoint-on-Acciona-Red launcher icon.
+Native **Kotlin / Jetpack Compose** app powered by the same Rust core (`libspoiberia.so` via JNI), featuring instant multi-language switching (**Auto**, **Español**, **English**), built-in **Help** on every screen, native system **Back** navigation, and an adaptive red-background SharePoint launcher icon.
 
 - **Included features** (full parity excluding site cloning, which remains desktop/CLI-only):
   - **OAuth2 + PKCE sign-in** via Chrome Custom Tabs (no Device Code).
