@@ -25,6 +25,7 @@ description: >-
    - **No uses `-o csv`** esperando formato CSV: actualmente serializa JSON compacto.
 3. **Resolución del binario y entorno**:
    - Usa `spoiberia` si está en `PATH`; dentro del repo puedes recurrir a `./target/release/spoiberia`, `./target/debug/spoiberia` o `./dist/spoiberia-*`.
+   - Para la **app Android** (`android/`, `arm64-v8a`, sin clonación): compila con `./scripts/build-android.sh [debug|release]` (genera `dist/spoiberia-android-arm64.apk` en `release`) y ejecuta sus tests con `gradle -p android testDebugUnitTest`.
    - Requiere salida HTTPS hacia Microsoft Graph (`graph.microsoft.com`) y SharePoint Online (`*.sharepoint.com`), más lectura/escritura en el directorio de configuración del usuario (`session.json` con permisos `0600` y `spoiberia.db`).
 4. **Validaciones de entrada**:
    - `--site`, `--source-site` y `--target-site` deben usar `https://` y no contener credenciales embebidas (`user:pass@`).

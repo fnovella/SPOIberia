@@ -2,7 +2,7 @@
 
 🇪🇸 Español | [🇬🇧 English](README.en.md)
 
-Aplicación multiplataforma escrita en **Rust** con **arquitectura dual** (**Interfaz TUI interactiva** + **CLI Headless para Agentes Autónomos**) para la gestión de autorizaciones, aprovisionamiento de bibliotecas/carpetas desde matrices externas y clonado completo de sitios en **SharePoint Online (Microsoft 365)** con persistencia transaccional y **Rollback en SQLite**.
+Aplicación multiplataforma escrita en **Rust** con **arquitectura triple** (**Interfaz TUI interactiva**, **CLI Headless para Agentes Autónomos** y **App Android nativa en Jetpack Compose + Rust JNI**) para la gestión de autorizaciones, aprovisionamiento de bibliotecas/carpetas desde matrices externas y clonado completo de sitios en **SharePoint Online (Microsoft 365)** con persistencia transaccional y **Rollback en SQLite**.
 
 ---
 
@@ -379,9 +379,31 @@ Si deseas que esté disponible globalmente fuera de este repositorio, puedes enl
 
 ---
 
-## Compilación de Binarios Multiplataforma (Linux, Windows y macOS)
+## Aplicación Android (`arm64-v8a`)
 
-Ejecuta el script de construcción para generar los ejecutables autónomos en `./dist/`:
+Aplicación nativa en **Kotlin / Jetpack Compose** respaldada por el mismo núcleo Rust (`libspoiberia.so` vía JNI), con soporte multilenguaje reactivo (**Auto**, **Español**, **English**), **Ayuda interna** en cada pantalla, navegación nativa con el botón **«Atrás»** e icono adaptativo de SharePoint sobre fondo rojo Acciona.
+
+- **Funcionalidades incluidas** (paridad completa salvo clonación de sitios, exclusiva de escritorio/CLI):
+  - **Login OAuth2 + PKCE** mediante Chrome Custom Tabs (sin Device Code).
+  - **Sitios, Resumen y Almacenamiento**: búsqueda, apertura por URL HTTPS, uso/cuota, papelera y bibliotecas principales.
+  - **Permisos efectivos de usuario**: filtros por biblioteca/carpeta, inclusión de carpetas únicas o heredadas, exportación **CSV/JSON** (SAF) y **correo de acceso** (ES/EN).
+  - **Grupos y `[SCA]`**: gestión de Administradores de colección, crear/borrar grupos personalizados, editar roles de sitio y exportar miembros **CSV/JSON**.
+  - **Bibliotecas y Carpetas**: crear bibliotecas/subcarpetas, asignar/revocar permisos, romper y restaurar herencia.
+  - **Hub «Más»**: **Políticas del sitio** (Sync offline, accesos directos OneDrive, `MembersCanShare`, `member-manage`), **Papelera de reciclaje** (filtros + restauración múltiple), **Roles personalizados** (CRUD + import/export JSON), **Matriz de permisos** (export/import CSV/JSON con previsualización y encolado), **Cola de Staging** e **Historial y Rollback LIFO en SQLite**.
+- **Compilación, tests e instalación local**:
+  ```bash
+  ./scripts/build-android.sh debug      # APK debug (android/app/build/outputs/apk/debug/app-debug.apk)
+  ./scripts/build-android.sh release    # APK release R8 (dist/spoiberia-android-arm64.apk)
+  gradle -p android testDebugUnitTest   # Tests unitarios y de UI Compose (Robolectric)
+  adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+  ```
+- **Firma de release (opcional)**: si defines `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD` (o en GitHub Secrets con `ANDROID_KEYSTORE_BASE64`), `assembleRelease` firma con tu keystore; si no, usa la clave `debug` como fallback.
+
+---
+
+## Compilación de Binarios Multiplataforma (Linux, Windows, macOS y Android)
+
+Ejecuta el script de construcción para generar los ejecutables autónomos en `./dist/` (añade `SKIP_ANDROID=1` para omitir el APK):
 
 ```bash
 ./scripts/build-release.sh
@@ -391,3 +413,4 @@ Artefactos generados en `dist/`:
 - `dist/spoiberia-linux-x86_64` (Linux ELF 64-bit)
 - `dist/spoiberia-windows-x86_64.exe` (Windows PE32+ 64-bit)
 - `dist/spoiberia-macos-aarch64` (macOS Apple Silicon Mach-O 64-bit)
+- `dist/spoiberia-android-arm64.apk` (Android ARM64 release APK optimizado con R8)

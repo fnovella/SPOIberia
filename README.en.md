@@ -2,7 +2,7 @@
 
 [🇪🇸 Español](README.md) | 🇬🇧 English
 
-Cross-platform **Rust** application with a **dual architecture** (**interactive TUI** + **headless CLI for autonomous agents**) for managing permissions, provisioning document libraries and folders from external matrices, and cloning full **SharePoint Online (Microsoft 365)** sites with transactional persistence and **SQLite Rollback**.
+Cross-platform **Rust** application with a **triple architecture** (**interactive TUI**, **headless CLI for autonomous agents**, and **native Android app in Jetpack Compose + Rust JNI**) for managing permissions, provisioning document libraries and folders from external matrices, and cloning full **SharePoint Online (Microsoft 365)** sites with transactional persistence and **SQLite Rollback**.
 
 ---
 
@@ -379,9 +379,31 @@ To make it globally available outside this repository, symlink or copy `.agents/
 
 ---
 
-## Multi-Platform Release Build (Linux, Windows & macOS)
+## Android App (`arm64-v8a`)
 
-Run the build script to generate standalone executables in `./dist/`:
+Native **Kotlin / Jetpack Compose** app powered by the same Rust core (`libspoiberia.so` via JNI), featuring instant multi-language switching (**Auto**, **Español**, **English**), built-in **Help** on every screen, native system **Back** navigation, and an adaptive SharePoint-on-Acciona-Red launcher icon.
+
+- **Included features** (full parity excluding site cloning, which remains desktop/CLI-only):
+  - **OAuth2 + PKCE sign-in** via Chrome Custom Tabs (no Device Code).
+  - **Sites, Summary & Storage**: search, open by HTTPS URL, storage usage/quota, recycle bin size, and top libraries.
+  - **Effective user permissions**: optional library/folder scope, unique or inherited folder scan, **CSV/JSON** export (SAF), and **access email** (ES/EN).
+  - **Groups & `[SCA]`**: manage Site Collection Administrators, create/delete custom groups, edit site permission levels, and export members to **CSV/JSON**.
+  - **Libraries & Folders**: create libraries/subfolders, grant/revoke permissions, break and reset inheritance.
+  - **"More" hub**: **Site Policies** (Offline Sync, OneDrive Shortcuts, `MembersCanShare`, `member-manage`), **Recycle Bin** (filters + multi-restore), **Custom Roles** (CRUD + JSON import/export), **Permissions Matrix** (CSV/JSON export/import with preview & queue), **Staging Queue**, and **SQLite Transaction History & LIFO Rollback**.
+- **Local build, test & install**:
+  ```bash
+  ./scripts/build-android.sh debug      # Debug APK (android/app/build/outputs/apk/debug/app-debug.apk)
+  ./scripts/build-android.sh release    # R8 release APK (dist/spoiberia-android-arm64.apk)
+  gradle -p android testDebugUnitTest   # Unit & Compose UI tests (Robolectric)
+  adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+  ```
+- **Release signing (optional)**: set `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` (or GitHub Secret `ANDROID_KEYSTORE_BASE64`) to sign with your keystore; otherwise `assembleRelease` falls back to the debug keystore.
+
+---
+
+## Multi-Platform Release Build (Linux, Windows, macOS & Android)
+
+Run the build script to generate standalone artifacts in `./dist/` (pass `SKIP_ANDROID=1` to skip the APK):
 
 ```bash
 ./scripts/build-release.sh
@@ -391,3 +413,4 @@ Generated artifacts in `dist/`:
 - `dist/spoiberia-linux-x86_64` (Linux ELF 64-bit)
 - `dist/spoiberia-windows-x86_64.exe` (Windows PE32+ 64-bit)
 - `dist/spoiberia-macos-aarch64` (macOS Apple Silicon Mach-O 64-bit)
+- `dist/spoiberia-android-arm64.apk` (Android ARM64 R8-minified release APK)
