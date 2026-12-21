@@ -1227,7 +1227,7 @@ impl SpoClient {
                 "Error eliminando grupo Id {} en '{}': {}",
                 group_id,
                 site_url,
-                err_txt
+                crate::api::truncate_error_body(&err_txt)
             ));
         }
         Ok(())

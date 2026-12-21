@@ -60,10 +60,77 @@ class SpoRepository {
     suspend fun checkUserPermissions(
         siteUrl: String,
         user: String,
-        includeFolders: Boolean,
+        library: String = "",
+        relativePath: String = "",
+        includeFolders: Boolean = true,
+        includeInherited: Boolean = false,
         maxDepth: Int = 2,
     ): UserPermissionsReport = withContext(Dispatchers.IO) {
-        decode(SpoIberiaNative.checkUserPermissions(siteUrl, user, includeFolders, maxDepth))
+        decode(
+            SpoIberiaNative.checkUserPermissions(
+                siteUrl,
+                user,
+                library,
+                relativePath,
+                includeFolders,
+                includeInherited,
+                maxDepth,
+            )
+        )
+    }
+
+    suspend fun exportUserPermissions(
+        siteUrl: String,
+        user: String,
+        library: String = "",
+        relativePath: String = "",
+        includeFolders: Boolean = true,
+        includeInherited: Boolean = false,
+        maxDepth: Int = 2,
+        format: String = "csv",
+    ): ExportedFileResult = withContext(Dispatchers.IO) {
+        decode(
+            SpoIberiaNative.exportUserPermissions(
+                siteUrl,
+                user,
+                library,
+                relativePath,
+                includeFolders,
+                includeInherited,
+                maxDepth,
+                format,
+            )
+        )
+    }
+
+    suspend fun sendAccessEmail(
+        siteUrl: String,
+        user: String,
+        library: String = "",
+        relativePath: String = "",
+        includeFolders: Boolean = true,
+        includeInherited: Boolean = false,
+        maxDepth: Int = 2,
+        langCode: String = "es",
+        toOverride: String = "",
+        ccCsv: String = "",
+        subjectOverride: String = "",
+    ): AccessEmailResult = withContext(Dispatchers.IO) {
+        decode(
+            SpoIberiaNative.sendAccessEmail(
+                siteUrl,
+                user,
+                library,
+                relativePath,
+                includeFolders,
+                includeInherited,
+                maxDepth,
+                langCode,
+                toOverride,
+                ccCsv,
+                subjectOverride,
+            )
+        )
     }
 
     suspend fun listGroups(siteUrl: String): List<SpoGroup> = withContext(Dispatchers.IO) {
@@ -262,4 +329,106 @@ class SpoRepository {
         withContext(Dispatchers.IO) {
             decode<JsonElement>(SpoIberiaNative.setMembersLibraryRestriction(siteUrl, restrict))
         }
+
+    suspend fun exportGroupMembers(
+        siteUrl: String,
+        groupId: Long,
+        format: String,
+    ): ExportedFileResult = withContext(Dispatchers.IO) {
+        decode(SpoIberiaNative.exportGroupMembers(siteUrl, groupId, format))
+    }
+
+    suspend fun listRecycleBin(siteUrl: String): RecycleBinReport =
+        withContext(Dispatchers.IO) {
+            decode(SpoIberiaNative.listRecycleBin(siteUrl))
+        }
+
+    suspend fun restoreRecycleBinItems(siteUrl: String, itemIds: List<String>): RestoreResult =
+        withContext(Dispatchers.IO) {
+            val idsJson = json.encodeToString(
+                kotlinx.serialization.builtins.ListSerializer(
+                    kotlinx.serialization.serializer<String>()
+                ),
+                itemIds,
+            )
+            decode(SpoIberiaNative.restoreRecycleBinItems(siteUrl, idsJson))
+        }
+
+    suspend fun listPermissionBits(): List<PermissionBitInfo> = withContext(Dispatchers.IO) {
+        decode(SpoIberiaNative.listPermissionBits())
+    }
+
+    suspend fun createRoleDefinition(
+        siteUrl: String,
+        name: String,
+        description: String,
+        order: Int,
+        high: Long,
+        low: Long,
+    ): RoleDefinition = withContext(Dispatchers.IO) {
+        decode(SpoIberiaNative.createRoleDefinition(siteUrl, name, description, order, high, low))
+    }
+
+    suspend fun updateRoleDefinition(
+        siteUrl: String,
+        roleDefId: Long,
+        name: String,
+        description: String,
+        order: Int,
+        high: Long,
+        low: Long,
+    ) = withContext(Dispatchers.IO) {
+        decode<JsonElement>(
+            SpoIberiaNative.updateRoleDefinition(
+                siteUrl,
+                roleDefId,
+                name,
+                description,
+                order,
+                high,
+                low,
+            )
+        )
+    }
+
+    suspend fun deleteRoleDefinition(siteUrl: String, roleDefId: Long) =
+        withContext(Dispatchers.IO) {
+            decode<JsonElement>(SpoIberiaNative.deleteRoleDefinition(siteUrl, roleDefId))
+        }
+
+    suspend fun exportRoleDefinitions(
+        siteUrl: String,
+        includeBuiltin: Boolean = false,
+    ): ExportedFileResult = withContext(Dispatchers.IO) {
+        decode(SpoIberiaNative.exportRoleDefinitions(siteUrl, includeBuiltin))
+    }
+
+    suspend fun importRoleDefinitions(
+        siteUrl: String,
+        jsonContent: String,
+        updateExisting: Boolean = true,
+    ): RoleImportResult = withContext(Dispatchers.IO) {
+        decode(SpoIberiaNative.importRoleDefinitions(siteUrl, jsonContent, updateExisting))
+    }
+
+    suspend fun exportLibraryMatrix(
+        siteUrl: String,
+        library: String,
+        format: String,
+    ): ExportedFileResult = withContext(Dispatchers.IO) {
+        decode(SpoIberiaNative.exportLibraryMatrix(siteUrl, library, format))
+    }
+
+    suspend fun previewMatrixImport(content: String, format: String): MatrixPreview =
+        withContext(Dispatchers.IO) {
+            decode(SpoIberiaNative.previewMatrixImport(content, format))
+        }
+
+    suspend fun applyMatrixImport(
+        siteUrl: String,
+        content: String,
+        format: String,
+    ): MatrixApplyResult = withContext(Dispatchers.IO) {
+        decode(SpoIberiaNative.applyMatrixImport(siteUrl, content, format))
+    }
 }

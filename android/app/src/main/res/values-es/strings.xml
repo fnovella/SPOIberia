@@ -18,6 +18,9 @@
     <string name="action_language">Idioma</string>
     <string name="action_more_options">Más opciones</string>
     <string name="action_logout">Cerrar sesión</string>
+    <string name="action_export">Exportar</string>
+    <string name="action_import">Importar</string>
+    <string name="export_saved_ok">Fichero exportado correctamente</string>
     <string name="error_prefix">Error: %1$s</string>
 
     <!-- Language selector -->
@@ -54,6 +57,7 @@
     <string name="tab_groups">Grupos</string>
     <string name="tab_folders">Carpetas</string>
     <string name="tab_policies">Políticas</string>
+    <string name="tab_more">Más</string>
 
     <!-- Site summary / admins -->
     <string name="summary_card_title">Resumen del sitio</string>
@@ -80,6 +84,16 @@
     <string name="perms_sources_header">Grupos en el sitio:</string>
     <string name="perms_folders_header">Bibliotecas y carpetas accesibles (%1$d)</string>
     <string name="perms_granted_via">Vía: %1$s</string>
+    <string name="perms_library_scope_label">Biblioteca (opcional)</string>
+    <string name="perms_folder_scope_label">Ruta carpeta (opcional)</string>
+    <string name="perms_include_inherited">Incluir carpetas heredadas</string>
+    <string name="perms_email_button">Correo</string>
+    <string name="perms_email_dialog_title">Enviar correo de acceso</string>
+    <string name="perms_email_to_label">Para (separados por coma)</string>
+    <string name="perms_email_cc_label">CC (opcional)</string>
+    <string name="perms_email_subject_label">Asunto (opcional)</string>
+    <string name="perms_email_send_action">Enviar</string>
+    <string name="perms_email_sent">Correo enviado vía %1$s</string>
 
     <!-- Groups -->
     <string name="groups_back_label">Grupos</string>
@@ -162,6 +176,62 @@
     <string name="policies_error_loading">Error cargando políticas del sitio</string>
     <string name="policies_updated">Política actualizada</string>
 
+    <!-- More hub -->
+    <string name="more_policies_title">Políticas del sitio</string>
+    <string name="more_policies_subtitle">Sync offline, OneDrive, Compartir y gestión de bibliotecas</string>
+    <string name="more_recycle_bin_title">Papelera de reciclaje</string>
+    <string name="more_recycle_bin_subtitle">Consultar, filtrar y restaurar elementos eliminados</string>
+    <string name="more_roles_title">Niveles de permiso (Roles)</string>
+    <string name="more_roles_subtitle">Crear, editar, borrar e importar/exportar roles custom</string>
+    <string name="more_matrix_title">Matriz de permisos</string>
+    <string name="more_matrix_subtitle">Exportar o importar permisos de carpetas en CSV/JSON</string>
+
+    <!-- Recycle bin -->
+    <string name="recycle_summary">%1$d elementos • %2$s</string>
+    <string name="recycle_search_label">Filtrar elementos eliminados</string>
+    <string name="recycle_filter_all">Todos</string>
+    <string name="recycle_stage_1">1.ª etapa</string>
+    <string name="recycle_stage_2">2.ª etapa</string>
+    <string name="recycle_type_files">Archivos</string>
+    <string name="recycle_type_folders">Carpetas</string>
+    <string name="recycle_empty">No hay elementos en la papelera con esos filtros.</string>
+    <string name="recycle_error_loading">Error cargando la papelera</string>
+    <string name="recycle_restore_selected">Restaurar seleccionados (%1$d)</string>
+    <string name="recycle_restore_dialog_title">Restaurar elementos</string>
+    <string name="recycle_restore_dialog_message">¿Restaurar %1$d elementos seleccionados de la papelera?</string>
+    <string name="recycle_restore_action">Restaurar</string>
+    <string name="recycle_restored_ok">Se restauraron %1$d elementos</string>
+    <string name="recycle_restored_partial">Se restauraron %1$d elementos (%2$d fallaron)</string>
+
+    <!-- Roles -->
+    <string name="roles_new_button">Nuevo</string>
+    <string name="roles_badge_custom">Custom</string>
+    <string name="roles_badge_builtin">Integrado</string>
+    <string name="roles_error_loading">Error cargando roles</string>
+    <string name="roles_create_dialog_title">Crear nivel de permiso</string>
+    <string name="roles_edit_dialog_title">Editar rol \'%1$s\'</string>
+    <string name="roles_name_label">Nombre del rol</string>
+    <string name="roles_permissions_label">Permisos</string>
+    <string name="roles_created_ok">Rol \'%1$s\' creado</string>
+    <string name="roles_updated_ok">Rol \'%1$s\' actualizado</string>
+    <string name="roles_delete_title">Borrar rol</string>
+    <string name="roles_delete_message">¿Borrar permanentemente el rol personalizado \'%1$s\'?</string>
+    <string name="roles_deleted_ok">Rol \'%1$s\' borrado</string>
+    <string name="roles_imported_ok">Roles importados (%1$d operaciones aplicadas)</string>
+
+    <!-- Matrix -->
+    <string name="matrix_export_title">Exportar matriz</string>
+    <string name="matrix_select_library">Seleccionar biblioteca…</string>
+    <string name="matrix_export_button">Exportar matriz de permisos</string>
+    <string name="matrix_import_title">Importar matriz</string>
+    <string name="matrix_select_file">Seleccionar fichero CSV / JSON</string>
+    <string name="matrix_preview_summary">%1$d carpetas • %2$d asignaciones de permiso</string>
+    <string name="matrix_preview_libraries">Bibliotecas: %1$s</string>
+    <string name="matrix_apply_button">Aplicar matriz</string>
+    <string name="matrix_apply_dialog_title">Aplicar matriz de permisos</string>
+    <string name="matrix_apply_dialog_message">¿Crear/actualizar %1$d carpetas y aplicar %2$d permisos?</string>
+    <string name="matrix_applied_ok">Matriz aplicada (%1$d operaciones)</string>
+
     <!-- Help dialog -->
     <string name="help_title">Ayuda de SPOIberia</string>
     <string name="help_current_section_badge">Pantalla actual</string>
@@ -178,16 +248,19 @@
     <string name="help_summary_body">• Muestra tu rol actual, la descripción del sitio y el uso/cuota de almacenamiento con las bibliotecas principales.\n• Lista los Site Collection Administrators (SCA), los miembros del grupo de propietarios asociados y los propietarios del grupo M365 si está vinculado.</string>
 
     <string name="help_perms_title">Permisos efectivos de usuario</string>
-    <string name="help_perms_body">• Introduce el UPN/correo de un usuario o escribe al menos 3 caracteres para buscar en el directorio.\n• Activa \"Incluir carpetas con permisos únicos\" para analizar bibliotecas y subcarpetas con herencia rota.\n• Muestra el nivel efectivo, la insignia Site Admin, los grupos origen y las carpetas accesibles.</string>
+    <string name="help_perms_body">• Introduce el UPN/correo de un usuario o escribe al menos 3 caracteres para buscar en el directorio.\n• Opcionalmente filtra por biblioteca/carpeta e incluye carpetas únicas o heredadas.\n• Exporta los resultados a CSV/JSON o envía un correo de acceso formateado desde la app.</string>
 
     <string name="help_groups_title">Grupos y Miembros</string>
-    <string name="help_groups_body">• Gestiona la entrada virtual [SCA] para añadir o quitar Administradores de colección.\n• Crea grupos personalizados de SharePoint, borra grupos custom (los estándar están protegidos) y edita los niveles de permiso de cada grupo en el sitio.\n• Pulsa un grupo para ver, añadir (búsqueda/UPN) o quitar miembros con confirmación.</string>
+    <string name="help_groups_body">• Gestiona la entrada virtual [SCA] para añadir o quitar Administradores de colección.\n• Crea grupos personalizados de SharePoint, borra grupos custom (los estándar están protegidos), edita niveles de permiso y exporta miembros a CSV/JSON.\n• Pulsa un grupo para ver, añadir (búsqueda/UPN), quitar o exportar sus miembros.</string>
 
     <string name="help_folders_title">Bibliotecas y Carpetas</string>
     <string name="help_folders_body">• Crea nuevas bibliotecas de documentos y subcarpetas.\n• Navega por bibliotecas y carpetas comprobando si cada ámbito tiene permisos únicos o heredados.\n• Asigna o revoca permisos de grupos, rompe la herencia (con opciones para copiar del padre y limpiar subcarpetas) o restaura la herencia.</string>
 
     <string name="help_policies_title">Políticas del sitio</string>
     <string name="help_policies_body">• Controla la disponibilidad de Sync offline en el sitio y en cada biblioteca.\n• Activa o bloquea la visibilidad de accesos directos de OneDrive por biblioteca.\n• Permite o bloquea que los miembros compartan (MembersCanShare) y restringe la creación/gestión de bibliotecas a grupos no propietarios.</string>
+
+    <string name="help_tools_title">Más herramientas (Papelera, Roles y Matriz)</string>
+    <string name="help_tools_body">• Papelera: filtra por texto, etapa (1.ª/2.ª) o tipo (archivos/carpetas) y restaura varios elementos.\n• Niveles de permiso (Roles): crea, edita, borra roles custom e importa/exporta JSON.\n• Matriz de permisos: exporta permisos únicos o importa, previsualiza y aplica matrices CSV o JSON.</string>
 
     <string name="help_language_title">Idioma y Acerca de</string>
     <string name="help_language_body">• Cambia al instante entre Auto (sigue el idioma del dispositivo; usa inglés para idiomas distintos de español), Español e English.\n• Tu preferencia se guarda localmente en este dispositivo.</string>

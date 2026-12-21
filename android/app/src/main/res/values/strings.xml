@@ -18,6 +18,9 @@
     <string name="action_language">Language</string>
     <string name="action_more_options">More options</string>
     <string name="action_logout">Sign out</string>
+    <string name="action_export">Export</string>
+    <string name="action_import">Import</string>
+    <string name="export_saved_ok">File exported successfully</string>
     <string name="error_prefix">Error: %1$s</string>
 
     <!-- Language selector -->
@@ -54,6 +57,7 @@
     <string name="tab_groups">Groups</string>
     <string name="tab_folders">Folders</string>
     <string name="tab_policies">Policies</string>
+    <string name="tab_more">More</string>
 
     <!-- Site summary / admins -->
     <string name="summary_card_title">Site summary</string>
@@ -80,6 +84,16 @@
     <string name="perms_sources_header">Site groups:</string>
     <string name="perms_folders_header">Accessible libraries and folders (%1$d)</string>
     <string name="perms_granted_via">Via: %1$s</string>
+    <string name="perms_library_scope_label">Library (optional)</string>
+    <string name="perms_folder_scope_label">Folder path (optional)</string>
+    <string name="perms_include_inherited">Include inherited folders</string>
+    <string name="perms_email_button">Email</string>
+    <string name="perms_email_dialog_title">Send access email</string>
+    <string name="perms_email_to_label">To (comma-separated)</string>
+    <string name="perms_email_cc_label">CC (optional)</string>
+    <string name="perms_email_subject_label">Subject (optional)</string>
+    <string name="perms_email_send_action">Send</string>
+    <string name="perms_email_sent">Email sent via %1$s</string>
 
     <!-- Groups -->
     <string name="groups_back_label">Groups</string>
@@ -162,6 +176,62 @@
     <string name="policies_error_loading">Error loading site policies</string>
     <string name="policies_updated">Policy updated</string>
 
+    <!-- More hub -->
+    <string name="more_policies_title">Site Policies</string>
+    <string name="more_policies_subtitle">Offline Sync, OneDrive Shortcuts, Sharing &amp; Member Manage</string>
+    <string name="more_recycle_bin_title">Recycle Bin</string>
+    <string name="more_recycle_bin_subtitle">Browse, filter and restore deleted items</string>
+    <string name="more_roles_title">Permission Levels (Roles)</string>
+    <string name="more_roles_subtitle">Create, edit, delete and import/export custom roles</string>
+    <string name="more_matrix_title">Permissions Matrix</string>
+    <string name="more_matrix_subtitle">Export or import folder permissions via CSV/JSON</string>
+
+    <!-- Recycle bin -->
+    <string name="recycle_summary">%1$d items • %2$s</string>
+    <string name="recycle_search_label">Filter deleted items</string>
+    <string name="recycle_filter_all">All</string>
+    <string name="recycle_stage_1">1st Stage</string>
+    <string name="recycle_stage_2">2nd Stage</string>
+    <string name="recycle_type_files">Files</string>
+    <string name="recycle_type_folders">Folders</string>
+    <string name="recycle_empty">No items in the recycle bin matching filters.</string>
+    <string name="recycle_error_loading">Error loading recycle bin</string>
+    <string name="recycle_restore_selected">Restore selected (%1$d)</string>
+    <string name="recycle_restore_dialog_title">Restore items</string>
+    <string name="recycle_restore_dialog_message">Restore %1$d selected items from the recycle bin?</string>
+    <string name="recycle_restore_action">Restore</string>
+    <string name="recycle_restored_ok">Restored %1$d items</string>
+    <string name="recycle_restored_partial">Restored %1$d items (%2$d failed)</string>
+
+    <!-- Roles -->
+    <string name="roles_new_button">New</string>
+    <string name="roles_badge_custom">Custom</string>
+    <string name="roles_badge_builtin">Built-in</string>
+    <string name="roles_error_loading">Error loading roles</string>
+    <string name="roles_create_dialog_title">Create permission level</string>
+    <string name="roles_edit_dialog_title">Edit role \'%1$s\'</string>
+    <string name="roles_name_label">Role name</string>
+    <string name="roles_permissions_label">Permissions</string>
+    <string name="roles_created_ok">Role \'%1$s\' created</string>
+    <string name="roles_updated_ok">Role \'%1$s\' updated</string>
+    <string name="roles_delete_title">Delete role</string>
+    <string name="roles_delete_message">Permanently delete custom role \'%1$s\'?</string>
+    <string name="roles_deleted_ok">Role \'%1$s\' deleted</string>
+    <string name="roles_imported_ok">Imported roles (%1$d operations applied)</string>
+
+    <!-- Matrix -->
+    <string name="matrix_export_title">Export matrix</string>
+    <string name="matrix_select_library">Select library…</string>
+    <string name="matrix_export_button">Export permissions matrix</string>
+    <string name="matrix_import_title">Import matrix</string>
+    <string name="matrix_select_file">Select CSV / JSON file</string>
+    <string name="matrix_preview_summary">%1$d folders • %2$d permission grants</string>
+    <string name="matrix_preview_libraries">Libraries: %1$s</string>
+    <string name="matrix_apply_button">Apply matrix</string>
+    <string name="matrix_apply_dialog_title">Apply permissions matrix</string>
+    <string name="matrix_apply_dialog_message">Create/update %1$d folders and apply %2$d permission grants?</string>
+    <string name="matrix_applied_ok">Matrix applied (%1$d operations)</string>
+
     <!-- Help dialog -->
     <string name="help_title">SPOIberia Help</string>
     <string name="help_current_section_badge">Current screen</string>
@@ -178,16 +248,19 @@
     <string name="help_summary_body">• Displays your current role, site description, and storage usage/quota with top libraries.\n• Lists Site Collection Administrators (SCA), Associated Owner group members, and Microsoft 365 group owners when connected.</string>
 
     <string name="help_perms_title">Effective User Permissions</string>
-    <string name="help_perms_body">• Enter a user\'s UPN/email or type at least 3 characters to search the directory.\n• Enable \"Include folders with unique permissions\" to scan libraries and subfolders for broken inheritance.\n• Shows the effective access level, Site Admin badge, group sources, and accessible folders.</string>
+    <string name="help_perms_body">• Enter a user\'s UPN/email or type at least 3 characters to search the directory.\n• Optionally narrow by library/folder and include unique or inherited folders.\n• Export results to CSV/JSON or send a formatted access email directly from the app.</string>
 
     <string name="help_groups_title">Groups &amp; Members</string>
-    <string name="help_groups_body">• Manage the virtual [SCA] entry to add or remove Site Collection Administrators.\n• Create custom SharePoint groups, delete custom groups (standard groups are protected), and edit each group\'s site permission levels.\n• Tap a group to view, add (search/UPN), or remove members with confirmation.</string>
+    <string name="help_groups_body">• Manage the virtual [SCA] entry to add or remove Site Collection Administrators.\n• Create custom SharePoint groups, delete custom groups (standard groups are protected), edit site permission levels, and export members to CSV/JSON.\n• Tap a group to view, add (search/UPN), remove, or export its members.</string>
 
     <string name="help_folders_title">Libraries &amp; Folders</string>
     <string name="help_folders_body">• Create new document libraries and subfolders.\n• Browse libraries and folders, checking whether each scope has unique or inherited permissions.\n• Grant or revoke group permissions, break inheritance (with parent copy and clear-subscopes options), or reset inheritance back to the parent.</string>
 
     <string name="help_policies_title">Site Policies</string>
     <string name="help_policies_body">• Control site-level and per-library Offline Sync availability.\n• Toggle OneDrive Shortcuts visibility per library.\n• Allow or block member sharing (MembersCanShare) and restrict non-owner groups from creating/managing libraries.</string>
+
+    <string name="help_tools_title">More Tools (Recycle Bin, Roles &amp; Matrix)</string>
+    <string name="help_tools_body">• Recycle Bin: filter by text, stage (1st/2nd), or type (files/folders) and restore multiple items.\n• Permission Levels (Roles): create, edit, delete custom roles and import/export JSON definitions.\n• Permissions Matrix: export unique folder permissions or import/preview/apply CSV or JSON matrices.</string>
 
     <string name="help_language_title">Language &amp; About</string>
     <string name="help_language_body">• Switch instantly between Auto (follows your device language; defaults to English for non-Spanish locales), Español, and English.\n• Your preference is saved locally on this device.</string>

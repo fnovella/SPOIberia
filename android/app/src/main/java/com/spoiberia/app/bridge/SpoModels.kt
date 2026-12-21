@@ -157,6 +157,9 @@ data class RoleDefinition(
     val description: String = "",
     @SerialName("role_type_kind") val roleTypeKind: Int = 0,
     val hidden: Boolean = false,
+    val order: Int = 0,
+    @SerialName("base_permissions_high") val basePermissionsHigh: Long = 0,
+    @SerialName("base_permissions_low") val basePermissionsLow: Long = 0,
 )
 
 @Serializable
@@ -249,4 +252,80 @@ data class SiteMembersLibraryRestrictionStatus(
 data class SitePoliciesReport(
     @SerialName("sync_status") val syncStatus: SiteSyncStatus,
     @SerialName("member_restriction") val memberRestriction: SiteMembersLibraryRestrictionStatus,
+)
+
+@Serializable
+data class ExportedFileResult(
+    val filename: String,
+    val content: String,
+    val rows: Int = 0,
+)
+
+@Serializable
+data class AccessEmailResult(
+    @SerialName("method_used") val methodUsed: String = "",
+    @SerialName("fallback_note") val fallbackNote: String? = null,
+    val to: List<String> = emptyList(),
+    val cc: List<String> = emptyList(),
+    val subject: String = "",
+)
+
+@Serializable
+data class RecycleBinItem(
+    val id: String,
+    val title: String = "",
+    @SerialName("leaf_name") val leafName: String = "",
+    @SerialName("dir_name") val dirName: String = "",
+    @SerialName("item_type") val itemType: Int = 0,
+    @SerialName("item_type_label") val itemTypeLabel: String = "",
+    @SerialName("is_folder") val isFolder: Boolean = false,
+    @SerialName("item_state") val itemState: Int = 1,
+    @SerialName("size_bytes") val sizeBytes: Long = 0,
+    @SerialName("deleted_date") val deletedDate: String = "",
+    @SerialName("deleted_by_name") val deletedByName: String = "",
+    @SerialName("deleted_by_email") val deletedByEmail: String = "",
+    @SerialName("author_name") val authorName: String = "",
+)
+
+@Serializable
+data class RecycleBinReport(
+    @SerialName("site_url") val siteUrl: String = "",
+    val scope: String = "",
+    @SerialName("total_items") val totalItems: Int = 0,
+    @SerialName("total_size_bytes") val totalSizeBytes: Long = 0,
+    val items: List<RecycleBinItem> = emptyList(),
+)
+
+@Serializable
+data class RestoreResult(
+    val restored: Int = 0,
+    val failed: List<String> = emptyList(),
+)
+
+@Serializable
+data class PermissionBitInfo(
+    val name: String,
+    @SerialName("label_es") val labelEs: String = "",
+    @SerialName("label_en") val labelEn: String = "",
+    @SerialName("is_high") val isHigh: Boolean = false,
+    val bit: Int = 0,
+)
+
+@Serializable
+data class RoleImportResult(
+    @SerialName("applied_ops") val appliedOps: Int = 0,
+    val warnings: List<String> = emptyList(),
+)
+
+@Serializable
+data class MatrixPreview(
+    @SerialName("specs_count") val specsCount: Int = 0,
+    @SerialName("grants_count") val grantsCount: Int = 0,
+    val libraries: List<String> = emptyList(),
+    @SerialName("preview_paths") val previewPaths: List<String> = emptyList(),
+)
+
+@Serializable
+data class MatrixApplyResult(
+    @SerialName("applied_ops") val appliedOps: Int = 0,
 )

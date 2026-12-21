@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Folder
@@ -153,6 +154,14 @@ fun HelpDialog(
                             icon = Icons.Default.Tune,
                             title = str(R.string.help_policies_title),
                             body = str(R.string.help_policies_body),
+                            highlighted = currentSection == HelpSection.SITE_DETAIL,
+                        )
+                    }
+                    item {
+                        HelpSectionCard(
+                            icon = Icons.Default.Apps,
+                            title = str(R.string.help_tools_title),
+                            body = str(R.string.help_tools_body),
                             highlighted = currentSection == HelpSection.SITE_DETAIL,
                         )
                     }

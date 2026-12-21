@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SPOIberia
+Comment=SharePoint Online Management, Provisioning & Cloning (TUI + CLI)
+Exec=spoiberia
+Icon=spoiberia
+Terminal=true
+Categories=Network;System;Utility;
+Keywords=sharepoint;microsoft365;m365;permissions;spo;

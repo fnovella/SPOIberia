@@ -20,8 +20,36 @@ object SpoIberiaNative {
     external fun checkUserPermissions(
         siteUrl: String,
         user: String,
+        library: String,
+        relativePath: String,
         includeFolders: Boolean,
+        includeInherited: Boolean,
         maxDepth: Int,
+    ): String
+
+    external fun exportUserPermissions(
+        siteUrl: String,
+        user: String,
+        library: String,
+        relativePath: String,
+        includeFolders: Boolean,
+        includeInherited: Boolean,
+        maxDepth: Int,
+        format: String,
+    ): String
+
+    external fun sendAccessEmail(
+        siteUrl: String,
+        user: String,
+        library: String,
+        relativePath: String,
+        includeFolders: Boolean,
+        includeInherited: Boolean,
+        maxDepth: Int,
+        langCode: String,
+        toOverride: String,
+        ccCsv: String,
+        subjectOverride: String,
     ): String
 
     external fun listGroups(siteUrl: String): String
@@ -39,6 +67,7 @@ object SpoIberiaNative {
     ): String
     external fun addSiteAdmin(siteUrl: String, userIdentifier: String): String
     external fun removeSiteAdmin(siteUrl: String, userId: Long): String
+    external fun exportGroupMembers(siteUrl: String, groupId: Long, format: String): String
 
     external fun listLibraries(siteUrl: String): String
     external fun createLibrary(siteUrl: String, title: String, description: String): String
@@ -55,6 +84,32 @@ object SpoIberiaNative {
         relativePath: String,
     ): String
     external fun listRoles(siteUrl: String): String
+    external fun listPermissionBits(): String
+    external fun createRoleDefinition(
+        siteUrl: String,
+        name: String,
+        description: String,
+        order: Int,
+        high: Long,
+        low: Long,
+    ): String
+    external fun updateRoleDefinition(
+        siteUrl: String,
+        roleDefId: Long,
+        name: String,
+        description: String,
+        order: Int,
+        high: Long,
+        low: Long,
+    ): String
+    external fun deleteRoleDefinition(siteUrl: String, roleDefId: Long): String
+    external fun exportRoleDefinitions(siteUrl: String, includeBuiltin: Boolean): String
+    external fun importRoleDefinitions(
+        siteUrl: String,
+        jsonContent: String,
+        updateExisting: Boolean,
+    ): String
+
     external fun grantFolderPermission(
         siteUrl: String,
         library: String,
@@ -93,4 +148,11 @@ object SpoIberiaNative {
     ): String
     external fun setMembersCanShare(siteUrl: String, allow: Boolean): String
     external fun setMembersLibraryRestriction(siteUrl: String, restrict: Boolean): String
+
+    external fun listRecycleBin(siteUrl: String): String
+    external fun restoreRecycleBinItems(siteUrl: String, itemIdsJson: String): String
+
+    external fun exportLibraryMatrix(siteUrl: String, library: String, format: String): String
+    external fun previewMatrixImport(content: String, format: String): String
+    external fun applyMatrixImport(siteUrl: String, content: String, format: String): String
 }
