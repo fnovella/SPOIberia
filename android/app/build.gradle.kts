@@ -5,6 +5,35 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val cargoTomlFile = rootProject.file("../Cargo.toml")
+val cargoVersion: String = if (cargoTomlFile.exists()) {
+    Regex("""^version\s*=\s*"([^"]+)"""", RegexOption.MULTILINE)
+        .find(cargoTomlFile.readText())
+        ?.groupValues
+        ?.get(1)
+        ?: "0.9.17"
+} else {
+    "0.9.17"
+}
+val cargoVersionCode: Int = cargoVersion
+    .substringBefore('-')
+    .split('.')
+    .let { parts ->
+        val major = parts.getOrNull(0)?.toIntOrNull() ?: 0
+        val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
+        (major * 10000 + minor * 100 + patch).coerceAtLeast(1)
+    }
+
+val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH").orEmpty()
+val releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD").orEmpty()
+val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS").orEmpty()
+val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD").orEmpty()
+val hasReleaseKeystore = releaseKeystorePath.isNotBlank() &&
+    file(releaseKeystorePath).exists() &&
+    releaseKeystorePassword.isNotBlank() &&
+    releaseKeyAlias.isNotBlank()
+
 android {
     namespace = "com.spoiberia.app"
     compileSdk = 35
@@ -13,11 +42,22 @@ android {
         applicationId = "com.spoiberia.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.9.17"
+        versionCode = cargoVersionCode
+        versionName = cargoVersion
 
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword.ifBlank { releaseKeystorePassword }
+            }
         }
     }
 
@@ -25,6 +65,11 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

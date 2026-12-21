@@ -50,6 +50,17 @@ for entry in "${TARGETS[@]}"; do
     echo "    ✓ Generado: dist/$out_bin"
 done
 
+if [[ "${SKIP_ANDROID:-0}" != "1" ]]; then
+    ANDROID_SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
+    if command -v cargo-ndk >/dev/null 2>&1 && command -v gradle >/dev/null 2>&1 && [[ -d "$ANDROID_SDK" ]]; then
+        echo "==> Compilando APK Android release (arm64-v8a)..."
+        ANDROID_HOME="$ANDROID_SDK" "$ROOT_DIR/scripts/build-android.sh" release
+        echo "    ✓ Generado: dist/spoiberia-android-arm64.apk"
+    else
+        echo "Aviso: se omite APK Android (requiere cargo-ndk, gradle y ANDROID_HOME)."
+    fi
+fi
+
 (
     cd dist
     sha256sum spoiberia-* > SHA256SUMS
