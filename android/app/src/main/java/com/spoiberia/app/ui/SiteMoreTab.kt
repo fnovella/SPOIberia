@@ -17,6 +17,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Tune
@@ -46,6 +48,8 @@ enum class MoreSection {
     RECYCLE_BIN,
     ROLES,
     MATRIX,
+    STAGING,
+    HISTORY,
 }
 
 @Composable
@@ -74,6 +78,8 @@ internal fun SiteMoreTab(
                 MoreSection.RECYCLE_BIN -> RecycleBinScreen(repo, site, onMessage)
                 MoreSection.ROLES -> RolesScreen(repo, site, onMessage)
                 MoreSection.MATRIX -> MatrixScreen(repo, site, onMessage)
+                MoreSection.STAGING -> StagingScreen(repo, site, onMessage)
+                MoreSection.HISTORY -> HistoryScreen(repo, site, onMessage)
                 MoreSection.MENU -> Unit
             }
         }
@@ -117,6 +123,22 @@ fun SiteMoreMenu(onSelect: (MoreSection) -> Unit) {
                 title = str(R.string.more_matrix_title),
                 subtitle = str(R.string.more_matrix_subtitle),
                 onClick = { onSelect(MoreSection.MATRIX) },
+            )
+        }
+        item {
+            MoreMenuCard(
+                icon = Icons.Default.PlaylistAddCheck,
+                title = str(R.string.more_staging_title),
+                subtitle = str(R.string.more_staging_subtitle),
+                onClick = { onSelect(MoreSection.STAGING) },
+            )
+        }
+        item {
+            MoreMenuCard(
+                icon = Icons.Default.History,
+                title = str(R.string.more_history_title),
+                subtitle = str(R.string.more_history_subtitle),
+                onClick = { onSelect(MoreSection.HISTORY) },
             )
         }
         item { Spacer(Modifier.height(16.dp)) }

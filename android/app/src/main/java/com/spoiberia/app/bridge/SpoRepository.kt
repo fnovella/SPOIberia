@@ -431,4 +431,48 @@ class SpoRepository {
     ): MatrixApplyResult = withContext(Dispatchers.IO) {
         decode(SpoIberiaNative.applyMatrixImport(siteUrl, content, format))
     }
+
+    suspend fun stageMatrixImport(
+        siteUrl: String,
+        content: String,
+        format: String,
+    ): StageMatrixResult = withContext(Dispatchers.IO) {
+        decode(SpoIberiaNative.stageMatrixImport(siteUrl, content, format))
+    }
+
+    suspend fun listTransactions(siteUrl: String = "", limit: Int = 50): List<TransactionRecord> =
+        withContext(Dispatchers.IO) {
+            decode(SpoIberiaNative.listTransactions(siteUrl, limit))
+        }
+
+    suspend fun getTransactionOps(txId: Long): List<TransactionOpRecord> =
+        withContext(Dispatchers.IO) {
+            decode(SpoIberiaNative.getTransactionOps(txId))
+        }
+
+    suspend fun revertTransaction(txId: Long): RollbackResult = withContext(Dispatchers.IO) {
+        decode(SpoIberiaNative.revertTransaction(txId))
+    }
+
+    suspend fun revertOperation(txId: Long, opId: Long): RollbackResult =
+        withContext(Dispatchers.IO) {
+            decode(SpoIberiaNative.revertOperation(txId, opId))
+        }
+
+    suspend fun stagingList(langCode: String): List<StagingItem> = withContext(Dispatchers.IO) {
+        decode(SpoIberiaNative.stagingList(langCode))
+    }
+
+    suspend fun stagingRemove(index: Int) = withContext(Dispatchers.IO) {
+        decode<JsonElement>(SpoIberiaNative.stagingRemove(index))
+    }
+
+    suspend fun stagingClear() = withContext(Dispatchers.IO) {
+        decode<JsonElement>(SpoIberiaNative.stagingClear())
+    }
+
+    suspend fun stagingApply(siteUrl: String, note: String = ""): StagingApplyResult =
+        withContext(Dispatchers.IO) {
+            decode(SpoIberiaNative.stagingApply(siteUrl, note))
+        }
 }

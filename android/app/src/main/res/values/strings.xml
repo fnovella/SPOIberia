@@ -185,6 +185,10 @@
     <string name="more_roles_subtitle">Create, edit, delete and import/export custom roles</string>
     <string name="more_matrix_title">Permissions Matrix</string>
     <string name="more_matrix_subtitle">Export or import folder permissions via CSV/JSON</string>
+    <string name="more_staging_title">Staging Queue</string>
+    <string name="more_staging_subtitle">Review, discard or apply queued changes</string>
+    <string name="more_history_title">Transaction History &amp; Rollback</string>
+    <string name="more_history_subtitle">Inspect SQLite audit log and revert operations</string>
 
     <!-- Recycle bin -->
     <string name="recycle_summary">%1$d items • %2$s</string>
@@ -228,9 +232,36 @@
     <string name="matrix_preview_summary">%1$d folders • %2$d permission grants</string>
     <string name="matrix_preview_libraries">Libraries: %1$s</string>
     <string name="matrix_apply_button">Apply matrix</string>
+    <string name="matrix_stage_button">Queue in Staging</string>
+    <string name="matrix_staged_ok">Queued %1$d ops (total: %2$d)</string>
     <string name="matrix_apply_dialog_title">Apply permissions matrix</string>
     <string name="matrix_apply_dialog_message">Create/update %1$d folders and apply %2$d permission grants?</string>
     <string name="matrix_applied_ok">Matrix applied (%1$d operations)</string>
+
+    <!-- Staging queue -->
+    <string name="staging_count">Pending operations (%1$d)</string>
+    <string name="staging_empty">No pending operations in Staging.</string>
+    <string name="staging_note_label">Transaction note (optional)</string>
+    <string name="staging_clear_button">Clear</string>
+    <string name="staging_cleared">Staging queue cleared</string>
+    <string name="staging_apply_button">Apply all (%1$d)</string>
+    <string name="staging_apply_title">Apply Staging queue</string>
+    <string name="staging_apply_message">Apply %1$d queued operations and record a reversible SQLite transaction?</string>
+    <string name="staging_applied_ok">Applied %1$d ops (TX #%2$d)</string>
+
+    <!-- Transaction history & rollback -->
+    <string name="history_filter_site">This site</string>
+    <string name="history_filter_all">All sites</string>
+    <string name="history_empty">No recorded transactions yet.</string>
+    <string name="history_error_loading">Error loading transaction history</string>
+    <string name="history_revert_tx_button">Revert TX</string>
+    <string name="history_revert_tx_title">Revert transaction</string>
+    <string name="history_revert_tx_message">Revert all applied operations in transaction #%1$d in LIFO order?</string>
+    <string name="history_revert_op_title">Revert operation</string>
+    <string name="history_revert_op_message">Revert operation #%1$d (%2$s)?</string>
+    <string name="history_revert_action">Revert</string>
+    <string name="history_reverted_ok">Transaction #%1$d reverted</string>
+    <string name="history_op_reverted_ok">Operation reverted</string>
 
     <!-- Help dialog -->
     <string name="help_title">SPOIberia Help</string>
@@ -259,8 +290,8 @@
     <string name="help_policies_title">Site Policies</string>
     <string name="help_policies_body">• Control site-level and per-library Offline Sync availability.\n• Toggle OneDrive Shortcuts visibility per library.\n• Allow or block member sharing (MembersCanShare) and restrict non-owner groups from creating/managing libraries.</string>
 
-    <string name="help_tools_title">More Tools (Recycle Bin, Roles &amp; Matrix)</string>
-    <string name="help_tools_body">• Recycle Bin: filter by text, stage (1st/2nd), or type (files/folders) and restore multiple items.\n• Permission Levels (Roles): create, edit, delete custom roles and import/export JSON definitions.\n• Permissions Matrix: export unique folder permissions or import/preview/apply CSV or JSON matrices.</string>
+    <string name="help_tools_title">More Tools (Recycle Bin, Roles, Matrix, Staging &amp; History)</string>
+    <string name="help_tools_body">• Recycle Bin: filter by text, stage (1st/2nd), or type (files/folders) and restore multiple items.\n• Permission Levels (Roles): create, edit, delete custom roles and import/export JSON definitions.\n• Permissions Matrix: export unique folder permissions or import/preview/queue/apply CSV or JSON matrices.\n• Staging Queue &amp; History: every write is logged in SQLite; review queued changes or revert a full transaction or single operation in LIFO order.</string>
 
     <string name="help_language_title">Language &amp; About</string>
     <string name="help_language_body">• Switch instantly between Auto (follows your device language; defaults to English for non-Spanish locales), Español, and English.\n• Your preference is saved locally on this device.</string>

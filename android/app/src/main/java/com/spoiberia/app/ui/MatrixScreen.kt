@@ -231,12 +231,46 @@ internal fun MatrixScreen(
                         p.previewPaths.forEach { path ->
                             Text("• $path", style = MaterialTheme.typography.bodySmall)
                         }
-                        Button(
-                            enabled = !busy && p.specsCount > 0,
-                            onClick = { showApplyConfirm = true },
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(str(R.string.matrix_apply_button))
+                            OutlinedButton(
+                                enabled = !busy && p.specsCount > 0 && importContent != null,
+                                onClick = {
+                                    val raw = importContent ?: return@OutlinedButton
+                                    val fmt = importFormat
+                                    scope.launch {
+                                        busy = true
+                                        try {
+                                            val resStage = repo.stageMatrixImport(site.url, raw, fmt)
+                                            onMessage(
+                                                res.getString(
+                                                    R.string.matrix_staged_ok,
+                                                    resStage.stagedOps,
+                                                    resStage.totalQueued,
+                                                )
+                                            )
+                                            preview = null
+                                            importContent = null
+                                        } catch (e: Exception) {
+                                            onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
+                                        } finally {
+                                            busy = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(str(R.string.matrix_stage_button))
+                            }
+                            Button(
+                                enabled = !busy && p.specsCount > 0,
+                                onClick = { showApplyConfirm = true },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(str(R.string.matrix_apply_button))
+                            }
                         }
                     }
                 }

@@ -1,4 +1,5 @@
-use super::{get_core, get_core_with_db, get_str, run_async};
+use super::{execute_ops, get_core, get_core_with_db, get_str, run_async};
+use crate::models::StagingOp;
 use crate::staging::{StagingQueue, TransactionExecutor};
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jstring, JNI_TRUE};
@@ -37,8 +38,20 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_setSiteOffl
     let is_exclude = exclude == JNI_TRUE;
     run_async(&mut env, || async move {
         let url = url_res?;
+        let site = url.trim();
         let (_, _, spo) = get_core()?;
-        spo.set_web_offline_sync(url.trim(), is_exclude).await?;
+        let site_title = spo.get_web_title(site).await.unwrap_or_default();
+        execute_ops(
+            site,
+            "ANDROID_POLICIES",
+            None,
+            vec![StagingOp::SetSiteOfflineSync {
+                site_url: site.to_string(),
+                site_title,
+                exclude_from_offline_client: is_exclude,
+            }],
+        )
+        .await?;
         Ok(serde_json::json!({ "updated": true }))
     })
 }
@@ -56,10 +69,29 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_setLibraryO
     let is_exclude = exclude == JNI_TRUE;
     run_async(&mut env, || async move {
         let url = url_res?;
+        let site = url.trim();
         let lib_id = lib_id_res?;
+        let lib_id = lib_id.trim();
         let (_, _, spo) = get_core()?;
-        spo.set_library_offline_sync(url.trim(), lib_id.trim(), is_exclude)
-            .await?;
+        let lib_title = spo
+            .get_document_libraries(site)
+            .await
+            .ok()
+            .and_then(|libs| libs.into_iter().find(|l| l.id == lib_id).map(|l| l.title))
+            .unwrap_or_else(|| lib_id.to_string());
+        execute_ops(
+            site,
+            "ANDROID_POLICIES",
+            None,
+            vec![StagingOp::SetLibraryOfflineSync {
+                site_url: site.to_string(),
+                library_id: lib_id.to_string(),
+                library_title: lib_title,
+                exclude_from_offline_client: is_exclude,
+                apply_view_formatting: false,
+            }],
+        )
+        .await?;
         Ok(serde_json::json!({ "updated": true }))
     })
 }
@@ -77,12 +109,29 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_setLibraryO
     let hide = hide_shortcut == JNI_TRUE;
     run_async(&mut env, || async move {
         let url = url_res?;
+        let site = url.trim();
         let lib_id = lib_id_res?;
+        let lib_id = lib_id.trim();
         let (_, _, spo) = get_core()?;
-        let backups = spo
-            .apply_library_shortcut_view_formatting(url.trim(), lib_id.trim(), hide)
-            .await?;
-        Ok(serde_json::json!({ "updated_views": backups.len() }))
+        let lib_title = spo
+            .get_document_libraries(site)
+            .await
+            .ok()
+            .and_then(|libs| libs.into_iter().find(|l| l.id == lib_id).map(|l| l.title))
+            .unwrap_or_else(|| lib_id.to_string());
+        execute_ops(
+            site,
+            "ANDROID_POLICIES",
+            None,
+            vec![StagingOp::SetLibraryOneDriveShortcuts {
+                site_url: site.to_string(),
+                library_id: lib_id.to_string(),
+                library_title: lib_title,
+                hide_shortcut_button: hide,
+            }],
+        )
+        .await?;
+        Ok(serde_json::json!({ "updated_views": 1 }))
     })
 }
 
@@ -97,8 +146,20 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_setMembersC
     let is_allow = allow == JNI_TRUE;
     run_async(&mut env, || async move {
         let url = url_res?;
+        let site = url.trim();
         let (_, _, spo) = get_core()?;
-        spo.set_web_members_can_share(url.trim(), is_allow).await?;
+        let site_title = spo.get_web_title(site).await.unwrap_or_default();
+        execute_ops(
+            site,
+            "ANDROID_POLICIES",
+            None,
+            vec![StagingOp::SetSiteMembersCanShare {
+                site_url: site.to_string(),
+                site_title,
+                members_can_share: is_allow,
+            }],
+        )
+        .await?;
         Ok(serde_json::json!({ "updated": true }))
     })
 }

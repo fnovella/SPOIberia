@@ -329,3 +329,66 @@ data class MatrixPreview(
 data class MatrixApplyResult(
     @SerialName("applied_ops") val appliedOps: Int = 0,
 )
+
+@Serializable
+data class StageMatrixResult(
+    @SerialName("staged_ops") val stagedOps: Int = 0,
+    @SerialName("total_queued") val totalQueued: Int = 0,
+)
+
+@Serializable
+data class TransactionRecord(
+    val id: Long,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("actor_upn") val actorUpn: String = "",
+    @SerialName("site_url") val siteUrl: String = "",
+    @SerialName("site_title") val siteTitle: String = "",
+    val source: String = "",
+    val note: String? = null,
+    val status: String = "",
+    @SerialName("reverted_at") val revertedAt: String? = null,
+    val summary: String = "",
+)
+
+@Serializable
+data class TransactionOpRecord(
+    val id: Long,
+    @SerialName("transaction_id") val transactionId: Long,
+    @SerialName("seq_order") val seqOrder: Int = 0,
+    @SerialName("op_type") val opType: String = "",
+    @SerialName("target_label") val targetLabel: String = "",
+    val status: String = "",
+    @SerialName("error_message") val errorMessage: String? = null,
+)
+
+@Serializable
+data class ExecutedOpSummary(
+    @SerialName("op_id") val opId: Long? = null,
+    @SerialName("seq_order") val seqOrder: Int = 0,
+    @SerialName("op_type") val opType: String = "",
+    val target: String = "",
+    val status: String = "",
+    val error: String? = null,
+)
+
+@Serializable
+data class RollbackResult(
+    val transaction: TransactionRecord,
+    @SerialName("reverted_ops") val revertedOps: List<ExecutedOpSummary> = emptyList(),
+)
+
+@Serializable
+data class StagingItem(
+    val index: Int = 0,
+    @SerialName("op_type") val opType: String = "",
+    val label: String = "",
+    @SerialName("site_url") val siteUrl: String = "",
+    @SerialName("is_destructive") val isDestructive: Boolean = false,
+)
+
+@Serializable
+data class StagingApplyResult(
+    @SerialName("transaction_id") val transactionId: Long? = null,
+    val succeeded: Int = 0,
+    val failed: Int = 0,
+)

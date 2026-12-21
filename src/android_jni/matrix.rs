@@ -1,9 +1,10 @@
 use super::{
     actor_from_auth, get_core, get_core_with_db, get_str, make_temp_path, read_and_remove_temp,
-    run_async, run_sync,
+    run_async, run_sync, staging_lock,
 };
 use crate::importer::MatrixImporter;
 use crate::staging::TransactionExecutor;
+use anyhow::anyhow;
 use jni::objects::{JClass, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
@@ -113,5 +114,37 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_applyMatrix
                 .await?;
         }
         Ok(serde_json::json!({ "applied_ops": applied_ops }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_stageMatrixImport(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    content: JString,
+    format: JString,
+) -> jstring {
+    run_sync(&mut env, |env| {
+        let url = get_str(env, &site_url)?;
+        let raw = get_str(env, &content)?;
+        let fmt_str = get_str(env, &format)?;
+        let specs = if fmt_str.trim().eq_ignore_ascii_case("json") {
+            MatrixImporter::parse_json(&raw, None)?
+        } else {
+            MatrixImporter::parse_csv(&raw, None)?
+        };
+        let staged = MatrixImporter::specs_to_staging_queue(url.trim(), &specs);
+        let staged_ops = staged.len();
+        let mut q = staging_lock()
+            .lock()
+            .map_err(|_| anyhow!("Staging queue locked"))?;
+        for op in staged.ops {
+            q.push(op);
+        }
+        Ok(serde_json::json!({
+            "staged_ops": staged_ops,
+            "total_queued": q.len()
+        }))
     })
 }

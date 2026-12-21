@@ -1,5 +1,5 @@
-use super::{get_core, get_str, run_async};
-use crate::models::FolderPermissionEntry;
+use super::{execute_ops, get_core, get_str, run_async};
+use crate::models::{FolderPermissionEntry, StagingOp};
 use anyhow::anyhow;
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jlong, jstring, JNI_TRUE};
@@ -33,12 +33,24 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_createLibra
     let desc_res = get_str(&mut env, &description);
     run_async(&mut env, || async move {
         let url = url_res?;
+        let site = url.trim();
         let title = title_res?;
+        let title = title.trim();
         let desc = desc_res?;
+        let desc = desc.trim();
+        execute_ops(
+            site,
+            "ANDROID_LIBRARY_CRUD",
+            None,
+            vec![StagingOp::CreateLibrary {
+                site_url: site.to_string(),
+                library_title: title.to_string(),
+                description: desc.to_string(),
+            }],
+        )
+        .await?;
         let (_, _, spo) = get_core()?;
-        let lib = spo
-            .create_document_library(url.trim(), title.trim(), desc.trim())
-            .await?;
+        let lib = spo.resolve_library(site, title).await?;
         Ok(lib)
     })
 }
@@ -86,23 +98,31 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_createFolde
         let url = url_res?;
         let site = url.trim();
         let lib_name = lib_res?;
+        let lib_name = lib_name.trim();
         let rel = path_res?;
         let folder = name_res?;
         let folder = folder.trim().trim_matches('/');
         if folder.is_empty() {
             return Err(anyhow!("Folder name cannot be empty"));
         }
-        let (_, _, spo) = get_core()?;
-        let lib = spo.resolve_library(site, lib_name.trim()).await?;
-        let base = lib.server_relative_url.trim_end_matches('/');
         let rel_trimmed = rel.trim().trim_matches('/');
-        let target = if rel_trimmed.is_empty() {
-            format!("{}/{}", base, folder)
+        let target_rel = if rel_trimmed.is_empty() {
+            folder.to_string()
         } else {
-            format!("{}/{}/{}", base, rel_trimmed, folder)
+            format!("{}/{}", rel_trimmed, folder)
         };
-        let created = spo.ensure_single_folder(site, &target).await?;
-        Ok(serde_json::json!({ "created": created }))
+        execute_ops(
+            site,
+            "ANDROID_FOLDER_CRUD",
+            None,
+            vec![StagingOp::CreateFolder {
+                site_url: site.to_string(),
+                library_title: lib_name.to_string(),
+                relative_folder_path: target_rel,
+            }],
+        )
+        .await?;
+        Ok(serde_json::json!({ "created": true }))
     })
 }
 
@@ -181,33 +201,73 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_grantFolder
         let url = url_res?;
         let site = url.trim();
         let lib_name = lib_res?;
+        let lib_name = lib_name.trim();
         let rel = path_res?;
+        let rel_trimmed = rel.trim().trim_matches('/');
         let (_, _, spo) = get_core()?;
-        let lib = spo.resolve_library(site, lib_name.trim()).await?;
+        let lib = spo.resolve_library(site, lib_name).await?;
+        let group_title = spo
+            .get_site_groups(site)
+            .await?
+            .into_iter()
+            .find(|g| g.id == group_id)
+            .map(|g| g.title)
+            .ok_or_else(|| anyhow!("Group not found: {}", group_id))?;
+        let role_name = spo
+            .get_role_definitions(site)
+            .await?
+            .into_iter()
+            .find(|r| r.id == role_def_id)
+            .map(|r| r.name)
+            .ok_or_else(|| anyhow!("Role not found: {}", role_def_id))?;
 
-        if rel.trim().is_empty() {
+        let mut ops = Vec::new();
+        if rel_trimmed.is_empty() {
             let unique = spo.library_has_unique_roles(site, &lib.id).await?;
             if !unique {
-                spo.break_library_inheritance(site, &lib.id, copy_parent, false)
-                    .await?;
+                ops.push(StagingOp::BreakLibraryInheritance {
+                    site_url: site.to_string(),
+                    library_title: lib.title.clone(),
+                    copy_parent_roles: copy_parent,
+                    clear_subscopes: false,
+                });
             }
-            spo.add_library_role_assignment(site, &lib.id, group_id, role_def_id)
-                .await?;
+            ops.push(StagingOp::AssignLibraryRole {
+                site_url: site.to_string(),
+                library_title: lib.title,
+                principal_name: group_title,
+                principal_type: "SharePointGroup".to_string(),
+                role_name,
+                create_group_if_missing: false,
+            });
         } else {
             let server_rel = format!(
                 "{}/{}",
                 lib.server_relative_url.trim_end_matches('/'),
-                rel.trim().trim_start_matches('/')
+                rel_trimmed
             );
             let unique = spo.folder_has_unique_roles(site, &server_rel).await?;
             if !unique {
-                spo.break_folder_inheritance(site, &server_rel, copy_parent, false)
-                    .await?;
+                ops.push(StagingOp::BreakFolderInheritance {
+                    site_url: site.to_string(),
+                    library_title: lib.title.clone(),
+                    relative_folder_path: rel_trimmed.to_string(),
+                    copy_parent_roles: copy_parent,
+                    clear_subscopes: false,
+                });
             }
-            spo.add_folder_role_assignment(site, &server_rel, group_id, role_def_id)
-                .await?;
+            ops.push(StagingOp::AssignFolderRole {
+                site_url: site.to_string(),
+                library_title: lib.title,
+                relative_folder_path: rel_trimmed.to_string(),
+                principal_name: group_title,
+                principal_type: "SharePointGroup".to_string(),
+                role_name,
+                create_group_if_missing: false,
+            });
         }
 
+        execute_ops(site, "ANDROID_PERMISSION_GRANT", None, ops).await?;
         Ok(serde_json::json!({ "granted": true }))
     })
 }
@@ -231,41 +291,68 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_revokeFolde
         let site = url.trim();
         let lib_name = lib_res?;
         let rel = path_res?;
+        let rel_trimmed = rel.trim().trim_matches('/');
         let role_filter = role_res?;
         let role_filter = role_filter.trim();
         let (_, _, spo) = get_core()?;
         let lib = spo.resolve_library(site, lib_name.trim()).await?;
-        let is_root = rel.trim().is_empty();
+        let is_root = rel_trimmed.is_empty();
         let server_rel = format!(
             "{}/{}",
             lib.server_relative_url.trim_end_matches('/'),
-            rel.trim().trim_start_matches('/')
+            rel_trimmed
         );
+
+        let entries = if is_root {
+            spo.get_library_role_assignments(site, &lib.id).await?
+        } else {
+            spo.get_folder_role_assignments(site, &server_rel).await?
+        };
+        let entry = entries
+            .into_iter()
+            .find(|e| e.principal_id == principal_id)
+            .ok_or_else(|| anyhow!("Principal not found: {}", principal_id))?;
 
         let role_names: Vec<String> = if !role_filter.is_empty() {
             vec![role_filter.to_string()]
         } else {
-            let entries = if is_root {
-                spo.get_library_role_assignments(site, &lib.id).await?
-            } else {
-                spo.get_folder_role_assignments(site, &server_rel).await?
-            };
-            entries
-                .into_iter()
-                .find(|e| e.principal_id == principal_id)
-                .map(|e| e.roles)
-                .unwrap_or_default()
+            entry.roles
         };
 
-        for name in role_names {
-            let role_def = spo.resolve_role_definition(site, &name).await?;
-            if is_root {
-                spo.remove_library_role_assignment(site, &lib.id, principal_id, role_def.id)
-                    .await?;
-            } else {
-                spo.remove_folder_role_assignment(site, &server_rel, principal_id, role_def.id)
-                    .await?;
-            }
+        let principal_name = if entry.principal_type == "SharePointGroup" {
+            entry.principal_title
+        } else if !entry.principal_login_name.is_empty() {
+            entry.principal_login_name
+        } else {
+            entry.principal_title
+        };
+
+        let ops: Vec<StagingOp> = role_names
+            .into_iter()
+            .map(|r_name| {
+                if is_root {
+                    StagingOp::RemoveLibraryRole {
+                        site_url: site.to_string(),
+                        library_title: lib.title.clone(),
+                        principal_name: principal_name.clone(),
+                        principal_type: entry.principal_type.clone(),
+                        role_name: r_name,
+                    }
+                } else {
+                    StagingOp::RemoveFolderRole {
+                        site_url: site.to_string(),
+                        library_title: lib.title.clone(),
+                        relative_folder_path: rel_trimmed.to_string(),
+                        principal_name: principal_name.clone(),
+                        principal_type: entry.principal_type.clone(),
+                        role_name: r_name,
+                    }
+                }
+            })
+            .collect();
+
+        if !ops.is_empty() {
+            execute_ops(site, "ANDROID_PERMISSION_REVOKE", None, ops).await?;
         }
         Ok(serde_json::json!({ "revoked": true }))
     })
@@ -287,18 +374,20 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_resetFolder
         let site = url.trim();
         let lib_name = lib_res?;
         let rel = path_res?;
-        let (_, _, spo) = get_core()?;
-        let lib = spo.resolve_library(site, lib_name.trim()).await?;
-        if rel.trim().is_empty() {
-            spo.reset_library_inheritance(site, &lib.id).await?;
+        let rel_trimmed = rel.trim().trim_matches('/');
+        let op = if rel_trimmed.is_empty() {
+            StagingOp::ResetLibraryInheritance {
+                site_url: site.to_string(),
+                library_title: lib_name.trim().to_string(),
+            }
         } else {
-            let server_rel = format!(
-                "{}/{}",
-                lib.server_relative_url.trim_end_matches('/'),
-                rel.trim().trim_start_matches('/')
-            );
-            spo.reset_folder_inheritance(site, &server_rel).await?;
-        }
+            StagingOp::ResetFolderInheritance {
+                site_url: site.to_string(),
+                library_title: lib_name.trim().to_string(),
+                relative_folder_path: rel_trimmed.to_string(),
+            }
+        };
+        execute_ops(site, "ANDROID_INHERITANCE_RESET", None, vec![op]).await?;
         Ok(serde_json::json!({ "reset": true }))
     })
 }
@@ -323,21 +412,24 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_breakFolder
         let site = url.trim();
         let lib_name = lib_res?;
         let rel = path_res?;
-        let (_, _, spo) = get_core()?;
-        let lib = spo.resolve_library(site, lib_name.trim()).await?;
-        if rel.trim().is_empty() {
-            spo.break_library_inheritance(site, &lib.id, copy_roles, clear_subs)
-                .await?;
+        let rel_trimmed = rel.trim().trim_matches('/');
+        let op = if rel_trimmed.is_empty() {
+            StagingOp::BreakLibraryInheritance {
+                site_url: site.to_string(),
+                library_title: lib_name.trim().to_string(),
+                copy_parent_roles: copy_roles,
+                clear_subscopes: clear_subs,
+            }
         } else {
-            let server_rel = format!(
-                "{}/{}",
-                lib.server_relative_url.trim_end_matches('/'),
-                rel.trim().trim_start_matches('/')
-            );
-            spo.break_folder_inheritance(site, &server_rel, copy_roles, clear_subs)
-                .await?;
-        }
+            StagingOp::BreakFolderInheritance {
+                site_url: site.to_string(),
+                library_title: lib_name.trim().to_string(),
+                relative_folder_path: rel_trimmed.to_string(),
+                copy_parent_roles: copy_roles,
+                clear_subscopes: clear_subs,
+            }
+        };
+        execute_ops(site, "ANDROID_INHERITANCE_BREAK", None, vec![op]).await?;
         Ok(serde_json::json!({ "broken": true }))
     })
 }
-

@@ -155,4 +155,15 @@ object SpoIberiaNative {
     external fun exportLibraryMatrix(siteUrl: String, library: String, format: String): String
     external fun previewMatrixImport(content: String, format: String): String
     external fun applyMatrixImport(siteUrl: String, content: String, format: String): String
+    external fun stageMatrixImport(siteUrl: String, content: String, format: String): String
+
+    external fun listTransactions(siteUrl: String, limit: Int): String
+    external fun getTransactionOps(txId: Long): String
+    external fun revertTransaction(txId: Long): String
+    external fun revertOperation(txId: Long, opId: Long): String
+
+    external fun stagingList(langCode: String): String
+    external fun stagingRemove(index: Int): String
+    external fun stagingClear(): String
+    external fun stagingApply(siteUrl: String, note: String): String
 }

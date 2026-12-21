@@ -185,6 +185,10 @@
     <string name="more_roles_subtitle">Crear, editar, borrar e importar/exportar roles custom</string>
     <string name="more_matrix_title">Matriz de permisos</string>
     <string name="more_matrix_subtitle">Exportar o importar permisos de carpetas en CSV/JSON</string>
+    <string name="more_staging_title">Cola de Staging</string>
+    <string name="more_staging_subtitle">Revisar, descartar o aplicar cambios en cola</string>
+    <string name="more_history_title">Historial y Rollback</string>
+    <string name="more_history_subtitle">Consultar auditoría SQLite y revertir operaciones</string>
 
     <!-- Recycle bin -->
     <string name="recycle_summary">%1$d elementos • %2$s</string>
@@ -228,9 +232,36 @@
     <string name="matrix_preview_summary">%1$d carpetas • %2$d asignaciones de permiso</string>
     <string name="matrix_preview_libraries">Bibliotecas: %1$s</string>
     <string name="matrix_apply_button">Aplicar matriz</string>
+    <string name="matrix_stage_button">Encolar en Staging</string>
+    <string name="matrix_staged_ok">Encoladas %1$d ops (total: %2$d)</string>
     <string name="matrix_apply_dialog_title">Aplicar matriz de permisos</string>
     <string name="matrix_apply_dialog_message">¿Crear/actualizar %1$d carpetas y aplicar %2$d permisos?</string>
     <string name="matrix_applied_ok">Matriz aplicada (%1$d operaciones)</string>
+
+    <!-- Staging queue -->
+    <string name="staging_count">Operaciones pendientes (%1$d)</string>
+    <string name="staging_empty">No hay operaciones pendientes en Staging.</string>
+    <string name="staging_note_label">Nota de transacción (opcional)</string>
+    <string name="staging_clear_button">Vaciar</string>
+    <string name="staging_cleared">Cola de Staging vaciada</string>
+    <string name="staging_apply_button">Aplicar todo (%1$d)</string>
+    <string name="staging_apply_title">Aplicar cola de Staging</string>
+    <string name="staging_apply_message">¿Aplicar %1$d operaciones en cola y registrar una transacción reversible en SQLite?</string>
+    <string name="staging_applied_ok">Aplicadas %1$d ops (TX #%2$d)</string>
+
+    <!-- Transaction history & rollback -->
+    <string name="history_filter_site">Este sitio</string>
+    <string name="history_filter_all">Todos</string>
+    <string name="history_empty">Todavía no hay transacciones registradas.</string>
+    <string name="history_error_loading">Error cargando historial de transacciones</string>
+    <string name="history_revert_tx_button">Revertir TX</string>
+    <string name="history_revert_tx_title">Revertir transacción</string>
+    <string name="history_revert_tx_message">¿Revertir en orden LIFO todas las operaciones aplicadas en la transacción #%1$d?</string>
+    <string name="history_revert_op_title">Revertir operación</string>
+    <string name="history_revert_op_message">¿Revertir la operación #%1$d (%2$s)?</string>
+    <string name="history_revert_action">Revertir</string>
+    <string name="history_reverted_ok">Transacción #%1$d revertida</string>
+    <string name="history_op_reverted_ok">Operación revertida</string>
 
     <!-- Help dialog -->
     <string name="help_title">Ayuda de SPOIberia</string>
@@ -259,8 +290,8 @@
     <string name="help_policies_title">Políticas del sitio</string>
     <string name="help_policies_body">• Controla la disponibilidad de Sync offline en el sitio y en cada biblioteca.\n• Activa o bloquea la visibilidad de accesos directos de OneDrive por biblioteca.\n• Permite o bloquea que los miembros compartan (MembersCanShare) y restringe la creación/gestión de bibliotecas a grupos no propietarios.</string>
 
-    <string name="help_tools_title">Más herramientas (Papelera, Roles y Matriz)</string>
-    <string name="help_tools_body">• Papelera: filtra por texto, etapa (1.ª/2.ª) o tipo (archivos/carpetas) y restaura varios elementos.\n• Niveles de permiso (Roles): crea, edita, borra roles custom e importa/exporta JSON.\n• Matriz de permisos: exporta permisos únicos o importa, previsualiza y aplica matrices CSV o JSON.</string>
+    <string name="help_tools_title">Más herramientas (Papelera, Roles, Matriz, Staging e Historial)</string>
+    <string name="help_tools_body">• Papelera: filtra por texto, etapa (1.ª/2.ª) o tipo (archivos/carpetas) y restaura varios elementos.\n• Niveles de permiso (Roles): crea, edita, borra roles custom e importa/exporta JSON.\n• Matriz de permisos: exporta permisos únicos o importa, previsualiza, encola o aplica matrices CSV o JSON.\n• Staging e Historial: toda escritura se registra en SQLite; revisa cambios en cola o revierte una transacción completa u operación individual en orden LIFO.</string>
 
     <string name="help_language_title">Idioma y Acerca de</string>
     <string name="help_language_body">• Cambia al instante entre Auto (sigue el idioma del dispositivo; usa inglés para idiomas distintos de español), Español e English.\n• Tu preferencia se guarda localmente en este dispositivo.</string>

@@ -1,8 +1,9 @@
-use super::{get_core, get_str, make_temp_path, read_and_remove_temp, run_async};
+use super::{execute_ops, get_core, get_str, make_temp_path, read_and_remove_temp, run_async};
 use crate::group_export::{
     collect_groups_members, default_export_filename, virtual_sca_group, write_group_members_export,
     GroupExportFormat, GroupExportOptions,
 };
+use crate::models::StagingOp;
 use anyhow::anyhow;
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jlong, jstring, JNI_TRUE};
@@ -47,21 +48,18 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_searchUsers
     query: JString,
 ) -> jstring {
     let url_res = get_str(&mut env, &site_url);
-    let query_res = get_str(&mut env, &query);
+    let q_res = get_str(&mut env, &query);
     run_async(&mut env, || async move {
         let url = url_res?;
-        let q = query_res?;
+        let q = q_res?;
         let (_, graph, spo) = get_core()?;
-        let mut users = graph
-            .search_directory_users(q.trim())
-            .await
-            .unwrap_or_default();
-        if users.is_empty() && !url.trim().is_empty() {
-            users = spo
+        let users = match graph.search_directory_users(q.trim()).await {
+            Ok(list) if !list.is_empty() => list,
+            _ => spo
                 .search_people_picker(url.trim(), q.trim())
                 .await
-                .unwrap_or_default();
-        }
+                .unwrap_or_default(),
+        };
         Ok(users)
     })
 }
@@ -78,10 +76,31 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_addGroupMem
     let login_res = get_str(&mut env, &login_name);
     run_async(&mut env, || async move {
         let url = url_res?;
+        let site = url.trim();
         let login = login_res?;
+        let login = login.trim();
         let (_, _, spo) = get_core()?;
-        let user = spo.add_user_to_group(url.trim(), group_id, login.trim()).await?;
-        Ok(user)
+        let group_title = spo
+            .get_site_groups(site)
+            .await
+            .ok()
+            .and_then(|gs| gs.into_iter().find(|g| g.id == group_id).map(|g| g.title))
+            .unwrap_or_else(|| format!("Group {}", group_id));
+        execute_ops(
+            site,
+            "ANDROID_GROUP_MEMBER",
+            None,
+            vec![StagingOp::AddUserToGroup {
+                site_url: site.to_string(),
+                group_id,
+                group_title,
+                user_identifier: login.to_string(),
+                user_display_name: login.to_string(),
+            }],
+        )
+        .await?;
+        let ensured = spo.ensure_user(site, login).await?;
+        Ok(ensured)
     })
 }
 
@@ -96,9 +115,43 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_removeGroup
     let url_res = get_str(&mut env, &site_url);
     run_async(&mut env, || async move {
         let url = url_res?;
+        let site = url.trim();
         let (_, _, spo) = get_core()?;
-        spo.remove_user_from_group(url.trim(), group_id, Some(user_id), "")
-            .await?;
+        let group_title = spo
+            .get_site_groups(site)
+            .await
+            .ok()
+            .and_then(|gs| gs.into_iter().find(|g| g.id == group_id).map(|g| g.title))
+            .unwrap_or_else(|| format!("Group {}", group_id));
+        let user = spo
+            .get_group_members(site, group_id)
+            .await
+            .ok()
+            .and_then(|ms| ms.into_iter().find(|m| m.id == user_id));
+        let (user_identifier, user_display_name) = user
+            .map(|u| {
+                let id_str = if !u.login_name.is_empty() {
+                    u.login_name
+                } else {
+                    u.email
+                };
+                (id_str, u.title)
+            })
+            .unwrap_or_else(|| (user_id.to_string(), format!("User {}", user_id)));
+        execute_ops(
+            site,
+            "ANDROID_GROUP_MEMBER",
+            None,
+            vec![StagingOp::RemoveUserFromGroup {
+                site_url: site.to_string(),
+                group_id,
+                group_title,
+                user_id: Some(user_id),
+                user_identifier,
+                user_display_name,
+            }],
+        )
+        .await?;
         Ok(serde_json::json!({ "removed": true }))
     })
 }
@@ -116,12 +169,24 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_createGroup
     let desc_res = get_str(&mut env, &description);
     run_async(&mut env, || async move {
         let url = url_res?;
+        let site = url.trim();
         let title = title_res?;
+        let title = title.trim();
         let desc = desc_res?;
+        let desc = desc.trim();
+        execute_ops(
+            site,
+            "ANDROID_GROUP_CRUD",
+            None,
+            vec![StagingOp::CreateGroup {
+                site_url: site.to_string(),
+                group_title: title.to_string(),
+                description: desc.to_string(),
+            }],
+        )
+        .await?;
         let (_, _, spo) = get_core()?;
-        let created = spo
-            .create_group(url.trim(), title.trim(), desc.trim())
-            .await?;
+        let created = spo.resolve_group(site, title).await?;
         Ok(created)
     })
 }
@@ -136,8 +201,25 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_deleteGroup
     let url_res = get_str(&mut env, &site_url);
     run_async(&mut env, || async move {
         let url = url_res?;
+        let site = url.trim();
         let (_, _, spo) = get_core()?;
-        spo.delete_group(url.trim(), group_id).await?;
+        let group_title = spo
+            .get_site_groups(site)
+            .await
+            .ok()
+            .and_then(|gs| gs.into_iter().find(|g| g.id == group_id).map(|g| g.title))
+            .unwrap_or_else(|| format!("Group {}", group_id));
+        execute_ops(
+            site,
+            "ANDROID_GROUP_CRUD",
+            None,
+            vec![StagingOp::DeleteGroup {
+                site_url: site.to_string(),
+                group_id,
+                group_title,
+            }],
+        )
+        .await?;
         Ok(serde_json::json!({ "deleted": true }))
     })
 }
@@ -157,13 +239,34 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_setGroupSit
         let url = url_res?;
         let site = url.trim();
         let (_, _, spo) = get_core()?;
-        if is_grant {
-            spo.add_site_role_assignment(site, group_id, role_def_id)
-                .await?;
+        let group_title = spo
+            .get_site_groups(site)
+            .await?
+            .into_iter()
+            .find(|g| g.id == group_id)
+            .map(|g| g.title)
+            .ok_or_else(|| anyhow!("Group not found: {}", group_id))?;
+        let role_name = spo
+            .get_role_definitions(site)
+            .await?
+            .into_iter()
+            .find(|r| r.id == role_def_id)
+            .map(|r| r.name)
+            .ok_or_else(|| anyhow!("Role not found: {}", role_def_id))?;
+        let op = if is_grant {
+            StagingOp::AssignSiteRole {
+                site_url: site.to_string(),
+                group_title,
+                role_name,
+            }
         } else {
-            spo.remove_site_role_assignment(site, group_id, role_def_id)
-                .await?;
-        }
+            StagingOp::RemoveSiteRole {
+                site_url: site.to_string(),
+                group_title,
+                role_name,
+            }
+        };
+        execute_ops(site, "ANDROID_GROUP_ROLE", None, vec![op]).await?;
         Ok(serde_json::json!({ "updated": true }))
     })
 }
@@ -179,12 +282,22 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_addSiteAdmi
     let user_res = get_str(&mut env, &user_identifier);
     run_async(&mut env, || async move {
         let url = url_res?;
+        let site = url.trim();
         let user = user_res?;
-        let (_, _, spo) = get_core()?;
-        let (user_id, previous) = spo
-            .set_site_collection_admin(url.trim(), user.trim(), true)
-            .await?;
-        Ok(serde_json::json!({ "user_id": user_id, "previous": previous }))
+        let user = user.trim();
+        execute_ops(
+            site,
+            "ANDROID_SCA",
+            None,
+            vec![StagingOp::SetSiteAdmin {
+                site_url: site.to_string(),
+                user_identifier: user.to_string(),
+                user_display_name: user.to_string(),
+                is_site_admin: true,
+            }],
+        )
+        .await?;
+        Ok(serde_json::json!({ "added": true }))
     })
 }
 
@@ -198,9 +311,31 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_removeSiteA
     let url_res = get_str(&mut env, &site_url);
     run_async(&mut env, || async move {
         let url = url_res?;
+        let site = url.trim();
         let (_, _, spo) = get_core()?;
-        spo.set_site_collection_admin_by_id(url.trim(), user_id, false)
-            .await?;
+        let admin = spo
+            .get_site_collection_admins(site)
+            .await?
+            .into_iter()
+            .find(|u| u.id == user_id)
+            .ok_or_else(|| anyhow!("Site admin not found: {}", user_id))?;
+        let identifier = if !admin.login_name.is_empty() {
+            admin.login_name
+        } else {
+            admin.email
+        };
+        execute_ops(
+            site,
+            "ANDROID_SCA",
+            None,
+            vec![StagingOp::SetSiteAdmin {
+                site_url: site.to_string(),
+                user_identifier: identifier,
+                user_display_name: admin.title,
+                is_site_admin: false,
+            }],
+        )
+        .await?;
         Ok(serde_json::json!({ "removed": true }))
     })
 }
@@ -242,8 +377,12 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_exportGroup
         };
         let report = collect_groups_members(&spo, site, &targets).await?;
         let tmp = make_temp_path(ext)?;
-        let summary =
-            write_group_members_export(&report, &tmp, Some(export_fmt), &GroupExportOptions::default())?;
+        let summary = write_group_members_export(
+            &report,
+            &tmp,
+            Some(export_fmt),
+            &GroupExportOptions::default(),
+        )?;
         let content = read_and_remove_temp(&tmp)?;
         let mut filename = default_export_filename(site, single_title.as_deref());
         if is_json && filename.ends_with(".csv") {
@@ -257,4 +396,3 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_exportGroup
         }))
     })
 }
-

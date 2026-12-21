@@ -161,7 +161,7 @@ class Phase2UiTest {
         }
 
         composeRule.onNode(hasScrollAction())
-            .performScrollToNode(hasText("More Tools (Recycle Bin, Roles & Matrix)"))
-        composeRule.onNodeWithText("More Tools (Recycle Bin, Roles & Matrix)").assertIsDisplayed()
+            .performScrollToNode(hasText("More Tools (Recycle Bin, Roles, Matrix, Staging & History)"))
+        composeRule.onNodeWithText("More Tools (Recycle Bin, Roles, Matrix, Staging & History)").assertIsDisplayed()
     }
 }

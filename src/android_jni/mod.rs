@@ -6,11 +6,14 @@ pub mod policies;
 pub mod recycle_bin;
 pub mod roles;
 pub mod sites;
+pub mod tx;
 
 use crate::api::graph::GraphClient;
 use crate::api::spo::SpoClient;
 use crate::auth::{AuthManager, PendingPkceLogin};
 use crate::db::Database;
+use crate::models::StagingOp;
+use crate::staging::{ExecutionReport, StagingQueue, TransactionExecutor};
 use anyhow::{anyhow, Result};
 use jni::objects::JString;
 use jni::sys::jstring;
@@ -31,6 +34,7 @@ pub(super) struct CoreState {
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 static CORE: OnceLock<Mutex<Option<CoreState>>> = OnceLock::new();
 static PENDING_PKCE: OnceLock<tokio::sync::Mutex<Option<PendingPkceLogin>>> = OnceLock::new();
+static STAGING: OnceLock<Mutex<StagingQueue>> = OnceLock::new();
 
 pub(super) fn runtime() -> Result<&'static Runtime> {
     if let Some(rt) = RUNTIME.get() {
@@ -51,6 +55,36 @@ pub(super) fn core_lock() -> &'static Mutex<Option<CoreState>> {
 
 pub(super) fn pending_pkce_lock() -> &'static tokio::sync::Mutex<Option<PendingPkceLogin>> {
     PENDING_PKCE.get_or_init(|| tokio::sync::Mutex::new(None))
+}
+
+pub(super) fn staging_lock() -> &'static Mutex<StagingQueue> {
+    STAGING.get_or_init(|| Mutex::new(StagingQueue::new()))
+}
+
+pub(super) async fn execute_ops(
+    site_url: &str,
+    source: &str,
+    note: Option<&str>,
+    ops: Vec<StagingOp>,
+) -> Result<ExecutionReport> {
+    let (auth, _, spo, db) = get_core_with_db()?;
+    let mut q = StagingQueue::new();
+    for op in ops {
+        q.push(op);
+    }
+    let actor = actor_from_auth(&auth);
+    let title = spo.get_web_title(site_url).await.unwrap_or_default();
+    let report = TransactionExecutor::new(spo, db)
+        .apply_queue(&q, &actor, site_url, &title, source, note, false)
+        .await?;
+    if let Some(failed) = report.operations.iter().find(|op| op.status == "FAILED") {
+        let msg = failed
+            .error
+            .clone()
+            .unwrap_or_else(|| format!("Operation failed: {}", failed.target));
+        return Err(anyhow!(msg));
+    }
+    Ok(report)
 }
 
 pub(super) fn get_core() -> Result<(AuthManager, GraphClient, SpoClient)> {
