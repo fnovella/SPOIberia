@@ -17,16 +17,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.LibraryBooks
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -39,6 +45,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -66,10 +73,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.spoiberia.app.R
 import com.spoiberia.app.bridge.DirectoryUser
+import com.spoiberia.app.bridge.RoleAssignment
 import com.spoiberia.app.bridge.RoleDefinition
 import com.spoiberia.app.bridge.ScopePermissions
 import com.spoiberia.app.bridge.SiteAdminsReport
 import com.spoiberia.app.bridge.SiteItem
+import com.spoiberia.app.bridge.SiteStorageMetrics
 import com.spoiberia.app.bridge.SpoFolder
 import com.spoiberia.app.bridge.SpoGroup
 import com.spoiberia.app.bridge.SpoLibrary
@@ -79,6 +88,7 @@ import com.spoiberia.app.bridge.UserPermissionsReport
 import com.spoiberia.app.i18n.LocalAppResources
 import com.spoiberia.app.i18n.str
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -168,6 +178,12 @@ fun SiteDetailScreen(
                     icon = { Icon(Icons.Default.Folder, contentDescription = null) },
                     label = { Text(str(R.string.tab_folders)) },
                 )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
+                    icon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                    label = { Text(str(R.string.tab_policies)) },
+                )
             }
         },
     ) { innerPadding ->
@@ -182,6 +198,7 @@ fun SiteDetailScreen(
                 1 -> UserPermissionsTab(repo, site)
                 2 -> GroupsTab(repo, site, onMessage = ::showMsg)
                 3 -> LibrariesFoldersTab(repo, site, onMessage = ::showMsg)
+                4 -> SitePoliciesTab(repo, site, onMessage = ::showMsg)
             }
         }
     }
@@ -191,6 +208,7 @@ fun SiteDetailScreen(
 private fun SiteAdminsTab(repo: SpoRepository, site: SiteItem) {
     val res = LocalAppResources.current
     var report by remember { mutableStateOf<SiteAdminsReport?>(null) }
+    var storage by remember { mutableStateOf<SiteStorageMetrics?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -199,6 +217,7 @@ private fun SiteAdminsTab(repo: SpoRepository, site: SiteItem) {
         error = null
         try {
             report = repo.siteAdmins(site.url)
+            storage = runCatching { repo.siteStorageMetrics(site.url) }.getOrNull()
         } catch (e: Exception) {
             error = e.message ?: res.getString(R.string.summary_error_loading)
         } finally {
@@ -234,6 +253,94 @@ private fun SiteAdminsTab(repo: SpoRepository, site: SiteItem) {
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                        }
+                    }
+                }
+                storage?.let { sm ->
+                    item {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Storage, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(str(R.string.summary_storage_title), fontWeight = FontWeight.Bold)
+                                }
+                                val used = sm.storageUsedBytes
+                                val quota = sm.storageQuotaBytes
+                                val pct = sm.storagePercentageUsed
+                                if (used != null && quota != null && quota > 0L) {
+                                    val pctLabel = String.format(Locale.US, "%.1f%%", pct ?: (used * 100.0 / quota))
+                                    Text(
+                                        str(
+                                            R.string.summary_storage_usage,
+                                            formatStorageBytes(used),
+                                            formatStorageBytes(quota),
+                                            pctLabel,
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    val progress = ((used.toFloat() / quota.toFloat()).coerceIn(0f, 1f))
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    Text(
+                                        str(
+                                            R.string.summary_storage_used_only,
+                                            formatStorageBytes(used ?: sm.currentScopeTotalBytes),
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                                val rbBytes = sm.recycleBinBytes
+                                val rbCount = sm.recycleBinItemCount
+                                if (rbBytes != null && rbCount != null) {
+                                    Text(
+                                        str(
+                                            R.string.summary_storage_recycle_bin,
+                                            formatStorageBytes(rbBytes),
+                                            rbCount,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                val topLibs = sm.entries
+                                    .filter { it.totalSizeBytes > 0L }
+                                    .sortedByDescending { it.totalSizeBytes }
+                                    .take(5)
+                                if (topLibs.isNotEmpty()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        str(R.string.summary_storage_top_libraries),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    topLibs.forEach { entry ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                entry.name,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                formatStorageBytes(entry.totalSizeBytes),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -503,11 +610,15 @@ private fun GroupsTab(
     val res = LocalAppResources.current
     var groups by remember { mutableStateOf<List<SpoGroup>>(emptyList()) }
     var selectedGroup by remember { mutableStateOf<SpoGroup?>(null) }
+    var viewingSca by remember { mutableStateOf(false) }
     var members by remember { mutableStateOf<List<SpoUser>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
 
     var showAddDialog by remember { mutableStateOf(false) }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var showEditRolesDialog by remember { mutableStateOf(false) }
+    var showDeleteGroupDialog by remember { mutableStateOf(false) }
     var userToRemove by remember { mutableStateOf<SpoUser?>(null) }
 
     fun loadGroups() {
@@ -525,6 +636,7 @@ private fun GroupsTab(
     }
 
     fun openGroup(g: SpoGroup) {
+        viewingSca = false
         selectedGroup = g
         scope.launch {
             loading = true
@@ -539,10 +651,27 @@ private fun GroupsTab(
         }
     }
 
+    fun openSca() {
+        selectedGroup = null
+        viewingSca = true
+        scope.launch {
+            loading = true
+            error = null
+            try {
+                members = repo.siteAdmins(site.url).siteCollectionAdmins
+            } catch (e: Exception) {
+                error = e.message ?: res.getString(R.string.summary_error_loading)
+            } finally {
+                loading = false
+            }
+        }
+    }
+
     LaunchedEffect(site.url) { loadGroups() }
 
-    if (selectedGroup != null) {
-        val g = selectedGroup!!
+    if (viewingSca || selectedGroup != null) {
+        val g = selectedGroup
+        val headerTitle = if (viewingSca) str(R.string.groups_sca_title) else g!!.title
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(6.dp))
             Row(
@@ -550,18 +679,41 @@ private fun GroupsTab(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                TextButton(onClick = { selectedGroup = null }) {
+                TextButton(onClick = {
+                    viewingSca = false
+                    selectedGroup = null
+                    loadGroups()
+                }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
                     Text(str(R.string.groups_back_label))
                 }
-                Button(onClick = { showAddDialog = true }) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(str(R.string.action_add))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!viewingSca && g != null) {
+                        OutlinedButton(onClick = { showEditRolesDialog = true }) {
+                            Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(str(R.string.groups_edit_roles))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        if (g.kind.equals("Custom", ignoreCase = true)) {
+                            IconButton(onClick = { showDeleteGroupDialog = true }) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = str(R.string.groups_delete_action),
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                    Button(onClick = { showAddDialog = true }) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(str(R.string.action_add))
+                    }
                 }
             }
-            Text(g.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(headerTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
 
             if (loading) {
@@ -604,18 +756,71 @@ private fun GroupsTab(
             AddMemberDialog(
                 repo = repo,
                 siteUrl = site.url,
-                groupTitle = g.title,
+                groupTitle = headerTitle,
                 onDismiss = { showAddDialog = false },
                 onConfirmAdd = { identifier ->
                     showAddDialog = false
                     scope.launch {
                         try {
-                            repo.addGroupMember(site.url, g.id, identifier)
-                            onMessage(res.getString(R.string.groups_member_added, g.title))
-                            openGroup(g)
+                            if (viewingSca) {
+                                repo.addSiteAdmin(site.url, identifier)
+                                onMessage(res.getString(R.string.groups_sca_added))
+                                openSca()
+                            } else if (g != null) {
+                                repo.addGroupMember(site.url, g.id, identifier)
+                                onMessage(res.getString(R.string.groups_member_added, g.title))
+                                openGroup(g)
+                            }
                         } catch (e: Exception) {
                             onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
                         }
+                    }
+                },
+            )
+        }
+
+        if (showEditRolesDialog && g != null) {
+            EditGroupRolesDialog(
+                repo = repo,
+                siteUrl = site.url,
+                group = g,
+                onDismiss = { showEditRolesDialog = false },
+                onApply = { updatedRoles ->
+                    showEditRolesDialog = false
+                    selectedGroup = g.copy(permissionLevels = updatedRoles)
+                    onMessage(res.getString(R.string.groups_roles_updated))
+                },
+                onError = { err ->
+                    onMessage(res.getString(R.string.error_prefix, err))
+                },
+            )
+        }
+
+        if (showDeleteGroupDialog && g != null) {
+            AlertDialog(
+                onDismissRequest = { showDeleteGroupDialog = false },
+                title = { Text(str(R.string.groups_delete_dialog_title)) },
+                text = { Text(str(R.string.groups_delete_dialog_message, g.title)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showDeleteGroupDialog = false
+                        scope.launch {
+                            try {
+                                repo.deleteGroup(site.url, g.id)
+                                onMessage(res.getString(R.string.groups_deleted, g.title))
+                                selectedGroup = null
+                                loadGroups()
+                            } catch (e: Exception) {
+                                onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
+                            }
+                        }
+                    }) {
+                        Text(str(R.string.groups_delete_action), color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteGroupDialog = false }) {
+                        Text(str(R.string.action_cancel))
                     }
                 },
             )
@@ -625,15 +830,29 @@ private fun GroupsTab(
             AlertDialog(
                 onDismissRequest = { userToRemove = null },
                 title = { Text(str(R.string.groups_remove_dialog_title)) },
-                text = { Text(str(R.string.groups_remove_dialog_message, victim.title, g.title)) },
+                text = {
+                    Text(
+                        if (viewingSca) {
+                            str(R.string.groups_sca_remove_message, victim.title)
+                        } else {
+                            str(R.string.groups_remove_dialog_message, victim.title, g?.title ?: "")
+                        }
+                    )
+                },
                 confirmButton = {
                     TextButton(onClick = {
                         userToRemove = null
                         scope.launch {
                             try {
-                                repo.removeGroupMember(site.url, g.id, victim.id)
-                                onMessage(res.getString(R.string.groups_member_removed, g.title))
-                                openGroup(g)
+                                if (viewingSca) {
+                                    repo.removeSiteAdmin(site.url, victim.id)
+                                    onMessage(res.getString(R.string.groups_sca_removed))
+                                    openSca()
+                                } else if (g != null) {
+                                    repo.removeGroupMember(site.url, g.id, victim.id)
+                                    onMessage(res.getString(R.string.groups_member_removed, g.title))
+                                    openGroup(g)
+                                }
                             } catch (e: Exception) {
                                 onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
                             }
@@ -658,7 +877,49 @@ private fun GroupsTab(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    item { Spacer(Modifier.height(6.dp)) }
+                    item {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Button(onClick = { showCreateGroupDialog = true }) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(str(R.string.groups_new_button))
+                            }
+                        }
+                    }
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { openSca() },
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Default.AdminPanelSettings,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(str(R.string.groups_sca_title), fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        str(R.string.groups_sca_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     items(groups, key = { it.id }) { g ->
                         Card(
                             modifier = Modifier
@@ -681,7 +942,165 @@ private fun GroupsTab(
                 }
             }
         }
+
+        if (showCreateGroupDialog) {
+            CreateNamedItemDialog(
+                dialogTitle = str(R.string.groups_create_dialog_title),
+                nameLabel = str(R.string.groups_title_label),
+                descriptionLabel = str(R.string.groups_description_label),
+                onDismiss = { showCreateGroupDialog = false },
+                onConfirm = { title, desc ->
+                    showCreateGroupDialog = false
+                    scope.launch {
+                        try {
+                            repo.createGroup(site.url, title, desc)
+                            onMessage(res.getString(R.string.groups_created, title))
+                            loadGroups()
+                        } catch (e: Exception) {
+                            onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
+                        }
+                    }
+                },
+            )
+        }
     }
+}
+
+@Composable
+private fun EditGroupRolesDialog(
+    repo: SpoRepository,
+    siteUrl: String,
+    group: SpoGroup,
+    onDismiss: () -> Unit,
+    onApply: (List<String>) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var roles by remember { mutableStateOf<List<RoleDefinition>>(emptyList()) }
+    var selectedNames by remember { mutableStateOf(group.permissionLevels.toSet()) }
+    var saving by remember { mutableStateOf(false) }
+
+    LaunchedEffect(siteUrl) {
+        runCatching {
+            roles = repo.listRoles(siteUrl).filter { !it.hidden }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(str(R.string.groups_edit_roles_title, group.title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                roles.forEach { role ->
+                    val checked = selectedNames.contains(role.name)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !saving) {
+                                selectedNames = if (checked) {
+                                    selectedNames - role.name
+                                } else {
+                                    selectedNames + role.name
+                                }
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            enabled = !saving,
+                            onCheckedChange = { isChecked ->
+                                selectedNames = if (isChecked) {
+                                    selectedNames + role.name
+                                } else {
+                                    selectedNames - role.name
+                                }
+                            },
+                        )
+                        Text(role.name, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !saving && roles.isNotEmpty(),
+                onClick = {
+                    saving = true
+                    scope.launch {
+                        try {
+                            val original = group.permissionLevels.toSet()
+                            roles.forEach { r ->
+                                val had = original.contains(r.name)
+                                val wants = selectedNames.contains(r.name)
+                                if (had != wants) {
+                                    repo.setGroupSiteRole(siteUrl, group.id, r.id, wants)
+                                }
+                            }
+                            onApply(selectedNames.toList())
+                        } catch (e: Exception) {
+                            onError(e.message ?: "")
+                        } finally {
+                            saving = false
+                        }
+                    }
+                },
+            ) {
+                Text(str(R.string.action_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !saving) {
+                Text(str(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun CreateNamedItemDialog(
+    dialogTitle: String,
+    nameLabel: String,
+    descriptionLabel: String?,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, description: String) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(dialogTitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(nameLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (descriptionLabel != null) {
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it },
+                        label = { Text(descriptionLabel) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.trim().isNotBlank(),
+                onClick = { onConfirm(name.trim(), description.trim()) },
+            ) {
+                Text(str(R.string.action_add))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(str(R.string.action_cancel)) }
+        },
+    )
 }
 
 @Composable
@@ -768,7 +1187,13 @@ private fun LibrariesFoldersTab(
     var scopePerms by remember { mutableStateOf<ScopePermissions?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+
     var showGrantDialog by remember { mutableStateOf(false) }
+    var showCreateLibraryDialog by remember { mutableStateOf(false) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var showBreakDialog by remember { mutableStateOf(false) }
+    var showResetDialog by remember { mutableStateOf(false) }
+    var assignmentToRevoke by remember { mutableStateOf<RoleAssignment?>(null) }
 
     fun loadLibraries() {
         scope.launch {
@@ -814,7 +1239,19 @@ private fun LibrariesFoldersTab(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    item { Spacer(Modifier.height(6.dp)) }
+                    item {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Button(onClick = { showCreateLibraryDialog = true }) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(str(R.string.folders_new_library))
+                            }
+                        }
+                    }
                     items(libraries, key = { it.id }) { lib ->
                         Card(
                             modifier = Modifier
@@ -825,7 +1262,7 @@ private fun LibrariesFoldersTab(
                                 modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Default.LibraryBooks, contentDescription = null)
+                                Icon(Icons.AutoMirrored.Filled.LibraryBooks, contentDescription = null)
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(lib.title, fontWeight = FontWeight.SemiBold)
@@ -841,8 +1278,30 @@ private fun LibrariesFoldersTab(
                 }
             }
         }
+
+        if (showCreateLibraryDialog) {
+            CreateNamedItemDialog(
+                dialogTitle = str(R.string.folders_create_library_title),
+                nameLabel = str(R.string.folders_library_title_label),
+                descriptionLabel = str(R.string.groups_description_label),
+                onDismiss = { showCreateLibraryDialog = false },
+                onConfirm = { title, desc ->
+                    showCreateLibraryDialog = false
+                    scope.launch {
+                        try {
+                            repo.createLibrary(site.url, title, desc)
+                            onMessage(res.getString(R.string.folders_library_created, title))
+                            loadLibraries()
+                        } catch (e: Exception) {
+                            onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
+                        }
+                    }
+                },
+            )
+        }
     } else {
         val lib = selectedLib!!
+        val targetLabel = if (currentPath.isEmpty()) lib.title else "${lib.title}/$currentPath"
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(6.dp))
             Row(
@@ -868,27 +1327,54 @@ private fun LibrariesFoldersTab(
                         }
                     )
                 }
-                Button(onClick = { showGrantDialog = true }) {
-                    Text(str(R.string.folders_grant_permission))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showCreateFolderDialog = true }) {
+                        Icon(
+                            Icons.Default.CreateNewFolder,
+                            contentDescription = str(R.string.folders_new_folder),
+                        )
+                    }
+                    Button(onClick = { showGrantDialog = true }) {
+                        Text(str(R.string.folders_grant_permission))
+                    }
                 }
             }
 
             Text(
-                text = if (currentPath.isEmpty()) lib.title else "${lib.title}/$currentPath",
+                text = targetLabel,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
 
             scopePerms?.let { sp ->
-                Text(
-                    text = if (sp.hasUniquePermissions) {
-                        str(R.string.folders_unique_permissions)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = if (sp.hasUniquePermissions) {
+                            str(R.string.folders_unique_permissions)
+                        } else {
+                            str(R.string.folders_inherits_permissions)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (sp.hasUniquePermissions) {
+                        TextButton(onClick = { showResetDialog = true }) {
+                            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(str(R.string.folders_reset_inheritance))
+                        }
                     } else {
-                        str(R.string.folders_inherits_permissions)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                        TextButton(onClick = { showBreakDialog = true }) {
+                            Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(str(R.string.folders_break_inheritance))
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(8.dp))
@@ -916,12 +1402,29 @@ private fun LibrariesFoldersTab(
                                     ),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Column(Modifier.padding(10.dp)) {
-                                        Text(a.principalTitle, fontWeight = FontWeight.Medium)
-                                        Text(
-                                            a.roles.joinToString(", "),
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(a.principalTitle, fontWeight = FontWeight.Medium)
+                                            Text(
+                                                a.roles.joinToString(", "),
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                        if (sp.hasUniquePermissions) {
+                                            IconButton(onClick = { assignmentToRevoke = a }) {
+                                                Icon(
+                                                    Icons.Default.Delete,
+                                                    contentDescription = str(R.string.folders_revoke_title),
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -965,11 +1468,120 @@ private fun LibrariesFoldersTab(
             }
         }
 
+        if (showCreateFolderDialog) {
+            CreateNamedItemDialog(
+                dialogTitle = str(R.string.folders_create_folder_title),
+                nameLabel = str(R.string.folders_folder_name_label),
+                descriptionLabel = null,
+                onDismiss = { showCreateFolderDialog = false },
+                onConfirm = { name, _ ->
+                    showCreateFolderDialog = false
+                    scope.launch {
+                        try {
+                            repo.createFolder(site.url, lib.title, currentPath, name)
+                            onMessage(res.getString(R.string.folders_folder_created, name))
+                            loadPath(lib, currentPath)
+                        } catch (e: Exception) {
+                            onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
+                        }
+                    }
+                },
+            )
+        }
+
+        if (showBreakDialog) {
+            BreakInheritanceDialog(
+                onDismiss = { showBreakDialog = false },
+                onConfirm = { copyRoles, clearSubscopes ->
+                    showBreakDialog = false
+                    scope.launch {
+                        try {
+                            repo.breakFolderInheritance(
+                                site.url,
+                                lib.title,
+                                currentPath,
+                                copyRoles,
+                                clearSubscopes,
+                            )
+                            onMessage(res.getString(R.string.folders_inheritance_broken))
+                            loadPath(lib, currentPath)
+                        } catch (e: Exception) {
+                            onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
+                        }
+                    }
+                },
+            )
+        }
+
+        if (showResetDialog) {
+            AlertDialog(
+                onDismissRequest = { showResetDialog = false },
+                title = { Text(str(R.string.folders_reset_dialog_title)) },
+                text = { Text(str(R.string.folders_reset_dialog_message, targetLabel)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showResetDialog = false
+                        scope.launch {
+                            try {
+                                repo.resetFolderInheritance(site.url, lib.title, currentPath)
+                                onMessage(res.getString(R.string.folders_inheritance_reset))
+                                loadPath(lib, currentPath)
+                            } catch (e: Exception) {
+                                onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
+                            }
+                        }
+                    }) {
+                        Text(str(R.string.folders_reset_inheritance))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showResetDialog = false }) {
+                        Text(str(R.string.action_cancel))
+                    }
+                },
+            )
+        }
+
+        assignmentToRevoke?.let { target ->
+            AlertDialog(
+                onDismissRequest = { assignmentToRevoke = null },
+                title = { Text(str(R.string.folders_revoke_title)) },
+                text = { Text(str(R.string.folders_revoke_message, target.principalTitle)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        assignmentToRevoke = null
+                        scope.launch {
+                            try {
+                                repo.revokeFolderPermission(
+                                    site.url,
+                                    lib.title,
+                                    currentPath,
+                                    target.principalId,
+                                    "",
+                                )
+                                onMessage(res.getString(R.string.folders_permission_revoked))
+                                loadPath(lib, currentPath)
+                            } catch (e: Exception) {
+                                onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
+                            }
+                        }
+                    }) {
+                        Text(str(R.string.action_remove), color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { assignmentToRevoke = null }) {
+                        Text(str(R.string.action_cancel))
+                    }
+                },
+            )
+        }
+
         if (showGrantDialog) {
             GrantPermissionDialog(
                 repo = repo,
                 siteUrl = site.url,
-                targetLabel = if (currentPath.isEmpty()) lib.title else "${lib.title}/$currentPath",
+                targetLabel = targetLabel,
                 onDismiss = { showGrantDialog = false },
                 onConfirm = { groupId, roleDefId, copyParent ->
                     showGrantDialog = false
@@ -993,6 +1605,46 @@ private fun LibrariesFoldersTab(
             )
         }
     }
+}
+
+@Composable
+private fun BreakInheritanceDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (copyRoleAssignments: Boolean, clearSubscopes: Boolean) -> Unit,
+) {
+    var copyRoles by remember { mutableStateOf(true) }
+    var clearSubscopes by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(str(R.string.folders_break_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = copyRoles, onCheckedChange = { copyRoles = it })
+                    Text(
+                        str(R.string.folders_copy_parent_roles),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = clearSubscopes, onCheckedChange = { clearSubscopes = it })
+                    Text(
+                        str(R.string.folders_clear_subscopes),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(copyRoles, clearSubscopes) }) {
+                Text(str(R.string.action_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(str(R.string.action_cancel)) }
+        },
+    )
 }
 
 @Composable

@@ -53,6 +53,7 @@
     <string name="tab_permissions">Permisos</string>
     <string name="tab_groups">Grupos</string>
     <string name="tab_folders">Carpetas</string>
+    <string name="tab_policies">Políticas</string>
 
     <!-- Site summary / admins -->
     <string name="summary_card_title">Resumen del sitio</string>
@@ -62,6 +63,11 @@
     <string name="summary_default_owner_group">AssociatedOwner</string>
     <string name="summary_m365_owners_header">Propietarios grupo M365 (%1$d)</string>
     <string name="summary_error_loading">Error cargando administradores</string>
+    <string name="summary_storage_title">Almacenamiento del sitio</string>
+    <string name="summary_storage_usage">%1$s de %2$s (%3$s)</string>
+    <string name="summary_storage_used_only">Usado: %1$s</string>
+    <string name="summary_storage_recycle_bin">Papelera: %1$s (%2$d elementos)</string>
+    <string name="summary_storage_top_libraries">Bibliotecas principales</string>
 
     <!-- Effective permissions -->
     <string name="perms_user_label">Usuario (UPN o correo)</string>
@@ -86,6 +92,23 @@
     <string name="groups_member_removed">Usuario quitado de %1$s</string>
     <string name="groups_remove_dialog_title">Quitar miembro</string>
     <string name="groups_remove_dialog_message">¿Seguro que quieres quitar a %1$s del grupo \'%2$s\'?</string>
+    <string name="groups_new_button">Nuevo grupo</string>
+    <string name="groups_create_dialog_title">Crear grupo de SharePoint</string>
+    <string name="groups_title_label">Nombre del grupo</string>
+    <string name="groups_description_label">Descripción (opcional)</string>
+    <string name="groups_created">Grupo \'%1$s\' creado</string>
+    <string name="groups_delete_action">Borrar grupo</string>
+    <string name="groups_delete_dialog_title">Borrar grupo</string>
+    <string name="groups_delete_dialog_message">¿Seguro que quieres borrar permanentemente el grupo personalizado \'%1$s\'?</string>
+    <string name="groups_deleted">Grupo \'%1$s\' borrado</string>
+    <string name="groups_edit_roles">Roles del sitio</string>
+    <string name="groups_edit_roles_title">Roles del sitio para %1$s</string>
+    <string name="groups_roles_updated">Roles del sitio actualizados</string>
+    <string name="groups_sca_title">[SCA] Administradores de colección</string>
+    <string name="groups_sca_subtitle">Gestionar administradores primarios y secundarios</string>
+    <string name="groups_sca_added">Añadido como Administrador de colección</string>
+    <string name="groups_sca_removed">Quitado de Administradores de colección</string>
+    <string name="groups_sca_remove_message">¿Seguro que quieres quitar a %1$s como Administrador de colección del sitio?</string>
 
     <!-- Libraries and folders -->
     <string name="folders_back_libraries">Bibliotecas</string>
@@ -104,6 +127,40 @@
     <string name="folders_select_role">Seleccionar nivel…</string>
     <string name="folders_copy_parent_roles">Conservar permisos del padre al romper herencia</string>
     <string name="folders_permission_granted">Permiso asignado correctamente</string>
+    <string name="folders_new_library">Nueva biblioteca</string>
+    <string name="folders_create_library_title">Crear biblioteca de documentos</string>
+    <string name="folders_library_title_label">Nombre de la biblioteca</string>
+    <string name="folders_library_created">Biblioteca \'%1$s\' creada</string>
+    <string name="folders_new_folder">Nueva carpeta</string>
+    <string name="folders_create_folder_title">Crear carpeta</string>
+    <string name="folders_folder_name_label">Nombre de la carpeta</string>
+    <string name="folders_folder_created">Carpeta \'%1$s\' creada</string>
+    <string name="folders_revoke_title">Revocar permiso</string>
+    <string name="folders_revoke_message">¿Quitar todos los permisos directos de \'%1$s\' en este ámbito?</string>
+    <string name="folders_permission_revoked">Permiso revocado</string>
+    <string name="folders_break_inheritance">Romper herencia</string>
+    <string name="folders_break_dialog_title">Romper herencia</string>
+    <string name="folders_clear_subscopes">Borrar permisos únicos en subcarpetas</string>
+    <string name="folders_inheritance_broken">Herencia rota</string>
+    <string name="folders_reset_inheritance">Restaurar herencia</string>
+    <string name="folders_reset_dialog_title">Restaurar herencia</string>
+    <string name="folders_reset_dialog_message">¿Descartar los permisos únicos de \'%1$s\' y heredar de su padre?</string>
+    <string name="folders_inheritance_reset">Herencia restaurada</string>
+
+    <!-- Site policies -->
+    <string name="policies_site_header">Políticas del sitio</string>
+    <string name="policies_libraries_header">Políticas por biblioteca (%1$d)</string>
+    <string name="policies_site_offline_sync">Sync offline del sitio</string>
+    <string name="policies_members_can_share">Miembros pueden compartir</string>
+    <string name="policies_restrict_member_manage">Restringir gestión de bibliotecas por miembros</string>
+    <string name="policies_member_manage_details">Sin restringir: %1$d grupos, %2$d bibliotecas únicas</string>
+    <string name="policies_library_offline_sync">Sync offline</string>
+    <string name="policies_library_onedrive_shortcuts">Accesos directos OneDrive</string>
+    <string name="policies_state_enabled">Permitido</string>
+    <string name="policies_state_disabled">Bloqueado</string>
+    <string name="policies_state_restricted">Restringido</string>
+    <string name="policies_error_loading">Error cargando políticas del sitio</string>
+    <string name="policies_updated">Política actualizada</string>
 
     <!-- Help dialog -->
     <string name="help_title">Ayuda de SPOIberia</string>
@@ -118,16 +175,19 @@
     <string name="help_sites_body">• Consulta los sitios disponibles para tu cuenta junto con tu rol actual.\n• Usa el cuadro de búsqueda para filtrar sitios por palabra clave.\n• Pulsa el botón de enlace (abajo a la derecha) para abrir cualquier sitio SharePoint directamente por URL HTTPS.\n• Usa el menú superior (⋮) para cambiar de idioma o cerrar sesión.</string>
 
     <string name="help_summary_title">Resumen y Administradores</string>
-    <string name="help_summary_body">• Muestra tu rol actual y la descripción del sitio.\n• Lista los Site Collection Administrators (SCA), los miembros del grupo de propietarios asociados y los propietarios del grupo M365 si está vinculado.</string>
+    <string name="help_summary_body">• Muestra tu rol actual, la descripción del sitio y el uso/cuota de almacenamiento con las bibliotecas principales.\n• Lista los Site Collection Administrators (SCA), los miembros del grupo de propietarios asociados y los propietarios del grupo M365 si está vinculado.</string>
 
     <string name="help_perms_title">Permisos efectivos de usuario</string>
     <string name="help_perms_body">• Introduce el UPN/correo de un usuario o escribe al menos 3 caracteres para buscar en el directorio.\n• Activa \"Incluir carpetas con permisos únicos\" para analizar bibliotecas y subcarpetas con herencia rota.\n• Muestra el nivel efectivo, la insignia Site Admin, los grupos origen y las carpetas accesibles.</string>
 
     <string name="help_groups_title">Grupos y Miembros</string>
-    <string name="help_groups_body">• Lista los grupos de SharePoint del sitio y sus niveles de permiso asignados.\n• Pulsa un grupo para ver sus miembros.\n• Usa \"Añadir\" para buscar en el directorio o escribir un UPN, y el icono de papelera para quitar un miembro (con confirmación).</string>
+    <string name="help_groups_body">• Gestiona la entrada virtual [SCA] para añadir o quitar Administradores de colección.\n• Crea grupos personalizados de SharePoint, borra grupos custom (los estándar están protegidos) y edita los niveles de permiso de cada grupo en el sitio.\n• Pulsa un grupo para ver, añadir (búsqueda/UPN) o quitar miembros con confirmación.</string>
 
     <string name="help_folders_title">Bibliotecas y Carpetas</string>
-    <string name="help_folders_body">• Navega por bibliotecas de documentos y subcarpetas comprobando si cada ámbito tiene permisos únicos o heredados.\n• Consulta las asignaciones actuales de la biblioteca o carpeta seleccionada.\n• Usa \"Dar permiso\" para asignar un grupo de SharePoint y nivel de permiso; elige si conservar los permisos del padre al romper la herencia.</string>
+    <string name="help_folders_body">• Crea nuevas bibliotecas de documentos y subcarpetas.\n• Navega por bibliotecas y carpetas comprobando si cada ámbito tiene permisos únicos o heredados.\n• Asigna o revoca permisos de grupos, rompe la herencia (con opciones para copiar del padre y limpiar subcarpetas) o restaura la herencia.</string>
+
+    <string name="help_policies_title">Políticas del sitio</string>
+    <string name="help_policies_body">• Controla la disponibilidad de Sync offline en el sitio y en cada biblioteca.\n• Activa o bloquea la visibilidad de accesos directos de OneDrive por biblioteca.\n• Permite o bloquea que los miembros compartan (MembersCanShare) y restringe la creación/gestión de bibliotecas a grupos no propietarios.</string>
 
     <string name="help_language_title">Idioma y Acerca de</string>
     <string name="help_language_body">• Cambia al instante entre Auto (sigue el idioma del dispositivo; usa inglés para idiomas distintos de español), Español e English.\n• Tu preferencia se guarda localmente en este dispositivo.</string>

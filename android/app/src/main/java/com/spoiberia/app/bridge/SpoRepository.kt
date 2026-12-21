@@ -133,4 +133,133 @@ class SpoRepository {
             )
         )
     }
+
+    suspend fun siteStorageMetrics(siteUrl: String): SiteStorageMetrics =
+        withContext(Dispatchers.IO) {
+            decode(SpoIberiaNative.siteStorageMetrics(siteUrl))
+        }
+
+    suspend fun createGroup(siteUrl: String, title: String, description: String): SpoGroup =
+        withContext(Dispatchers.IO) {
+            decode(SpoIberiaNative.createGroup(siteUrl, title, description))
+        }
+
+    suspend fun deleteGroup(siteUrl: String, groupId: Long) = withContext(Dispatchers.IO) {
+        decode<JsonElement>(SpoIberiaNative.deleteGroup(siteUrl, groupId))
+    }
+
+    suspend fun setGroupSiteRole(
+        siteUrl: String,
+        groupId: Long,
+        roleDefId: Long,
+        grant: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        decode<JsonElement>(SpoIberiaNative.setGroupSiteRole(siteUrl, groupId, roleDefId, grant))
+    }
+
+    suspend fun addSiteAdmin(siteUrl: String, userIdentifier: String) =
+        withContext(Dispatchers.IO) {
+            decode<JsonElement>(SpoIberiaNative.addSiteAdmin(siteUrl, userIdentifier))
+        }
+
+    suspend fun removeSiteAdmin(siteUrl: String, userId: Long) = withContext(Dispatchers.IO) {
+        decode<JsonElement>(SpoIberiaNative.removeSiteAdmin(siteUrl, userId))
+    }
+
+    suspend fun createLibrary(siteUrl: String, title: String, description: String): SpoLibrary =
+        withContext(Dispatchers.IO) {
+            decode(SpoIberiaNative.createLibrary(siteUrl, title, description))
+        }
+
+    suspend fun createFolder(
+        siteUrl: String,
+        library: String,
+        relativePath: String,
+        folderName: String,
+    ) = withContext(Dispatchers.IO) {
+        decode<JsonElement>(
+            SpoIberiaNative.createFolder(siteUrl, library, relativePath, folderName)
+        )
+    }
+
+    suspend fun revokeFolderPermission(
+        siteUrl: String,
+        library: String,
+        relativePath: String,
+        principalId: Long,
+        roleName: String = "",
+    ) = withContext(Dispatchers.IO) {
+        decode<JsonElement>(
+            SpoIberiaNative.revokeFolderPermission(
+                siteUrl,
+                library,
+                relativePath,
+                principalId,
+                roleName,
+            )
+        )
+    }
+
+    suspend fun resetFolderInheritance(
+        siteUrl: String,
+        library: String,
+        relativePath: String,
+    ) = withContext(Dispatchers.IO) {
+        decode<JsonElement>(
+            SpoIberiaNative.resetFolderInheritance(siteUrl, library, relativePath)
+        )
+    }
+
+    suspend fun breakFolderInheritance(
+        siteUrl: String,
+        library: String,
+        relativePath: String,
+        copyRoleAssignments: Boolean,
+        clearSubscopes: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        decode<JsonElement>(
+            SpoIberiaNative.breakFolderInheritance(
+                siteUrl,
+                library,
+                relativePath,
+                copyRoleAssignments,
+                clearSubscopes,
+            )
+        )
+    }
+
+    suspend fun getSitePolicies(siteUrl: String): SitePoliciesReport =
+        withContext(Dispatchers.IO) {
+            decode(SpoIberiaNative.getSitePolicies(siteUrl))
+        }
+
+    suspend fun setSiteOfflineSync(siteUrl: String, exclude: Boolean) =
+        withContext(Dispatchers.IO) {
+            decode<JsonElement>(SpoIberiaNative.setSiteOfflineSync(siteUrl, exclude))
+        }
+
+    suspend fun setLibraryOfflineSync(siteUrl: String, libraryId: String, exclude: Boolean) =
+        withContext(Dispatchers.IO) {
+            decode<JsonElement>(SpoIberiaNative.setLibraryOfflineSync(siteUrl, libraryId, exclude))
+        }
+
+    suspend fun setLibraryOneDriveShortcuts(
+        siteUrl: String,
+        libraryId: String,
+        hideShortcut: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        decode<JsonElement>(
+            SpoIberiaNative.setLibraryOneDriveShortcuts(siteUrl, libraryId, hideShortcut)
+        )
+    }
+
+    suspend fun setMembersCanShare(siteUrl: String, allow: Boolean) =
+        withContext(Dispatchers.IO) {
+            decode<JsonElement>(SpoIberiaNative.setMembersCanShare(siteUrl, allow))
+        }
+
+    suspend fun setMembersLibraryRestriction(siteUrl: String, restrict: Boolean) =
+        withContext(Dispatchers.IO) {
+            decode<JsonElement>(SpoIberiaNative.setMembersLibraryRestriction(siteUrl, restrict))
+        }
 }

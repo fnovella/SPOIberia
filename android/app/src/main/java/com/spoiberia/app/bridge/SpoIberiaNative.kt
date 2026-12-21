@@ -15,6 +15,7 @@ object SpoIberiaNative {
     external fun listSites(query: String): String
     external fun checkSite(siteUrl: String): String
     external fun siteAdmins(siteUrl: String): String
+    external fun siteStorageMetrics(siteUrl: String): String
 
     external fun checkUserPermissions(
         siteUrl: String,
@@ -28,9 +29,26 @@ object SpoIberiaNative {
     external fun searchUsers(siteUrl: String, query: String): String
     external fun addGroupMember(siteUrl: String, groupId: Long, loginName: String): String
     external fun removeGroupMember(siteUrl: String, groupId: Long, userId: Long): String
+    external fun createGroup(siteUrl: String, title: String, description: String): String
+    external fun deleteGroup(siteUrl: String, groupId: Long): String
+    external fun setGroupSiteRole(
+        siteUrl: String,
+        groupId: Long,
+        roleDefId: Long,
+        grant: Boolean,
+    ): String
+    external fun addSiteAdmin(siteUrl: String, userIdentifier: String): String
+    external fun removeSiteAdmin(siteUrl: String, userId: Long): String
 
     external fun listLibraries(siteUrl: String): String
+    external fun createLibrary(siteUrl: String, title: String, description: String): String
     external fun listFolders(siteUrl: String, library: String, relativePath: String): String
+    external fun createFolder(
+        siteUrl: String,
+        library: String,
+        relativePath: String,
+        folderName: String,
+    ): String
     external fun getFolderPermissions(
         siteUrl: String,
         library: String,
@@ -45,4 +63,34 @@ object SpoIberiaNative {
         roleDefId: Long,
         copyParentRoles: Boolean,
     ): String
+    external fun revokeFolderPermission(
+        siteUrl: String,
+        library: String,
+        relativePath: String,
+        principalId: Long,
+        roleName: String,
+    ): String
+    external fun resetFolderInheritance(
+        siteUrl: String,
+        library: String,
+        relativePath: String,
+    ): String
+    external fun breakFolderInheritance(
+        siteUrl: String,
+        library: String,
+        relativePath: String,
+        copyRoleAssignments: Boolean,
+        clearSubscopes: Boolean,
+    ): String
+
+    external fun getSitePolicies(siteUrl: String): String
+    external fun setSiteOfflineSync(siteUrl: String, exclude: Boolean): String
+    external fun setLibraryOfflineSync(siteUrl: String, libraryId: String, exclude: Boolean): String
+    external fun setLibraryOneDriveShortcuts(
+        siteUrl: String,
+        libraryId: String,
+        hideShortcut: Boolean,
+    ): String
+    external fun setMembersCanShare(siteUrl: String, allow: Boolean): String
+    external fun setMembersLibraryRestriction(siteUrl: String, restrict: Boolean): String
 }

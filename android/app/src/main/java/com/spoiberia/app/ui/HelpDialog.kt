@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -144,6 +145,14 @@ fun HelpDialog(
                             icon = Icons.Default.Folder,
                             title = str(R.string.help_folders_title),
                             body = str(R.string.help_folders_body),
+                            highlighted = currentSection == HelpSection.SITE_DETAIL,
+                        )
+                    }
+                    item {
+                        HelpSectionCard(
+                            icon = Icons.Default.Tune,
+                            title = str(R.string.help_policies_title),
+                            body = str(R.string.help_policies_body),
                             highlighted = currentSection == HelpSection.SITE_DETAIL,
                         )
                     }

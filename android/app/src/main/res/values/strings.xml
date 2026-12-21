@@ -53,6 +53,7 @@
     <string name="tab_permissions">Permissions</string>
     <string name="tab_groups">Groups</string>
     <string name="tab_folders">Folders</string>
+    <string name="tab_policies">Policies</string>
 
     <!-- Site summary / admins -->
     <string name="summary_card_title">Site summary</string>
@@ -62,6 +63,11 @@
     <string name="summary_default_owner_group">AssociatedOwner</string>
     <string name="summary_m365_owners_header">M365 group owners (%1$d)</string>
     <string name="summary_error_loading">Error loading administrators</string>
+    <string name="summary_storage_title">Site storage</string>
+    <string name="summary_storage_usage">%1$s of %2$s (%3$s)</string>
+    <string name="summary_storage_used_only">Used: %1$s</string>
+    <string name="summary_storage_recycle_bin">Recycle bin: %1$s (%2$d items)</string>
+    <string name="summary_storage_top_libraries">Top libraries</string>
 
     <!-- Effective permissions -->
     <string name="perms_user_label">User (UPN or email)</string>
@@ -86,6 +92,23 @@
     <string name="groups_member_removed">User removed from %1$s</string>
     <string name="groups_remove_dialog_title">Remove member</string>
     <string name="groups_remove_dialog_message">Are you sure you want to remove %1$s from group \'%2$s\'?</string>
+    <string name="groups_new_button">New group</string>
+    <string name="groups_create_dialog_title">Create SharePoint group</string>
+    <string name="groups_title_label">Group name</string>
+    <string name="groups_description_label">Description (optional)</string>
+    <string name="groups_created">Group \'%1$s\' created</string>
+    <string name="groups_delete_action">Delete group</string>
+    <string name="groups_delete_dialog_title">Delete group</string>
+    <string name="groups_delete_dialog_message">Are you sure you want to permanently delete custom group \'%1$s\'?</string>
+    <string name="groups_deleted">Group \'%1$s\' deleted</string>
+    <string name="groups_edit_roles">Site roles</string>
+    <string name="groups_edit_roles_title">Site roles for %1$s</string>
+    <string name="groups_roles_updated">Site roles updated</string>
+    <string name="groups_sca_title">[SCA] Site Collection Admins</string>
+    <string name="groups_sca_subtitle">Manage primary and secondary site administrators</string>
+    <string name="groups_sca_added">Added as Site Collection Admin</string>
+    <string name="groups_sca_removed">Removed from Site Collection Admins</string>
+    <string name="groups_sca_remove_message">Are you sure you want to remove %1$s as Site Collection Administrator?</string>
 
     <!-- Libraries and folders -->
     <string name="folders_back_libraries">Libraries</string>
@@ -104,6 +127,40 @@
     <string name="folders_select_role">Select level…</string>
     <string name="folders_copy_parent_roles">Keep parent permissions when breaking inheritance</string>
     <string name="folders_permission_granted">Permission assigned successfully</string>
+    <string name="folders_new_library">New library</string>
+    <string name="folders_create_library_title">Create document library</string>
+    <string name="folders_library_title_label">Library name</string>
+    <string name="folders_library_created">Library \'%1$s\' created</string>
+    <string name="folders_new_folder">New folder</string>
+    <string name="folders_create_folder_title">Create folder</string>
+    <string name="folders_folder_name_label">Folder name</string>
+    <string name="folders_folder_created">Folder \'%1$s\' created</string>
+    <string name="folders_revoke_title">Revoke permission</string>
+    <string name="folders_revoke_message">Remove all direct permissions for \'%1$s\' on this scope?</string>
+    <string name="folders_permission_revoked">Permission revoked</string>
+    <string name="folders_break_inheritance">Break inheritance</string>
+    <string name="folders_break_dialog_title">Break inheritance</string>
+    <string name="folders_clear_subscopes">Clear unique permissions on subfolders</string>
+    <string name="folders_inheritance_broken">Inheritance broken</string>
+    <string name="folders_reset_inheritance">Reset inheritance</string>
+    <string name="folders_reset_dialog_title">Reset inheritance</string>
+    <string name="folders_reset_dialog_message">Discard unique permissions on \'%1$s\' and inherit from its parent?</string>
+    <string name="folders_inheritance_reset">Inheritance restored</string>
+
+    <!-- Site policies -->
+    <string name="policies_site_header">Site policies</string>
+    <string name="policies_libraries_header">Library policies (%1$d)</string>
+    <string name="policies_site_offline_sync">Site offline sync</string>
+    <string name="policies_members_can_share">Members can share</string>
+    <string name="policies_restrict_member_manage">Restrict library management by members</string>
+    <string name="policies_member_manage_details">Unrestricted: %1$d groups, %2$d unique libraries</string>
+    <string name="policies_library_offline_sync">Offline Sync</string>
+    <string name="policies_library_onedrive_shortcuts">OneDrive Shortcuts</string>
+    <string name="policies_state_enabled">Allowed</string>
+    <string name="policies_state_disabled">Blocked</string>
+    <string name="policies_state_restricted">Restricted</string>
+    <string name="policies_error_loading">Error loading site policies</string>
+    <string name="policies_updated">Policy updated</string>
 
     <!-- Help dialog -->
     <string name="help_title">SPOIberia Help</string>
@@ -118,16 +175,19 @@
     <string name="help_sites_body">• Browse the sites available to your account along with your current role badge.\n• Use the search box to filter sites by keyword.\n• Tap the link button (bottom right) to open any SharePoint site directly by HTTPS URL.\n• Use the top menu (⋮) to switch language or sign out.</string>
 
     <string name="help_summary_title">Site Summary &amp; Administrators</string>
-    <string name="help_summary_body">• Displays your current role and the site description.\n• Lists Site Collection Administrators (SCA), Associated Owner group members, and Microsoft 365 group owners when connected.</string>
+    <string name="help_summary_body">• Displays your current role, site description, and storage usage/quota with top libraries.\n• Lists Site Collection Administrators (SCA), Associated Owner group members, and Microsoft 365 group owners when connected.</string>
 
     <string name="help_perms_title">Effective User Permissions</string>
     <string name="help_perms_body">• Enter a user\'s UPN/email or type at least 3 characters to search the directory.\n• Enable \"Include folders with unique permissions\" to scan libraries and subfolders for broken inheritance.\n• Shows the effective access level, Site Admin badge, group sources, and accessible folders.</string>
 
     <string name="help_groups_title">Groups &amp; Members</string>
-    <string name="help_groups_body">• Lists SharePoint groups on the site and their assigned site permission levels.\n• Tap a group to view its members.\n• Use \"Add\" to search the directory or enter a UPN, and the trash icon to remove a member (with confirmation).</string>
+    <string name="help_groups_body">• Manage the virtual [SCA] entry to add or remove Site Collection Administrators.\n• Create custom SharePoint groups, delete custom groups (standard groups are protected), and edit each group\'s site permission levels.\n• Tap a group to view, add (search/UPN), or remove members with confirmation.</string>
 
     <string name="help_folders_title">Libraries &amp; Folders</string>
-    <string name="help_folders_body">• Browse document libraries and subfolders, checking whether each scope has unique or inherited permissions.\n• Inspect current role assignments for the selected library or folder.\n• Use \"Grant permission\" to assign a SharePoint group and role level; choose whether to keep parent permissions when breaking inheritance.</string>
+    <string name="help_folders_body">• Create new document libraries and subfolders.\n• Browse libraries and folders, checking whether each scope has unique or inherited permissions.\n• Grant or revoke group permissions, break inheritance (with parent copy and clear-subscopes options), or reset inheritance back to the parent.</string>
+
+    <string name="help_policies_title">Site Policies</string>
+    <string name="help_policies_body">• Control site-level and per-library Offline Sync availability.\n• Toggle OneDrive Shortcuts visibility per library.\n• Allow or block member sharing (MembersCanShare) and restrict non-owner groups from creating/managing libraries.</string>
 
     <string name="help_language_title">Language &amp; About</string>
     <string name="help_language_body">• Switch instantly between Auto (follows your device language; defaults to English for non-Spanish locales), Español, and English.\n• Your preference is saved locally on this device.</string>

@@ -3,6 +3,7 @@ use crate::api::spo::SpoClient;
 use crate::auth::{AuthManager, PendingPkceLogin};
 use crate::db::Database;
 use crate::models::{FolderPermissionEntry, SpoGroup};
+use crate::staging::{StagingQueue, TransactionExecutor};
 use anyhow::{anyhow, Result};
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jlong, jstring, JNI_TRUE};
@@ -16,7 +17,7 @@ struct CoreState {
     auth: AuthManager,
     graph: GraphClient,
     spo: SpoClient,
-    _db: Database,
+    db: Database,
 }
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
@@ -52,6 +53,21 @@ fn get_core() -> Result<(AuthManager, GraphClient, SpoClient)> {
         .as_ref()
         .ok_or_else(|| anyhow!("SPOIberia no inicializado (llama primero a init)"))?;
     Ok((state.auth.clone(), state.graph.clone(), state.spo.clone()))
+}
+
+fn get_core_with_db() -> Result<(AuthManager, GraphClient, SpoClient, Database)> {
+    let guard = core_lock()
+        .lock()
+        .map_err(|_| anyhow!("Estado interno bloqueado"))?;
+    let state = guard
+        .as_ref()
+        .ok_or_else(|| anyhow!("SPOIberia no inicializado (llama primero a init)"))?;
+    Ok((
+        state.auth.clone(),
+        state.graph.clone(),
+        state.spo.clone(),
+        state.db.clone(),
+    ))
 }
 
 fn get_str(env: &mut JNIEnv, s: &JString) -> Result<String> {
@@ -161,7 +177,7 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_init(
             auth,
             graph,
             spo,
-            _db: db,
+            db,
         });
         Ok(serde_json::json!({ "initialized": true }))
     })
@@ -628,5 +644,460 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_grantFolder
         }
 
         Ok(serde_json::json!({ "granted": true }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_siteStorageMetrics(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let (_, _, spo) = get_core()?;
+        let metrics = spo
+            .get_site_storage_metrics(url.trim(), None, None)
+            .await?;
+        Ok(metrics)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_createGroup(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    title: JString,
+    description: JString,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let title_res = get_str(&mut env, &title);
+    let desc_res = get_str(&mut env, &description);
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let title = title_res?;
+        let desc = desc_res?;
+        let (_, _, spo) = get_core()?;
+        let created = spo
+            .create_group(url.trim(), title.trim(), desc.trim())
+            .await?;
+        Ok(created)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_deleteGroup(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    group_id: jlong,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let (_, _, spo) = get_core()?;
+        spo.delete_group(url.trim(), group_id).await?;
+        Ok(serde_json::json!({ "deleted": true }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_setGroupSiteRole(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    group_id: jlong,
+    role_def_id: jlong,
+    grant: jboolean,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let is_grant = grant == JNI_TRUE;
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let site = url.trim();
+        let (_, _, spo) = get_core()?;
+        if is_grant {
+            spo.add_site_role_assignment(site, group_id, role_def_id)
+                .await?;
+        } else {
+            spo.remove_site_role_assignment(site, group_id, role_def_id)
+                .await?;
+        }
+        Ok(serde_json::json!({ "updated": true }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_addSiteAdmin(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    user_identifier: JString,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let user_res = get_str(&mut env, &user_identifier);
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let user = user_res?;
+        let (_, _, spo) = get_core()?;
+        let (user_id, previous) = spo
+            .set_site_collection_admin(url.trim(), user.trim(), true)
+            .await?;
+        Ok(serde_json::json!({ "user_id": user_id, "previous": previous }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_removeSiteAdmin(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    user_id: jlong,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let (_, _, spo) = get_core()?;
+        spo.set_site_collection_admin_by_id(url.trim(), user_id, false)
+            .await?;
+        Ok(serde_json::json!({ "removed": true }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_createLibrary(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    title: JString,
+    description: JString,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let title_res = get_str(&mut env, &title);
+    let desc_res = get_str(&mut env, &description);
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let title = title_res?;
+        let desc = desc_res?;
+        let (_, _, spo) = get_core()?;
+        let lib = spo
+            .create_document_library(url.trim(), title.trim(), desc.trim())
+            .await?;
+        Ok(lib)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_createFolder(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    library: JString,
+    relative_path: JString,
+    folder_name: JString,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let lib_res = get_str(&mut env, &library);
+    let path_res = get_str(&mut env, &relative_path);
+    let name_res = get_str(&mut env, &folder_name);
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let site = url.trim();
+        let lib_name = lib_res?;
+        let rel = path_res?;
+        let folder = name_res?;
+        let folder = folder.trim().trim_matches('/');
+        if folder.is_empty() {
+            return Err(anyhow!("Folder name cannot be empty"));
+        }
+        let (_, _, spo) = get_core()?;
+        let lib = spo.resolve_library(site, lib_name.trim()).await?;
+        let base = lib.server_relative_url.trim_end_matches('/');
+        let rel_trimmed = rel.trim().trim_matches('/');
+        let target = if rel_trimmed.is_empty() {
+            format!("{}/{}", base, folder)
+        } else {
+            format!("{}/{}/{}", base, rel_trimmed, folder)
+        };
+        let created = spo.ensure_single_folder(site, &target).await?;
+        Ok(serde_json::json!({ "created": created }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_revokeFolderPermission(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    library: JString,
+    relative_path: JString,
+    principal_id: jlong,
+    role_name: JString,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let lib_res = get_str(&mut env, &library);
+    let path_res = get_str(&mut env, &relative_path);
+    let role_res = get_str(&mut env, &role_name);
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let site = url.trim();
+        let lib_name = lib_res?;
+        let rel = path_res?;
+        let role_filter = role_res?;
+        let role_filter = role_filter.trim();
+        let (_, _, spo) = get_core()?;
+        let lib = spo.resolve_library(site, lib_name.trim()).await?;
+        let is_root = rel.trim().is_empty();
+        let server_rel = format!(
+            "{}/{}",
+            lib.server_relative_url.trim_end_matches('/'),
+            rel.trim().trim_start_matches('/')
+        );
+
+        let role_names: Vec<String> = if !role_filter.is_empty() {
+            vec![role_filter.to_string()]
+        } else {
+            let entries = if is_root {
+                spo.get_library_role_assignments(site, &lib.id).await?
+            } else {
+                spo.get_folder_role_assignments(site, &server_rel).await?
+            };
+            entries
+                .into_iter()
+                .find(|e| e.principal_id == principal_id)
+                .map(|e| e.roles)
+                .unwrap_or_default()
+        };
+
+        for name in role_names {
+            let role_def = spo.resolve_role_definition(site, &name).await?;
+            if is_root {
+                spo.remove_library_role_assignment(site, &lib.id, principal_id, role_def.id)
+                    .await?;
+            } else {
+                spo.remove_folder_role_assignment(site, &server_rel, principal_id, role_def.id)
+                    .await?;
+            }
+        }
+        Ok(serde_json::json!({ "revoked": true }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_resetFolderInheritance(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    library: JString,
+    relative_path: JString,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let lib_res = get_str(&mut env, &library);
+    let path_res = get_str(&mut env, &relative_path);
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let site = url.trim();
+        let lib_name = lib_res?;
+        let rel = path_res?;
+        let (_, _, spo) = get_core()?;
+        let lib = spo.resolve_library(site, lib_name.trim()).await?;
+        if rel.trim().is_empty() {
+            spo.reset_library_inheritance(site, &lib.id).await?;
+        } else {
+            let server_rel = format!(
+                "{}/{}",
+                lib.server_relative_url.trim_end_matches('/'),
+                rel.trim().trim_start_matches('/')
+            );
+            spo.reset_folder_inheritance(site, &server_rel).await?;
+        }
+        Ok(serde_json::json!({ "reset": true }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_breakFolderInheritance(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    library: JString,
+    relative_path: JString,
+    copy_role_assignments: jboolean,
+    clear_subscopes: jboolean,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let lib_res = get_str(&mut env, &library);
+    let path_res = get_str(&mut env, &relative_path);
+    let copy_roles = copy_role_assignments == JNI_TRUE;
+    let clear_subs = clear_subscopes == JNI_TRUE;
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let site = url.trim();
+        let lib_name = lib_res?;
+        let rel = path_res?;
+        let (_, _, spo) = get_core()?;
+        let lib = spo.resolve_library(site, lib_name.trim()).await?;
+        if rel.trim().is_empty() {
+            spo.break_library_inheritance(site, &lib.id, copy_roles, clear_subs)
+                .await?;
+        } else {
+            let server_rel = format!(
+                "{}/{}",
+                lib.server_relative_url.trim_end_matches('/'),
+                rel.trim().trim_start_matches('/')
+            );
+            spo.break_folder_inheritance(site, &server_rel, copy_roles, clear_subs)
+                .await?;
+        }
+        Ok(serde_json::json!({ "broken": true }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_getSitePolicies(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let site = url.trim();
+        let (_, _, spo) = get_core()?;
+        let sync_status = spo.get_site_sync_status(site, false).await?;
+        let member_restriction = spo
+            .get_site_members_library_restriction_status(site, false, true, true)
+            .await?;
+        Ok(serde_json::json!({
+            "sync_status": sync_status,
+            "member_restriction": member_restriction
+        }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_setSiteOfflineSync(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    exclude: jboolean,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let is_exclude = exclude == JNI_TRUE;
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let (_, _, spo) = get_core()?;
+        spo.set_web_offline_sync(url.trim(), is_exclude).await?;
+        Ok(serde_json::json!({ "updated": true }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_setLibraryOfflineSync(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    library_id: JString,
+    exclude: jboolean,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let lib_id_res = get_str(&mut env, &library_id);
+    let is_exclude = exclude == JNI_TRUE;
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let lib_id = lib_id_res?;
+        let (_, _, spo) = get_core()?;
+        spo.set_library_offline_sync(url.trim(), lib_id.trim(), is_exclude)
+            .await?;
+        Ok(serde_json::json!({ "updated": true }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_setLibraryOneDriveShortcuts(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    library_id: JString,
+    hide_shortcut: jboolean,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let lib_id_res = get_str(&mut env, &library_id);
+    let hide = hide_shortcut == JNI_TRUE;
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let lib_id = lib_id_res?;
+        let (_, _, spo) = get_core()?;
+        let backups = spo
+            .apply_library_shortcut_view_formatting(url.trim(), lib_id.trim(), hide)
+            .await?;
+        Ok(serde_json::json!({ "updated_views": backups.len() }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_setMembersCanShare(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    allow: jboolean,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let is_allow = allow == JNI_TRUE;
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let (_, _, spo) = get_core()?;
+        spo.set_web_members_can_share(url.trim(), is_allow).await?;
+        Ok(serde_json::json!({ "updated": true }))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_setMembersLibraryRestriction(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    restrict: jboolean,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let do_restrict = restrict == JNI_TRUE;
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let site = url.trim();
+        let (auth, _, spo, db) = get_core_with_db()?;
+        let actor = auth
+            .load_session()
+            .ok()
+            .flatten()
+            .and_then(|s| s.user_upn)
+            .unwrap_or_else(|| "android".to_string());
+        let status = spo
+            .get_site_members_library_restriction_status(site, false, do_restrict, do_restrict)
+            .await?;
+        let mut q = StagingQueue::new();
+        crate::api::spo::stage_members_library_restriction_ops(
+            &status,
+            do_restrict,
+            do_restrict,
+            do_restrict,
+            &mut q,
+        );
+        let applied_ops = q.len();
+        if !q.is_empty() {
+            TransactionExecutor::new(spo, db)
+                .apply_queue(
+                    &q,
+                    &actor,
+                    site,
+                    &status.site_title,
+                    "ANDROID_MEMBER_MANAGE",
+                    None,
+                    false,
+                )
+                .await?;
+        }
+        Ok(serde_json::json!({ "applied_ops": applied_ops }))
     })
 }

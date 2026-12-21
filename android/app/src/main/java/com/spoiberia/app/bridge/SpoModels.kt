@@ -158,3 +158,95 @@ data class RoleDefinition(
     @SerialName("role_type_kind") val roleTypeKind: Int = 0,
     val hidden: Boolean = false,
 )
+
+@Serializable
+data class StorageMetricEntry(
+    val name: String = "",
+    @SerialName("server_relative_url") val serverRelativeUrl: String = "",
+    @SerialName("relative_path") val relativePath: String = "",
+    @SerialName("is_library") val isLibrary: Boolean = false,
+    @SerialName("total_size_bytes") val totalSizeBytes: Long = 0,
+    @SerialName("file_stream_size_bytes") val fileStreamSizeBytes: Long = 0,
+    @SerialName("version_overhead_bytes") val versionOverheadBytes: Long = 0,
+    @SerialName("total_file_count") val totalFileCount: Long = 0,
+    @SerialName("percent_of_parent") val percentOfParent: Double = 0.0,
+    @SerialName("last_modified") val lastModified: String? = null,
+)
+
+@Serializable
+data class SiteStorageMetrics(
+    @SerialName("site_url") val siteUrl: String = "",
+    @SerialName("scope_label") val scopeLabel: String = "",
+    @SerialName("storage_used_bytes") val storageUsedBytes: Long? = null,
+    @SerialName("storage_quota_bytes") val storageQuotaBytes: Long? = null,
+    @SerialName("storage_percentage_used") val storagePercentageUsed: Double? = null,
+    @SerialName("recycle_bin_bytes") val recycleBinBytes: Long? = null,
+    @SerialName("recycle_bin_item_count") val recycleBinItemCount: Int? = null,
+    @SerialName("current_scope_total_bytes") val currentScopeTotalBytes: Long = 0,
+    val entries: List<StorageMetricEntry> = emptyList(),
+    val warnings: List<String> = emptyList(),
+)
+
+@Serializable
+data class LibrarySyncStatus(
+    val id: String,
+    val title: String,
+    @SerialName("server_relative_url") val serverRelativeUrl: String = "",
+    @SerialName("is_default_documents") val isDefaultDocuments: Boolean = false,
+    @SerialName("exclude_from_offline_client") val excludeFromOfflineClient: Boolean = false,
+    @SerialName("sync_enabled") val syncEnabled: Boolean = true,
+    @SerialName("views_total") val viewsTotal: Int = 0,
+    @SerialName("views_hiding_shortcut") val viewsHidingShortcut: Int = 0,
+    @SerialName("views_hiding_sync") val viewsHidingSync: Int = 0,
+    @SerialName("shortcut_button_hidden") val shortcutButtonHidden: Boolean = false,
+)
+
+@Serializable
+data class SiteSyncStatus(
+    @SerialName("site_url") val siteUrl: String = "",
+    @SerialName("site_title") val siteTitle: String = "",
+    @SerialName("exclude_from_offline_client") val excludeFromOfflineClient: Boolean = false,
+    @SerialName("sync_enabled") val syncEnabled: Boolean = true,
+    @SerialName("members_can_share") val membersCanShare: Boolean = false,
+    val libraries: List<LibrarySyncStatus> = emptyList(),
+)
+
+@Serializable
+data class LibraryMemberRestrictionEntry(
+    @SerialName("library_id") val libraryId: String = "",
+    @SerialName("library_title") val libraryTitle: String = "",
+    @SerialName("principal_name") val principalName: String = "",
+    @SerialName("has_unique_permissions") val hasUniquePermissions: Boolean = false,
+    @SerialName("member_roles") val memberRoles: List<String> = emptyList(),
+    @SerialName("manage_lists_roles") val manageListsRoles: List<String> = emptyList(),
+    @SerialName("can_manage_lists") val canManageLists: Boolean = false,
+)
+
+@Serializable
+data class GroupMemberRestrictionEntry(
+    @SerialName("group_id") val groupId: Long = 0,
+    @SerialName("group_title") val groupTitle: String = "",
+    val kind: String = "",
+    val roles: List<String> = emptyList(),
+    @SerialName("manage_lists_roles") val manageListsRoles: List<String> = emptyList(),
+)
+
+@Serializable
+data class SiteMembersLibraryRestrictionStatus(
+    @SerialName("site_url") val siteUrl: String = "",
+    @SerialName("site_title") val siteTitle: String = "",
+    @SerialName("member_group_title") val memberGroupTitle: String? = null,
+    @SerialName("site_member_roles") val siteMemberRoles: List<String> = emptyList(),
+    @SerialName("site_manage_lists_roles") val siteManageListsRoles: List<String> = emptyList(),
+    @SerialName("site_can_manage_lists") val siteCanManageLists: Boolean = false,
+    @SerialName("unrestricted_custom_groups") val unrestrictedCustomGroups: List<GroupMemberRestrictionEntry> = emptyList(),
+    @SerialName("full_control_custom_groups") val fullControlCustomGroups: List<String> = emptyList(),
+    @SerialName("unrestricted_unique_libraries") val unrestrictedUniqueLibraries: List<LibraryMemberRestrictionEntry> = emptyList(),
+    val restricted: Boolean = false,
+)
+
+@Serializable
+data class SitePoliciesReport(
+    @SerialName("sync_status") val syncStatus: SiteSyncStatus,
+    @SerialName("member_restriction") val memberRestriction: SiteMembersLibraryRestrictionStatus,
+)
