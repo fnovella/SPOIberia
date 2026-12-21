@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SPOIberia</string>
+    <string name="app_subtitle">Administración de SharePoint Online</string>
+
+    <!-- Common -->
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_open">Abrir</string>
+    <string name="action_close">Cerrar</string>
+    <string name="action_back">Volver</string>
+    <string name="action_reload">Recargar</string>
+    <string name="action_search">Buscar</string>
+    <string name="action_add">Añadir</string>
+    <string name="action_remove">Quitar</string>
+    <string name="action_apply">Aplicar</string>
+    <string name="action_check">Comprobar</string>
+    <string name="action_help">Ayuda</string>
+    <string name="action_language">Idioma</string>
+    <string name="action_more_options">Más opciones</string>
+    <string name="action_logout">Cerrar sesión</string>
+    <string name="error_prefix">Error: %1$s</string>
+
+    <!-- Language selector -->
+    <string name="language_dialog_title">Idioma</string>
+    <string name="language_auto">Auto (%1$s)</string>
+    <string name="language_es">Español</string>
+    <string name="language_en">English</string>
+    <string name="language_name_es">Español</string>
+    <string name="language_name_en">English</string>
+
+    <!-- Login -->
+    <string name="login_card_title">Inicio de sesión seguro (OAuth2 + PKCE)</string>
+    <string name="login_card_desc">Se abrirá el navegador del sistema (Chrome Custom Tabs) para autenticarte en Microsoft Entra ID sin usar Device Code.</string>
+    <string name="login_hint_label">Correo corporativo o dominio (opcional)</string>
+    <string name="login_hint_placeholder">usuario@empresa.com</string>
+    <string name="login_waiting">Esperando confirmación en el navegador…</string>
+    <string name="login_button">Iniciar sesión con Microsoft</string>
+    <string name="error_auth_failed">Error en autenticación</string>
+
+    <!-- Sites -->
+    <string name="sites_title">Sitios SharePoint</string>
+    <string name="sites_search_label">Buscar sitios (palabra clave)</string>
+    <string name="sites_empty">No se encontraron sitios.</string>
+    <string name="sites_error_loading">Error cargando sitios</string>
+    <string name="sites_fab_open_url">Abrir por URL</string>
+    <string name="sites_direct_url_title">Abrir sitio por URL</string>
+    <string name="sites_direct_url_label">URL HTTPS de SharePoint</string>
+    <string name="sites_direct_url_placeholder">https://tenant.sharepoint.com/sites/MiSitio</string>
+    <string name="sites_error_open_url">No se pudo abrir la URL</string>
+
+    <!-- Site detail tabs -->
+    <string name="tab_summary">Resumen</string>
+    <string name="tab_permissions">Permisos</string>
+    <string name="tab_groups">Grupos</string>
+    <string name="tab_folders">Carpetas</string>
+
+    <!-- Site summary / admins -->
+    <string name="summary_card_title">Resumen del sitio</string>
+    <string name="summary_current_role">Rol actual: %1$s</string>
+    <string name="summary_sca_header">Site Collection Administrators (%1$d)</string>
+    <string name="summary_owners_header">Propietarios (%1$s: %2$d)</string>
+    <string name="summary_default_owner_group">AssociatedOwner</string>
+    <string name="summary_m365_owners_header">Propietarios grupo M365 (%1$d)</string>
+    <string name="summary_error_loading">Error cargando administradores</string>
+
+    <!-- Effective permissions -->
+    <string name="perms_user_label">Usuario (UPN o correo)</string>
+    <string name="perms_user_placeholder">usuario@empresa.com</string>
+    <string name="perms_include_folders">Incluir carpetas con permisos únicos</string>
+    <string name="perms_check_button">Comprobar permisos efectivos</string>
+    <string name="perms_error_checking">Error consultando permisos</string>
+    <string name="perms_level_chip">Nivel: %1$s</string>
+    <string name="perms_site_admin_chip">Site Admin</string>
+    <string name="perms_sources_header">Grupos en el sitio:</string>
+    <string name="perms_folders_header">Bibliotecas y carpetas accesibles (%1$d)</string>
+    <string name="perms_granted_via">Vía: %1$s</string>
+
+    <!-- Groups -->
+    <string name="groups_back_label">Grupos</string>
+    <string name="groups_site_roles">Roles en sitio: %1$s</string>
+    <string name="groups_error_loading">Error cargando grupos</string>
+    <string name="groups_error_loading_members">Error cargando miembros</string>
+    <string name="groups_add_dialog_title">Añadir a %1$s</string>
+    <string name="groups_search_user_label">Buscar usuario o escribir UPN</string>
+    <string name="groups_member_added">Usuario añadido a %1$s</string>
+    <string name="groups_member_removed">Usuario quitado de %1$s</string>
+    <string name="groups_remove_dialog_title">Quitar miembro</string>
+    <string name="groups_remove_dialog_message">¿Seguro que quieres quitar a %1$s del grupo \'%2$s\'?</string>
+
+    <!-- Libraries and folders -->
+    <string name="folders_back_libraries">Bibliotecas</string>
+    <string name="folders_back_up">Subir</string>
+    <string name="folders_item_count">%1$d elementos</string>
+    <string name="folders_error_loading_libraries">Error cargando bibliotecas</string>
+    <string name="folders_error_loading_folders">Error cargando carpetas</string>
+    <string name="folders_grant_permission">Dar permiso</string>
+    <string name="folders_unique_permissions">Permisos únicos</string>
+    <string name="folders_inherits_permissions">Hereda permisos</string>
+    <string name="folders_inherited">Heredado</string>
+    <string name="folders_current_permissions">Permisos actuales (%1$d)</string>
+    <string name="folders_subfolders_header">Subcarpetas (%1$d)</string>
+    <string name="folders_grant_dialog_title">Asignar permiso en %1$s</string>
+    <string name="folders_select_group">Seleccionar grupo…</string>
+    <string name="folders_select_role">Seleccionar nivel…</string>
+    <string name="folders_copy_parent_roles">Conservar permisos del padre al romper herencia</string>
+    <string name="folders_permission_granted">Permiso asignado correctamente</string>
+
+    <!-- Help dialog -->
+    <string name="help_title">Ayuda de SPOIberia</string>
+    <string name="help_current_section_badge">Pantalla actual</string>
+    <string name="help_version">Versión %1$s</string>
+    <string name="help_change_language">Cambiar idioma</string>
+
+    <string name="help_login_title">Autenticación (OAuth2 + PKCE)</string>
+    <string name="help_login_body">• Pulsa \"Iniciar sesión con Microsoft\" para autenticarte mediante Chrome Custom Tabs sin Device Code.\n• Opcionalmente indica tu correo corporativo o dominio para preconfigurar el inicio de sesión de Microsoft.\n• Puedes cancelar un inicio de sesión en curso en cualquier momento, o cerrar sesión más tarde desde el menú de Sitios.</string>
+
+    <string name="help_sites_title">Sitios SharePoint</string>
+    <string name="help_sites_body">• Consulta los sitios disponibles para tu cuenta junto con tu rol actual.\n• Usa el cuadro de búsqueda para filtrar sitios por palabra clave.\n• Pulsa el botón de enlace (abajo a la derecha) para abrir cualquier sitio SharePoint directamente por URL HTTPS.\n• Usa el menú superior (⋮) para cambiar de idioma o cerrar sesión.</string>
+
+    <string name="help_summary_title">Resumen y Administradores</string>
+    <string name="help_summary_body">• Muestra tu rol actual y la descripción del sitio.\n• Lista los Site Collection Administrators (SCA), los miembros del grupo de propietarios asociados y los propietarios del grupo M365 si está vinculado.</string>
+
+    <string name="help_perms_title">Permisos efectivos de usuario</string>
+    <string name="help_perms_body">• Introduce el UPN/correo de un usuario o escribe al menos 3 caracteres para buscar en el directorio.\n• Activa \"Incluir carpetas con permisos únicos\" para analizar bibliotecas y subcarpetas con herencia rota.\n• Muestra el nivel efectivo, la insignia Site Admin, los grupos origen y las carpetas accesibles.</string>
+
+    <string name="help_groups_title">Grupos y Miembros</string>
+    <string name="help_groups_body">• Lista los grupos de SharePoint del sitio y sus niveles de permiso asignados.\n• Pulsa un grupo para ver sus miembros.\n• Usa \"Añadir\" para buscar en el directorio o escribir un UPN, y el icono de papelera para quitar un miembro (con confirmación).</string>
+
+    <string name="help_folders_title">Bibliotecas y Carpetas</string>
+    <string name="help_folders_body">• Navega por bibliotecas de documentos y subcarpetas comprobando si cada ámbito tiene permisos únicos o heredados.\n• Consulta las asignaciones actuales de la biblioteca o carpeta seleccionada.\n• Usa \"Dar permiso\" para asignar un grupo de SharePoint y nivel de permiso; elige si conservar los permisos del padre al romper la herencia.</string>
+
+    <string name="help_language_title">Idioma y Acerca de</string>
+    <string name="help_language_body">• Cambia al instante entre Auto (sigue el idioma del dispositivo; usa inglés para idiomas distintos de español), Español e English.\n• Tu preferencia se guarda localmente en este dispositivo.</string>
+</resources>

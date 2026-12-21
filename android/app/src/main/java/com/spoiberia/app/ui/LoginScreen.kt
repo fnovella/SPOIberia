@@ -9,18 +9,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,17 +36,42 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.spoiberia.app.R
+import com.spoiberia.app.i18n.str
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LoginScreen(
     isLoggingIn: Boolean,
     errorMessage: String?,
     onStartLogin: (tenantOrEmail: String) -> Unit,
     onCancelLogin: () -> Unit,
+    onOpenHelp: () -> Unit,
+    onOpenLanguage: () -> Unit,
 ) {
     var tenantOrEmail by remember { mutableStateOf("") }
 
-    Scaffold { innerPadding ->
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {},
+                actions = {
+                    IconButton(onClick = onOpenLanguage) {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = str(R.string.action_language),
+                        )
+                    }
+                    IconButton(onClick = onOpenHelp) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                            contentDescription = str(R.string.action_help),
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -58,12 +88,12 @@ fun LoginScreen(
             )
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "SPOIberia",
+                text = str(R.string.app_name),
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "Administración de SharePoint Online",
+                text = str(R.string.app_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -78,13 +108,13 @@ fun LoginScreen(
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Text(
-                        text = "Inicio de sesión seguro (OAuth2 + PKCE)",
+                        text = str(R.string.login_card_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Se abrirá el navegador del sistema (Chrome Custom Tabs) para autenticarte en Microsoft Entra ID sin usar Device Code.",
+                        text = str(R.string.login_card_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -93,8 +123,8 @@ fun LoginScreen(
                     OutlinedTextField(
                         value = tenantOrEmail,
                         onValueChange = { tenantOrEmail = it },
-                        label = { Text("Correo corporativo o dominio (opcional)") },
-                        placeholder = { Text("usuario@acciona.com") },
+                        label = { Text(str(R.string.login_hint_label)) },
+                        placeholder = { Text(str(R.string.login_hint_placeholder)) },
                         singleLine = true,
                         enabled = !isLoggingIn,
                         modifier = Modifier.fillMaxWidth(),
@@ -119,7 +149,7 @@ fun LoginScreen(
                             CircularProgressIndicator(modifier = Modifier.size(32.dp))
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "Esperando confirmación en el navegador...",
+                                text = str(R.string.login_waiting),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             Spacer(modifier = Modifier.height(10.dp))
@@ -127,7 +157,7 @@ fun LoginScreen(
                                 onClick = onCancelLogin,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Cancelar")
+                                Text(str(R.string.action_cancel))
                             }
                         }
                     } else {
@@ -141,7 +171,7 @@ fun LoginScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.size(8.dp))
-                            Text("Iniciar sesión con Microsoft")
+                            Text(str(R.string.login_button))
                         }
                     }
                 }

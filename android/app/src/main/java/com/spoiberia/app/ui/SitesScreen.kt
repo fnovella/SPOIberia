@@ -13,8 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -22,6 +25,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -44,9 +49,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.spoiberia.app.R
 import com.spoiberia.app.bridge.AuthStatus
 import com.spoiberia.app.bridge.SiteItem
 import com.spoiberia.app.bridge.SpoRepository
+import com.spoiberia.app.i18n.LocalAppResources
+import com.spoiberia.app.i18n.str
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -56,8 +64,11 @@ fun SitesScreen(
     authStatus: AuthStatus,
     onSelectSite: (SiteItem) -> Unit,
     onLogout: () -> Unit,
+    onOpenHelp: () -> Unit,
+    onOpenLanguage: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val res = LocalAppResources.current
     var query by remember { mutableStateOf("") }
     var sites by remember { mutableStateOf<List<SiteItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -65,6 +76,7 @@ fun SitesScreen(
 
     var showDirectUrlDialog by remember { mutableStateOf(false) }
     var directUrl by remember { mutableStateOf("https://") }
+    var showOverflowMenu by remember { mutableStateOf(false) }
 
     fun loadSites(filter: String = query) {
         scope.launch {
@@ -73,7 +85,7 @@ fun SitesScreen(
             try {
                 sites = repo.listSites(filter)
             } catch (e: Exception) {
-                error = e.message ?: "Error cargando sitios"
+                error = e.message ?: res.getString(R.string.sites_error_loading)
             } finally {
                 loading = false
             }
@@ -89,7 +101,7 @@ fun SitesScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Sitios SharePoint", fontWeight = FontWeight.Bold)
+                        Text(str(R.string.sites_title), fontWeight = FontWeight.Bold)
                         val user = authStatus.userUpn ?: authStatus.userDisplayName ?: ""
                         if (user.isNotBlank()) {
                             Text(
@@ -104,17 +116,56 @@ fun SitesScreen(
                 },
                 actions = {
                     IconButton(onClick = { loadSites() }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Recargar")
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = str(R.string.action_reload),
+                        )
                     }
-                    IconButton(onClick = onLogout) {
-                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Cerrar sesión")
+                    IconButton(onClick = onOpenHelp) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.HelpOutline,
+                            contentDescription = str(R.string.action_help),
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Icon(
+                                Icons.Default.MoreVert,
+                                contentDescription = str(R.string.action_more_options),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(str(R.string.action_language)) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Language, contentDescription = null)
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenLanguage()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(str(R.string.action_logout)) },
+                                leadingIcon = {
+                                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onLogout()
+                                },
+                            )
+                        }
                     }
                 },
             )
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { showDirectUrlDialog = true }) {
-                Icon(Icons.Default.Link, contentDescription = "Abrir por URL")
+                Icon(Icons.Default.Link, contentDescription = str(R.string.sites_fab_open_url))
             }
         },
     ) { innerPadding ->
@@ -128,11 +179,11 @@ fun SitesScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text("Buscar sitios (palabra clave)") },
+                label = { Text(str(R.string.sites_search_label)) },
                 singleLine = true,
                 trailingIcon = {
                     IconButton(onClick = { loadSites(query) }) {
-                        Icon(Icons.Default.Search, contentDescription = "Buscar")
+                        Icon(Icons.Default.Search, contentDescription = str(R.string.action_search))
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -154,7 +205,7 @@ fun SitesScreen(
                 }
                 sites.isEmpty() -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("No se encontraron sitios.")
+                        Text(str(R.string.sites_empty))
                     }
                 }
                 else -> {
@@ -218,13 +269,13 @@ fun SitesScreen(
     if (showDirectUrlDialog) {
         AlertDialog(
             onDismissRequest = { showDirectUrlDialog = false },
-            title = { Text("Abrir sitio por URL") },
+            title = { Text(str(R.string.sites_direct_url_title)) },
             text = {
                 OutlinedTextField(
                     value = directUrl,
                     onValueChange = { directUrl = it },
-                    label = { Text("URL HTTPS de SharePoint") },
-                    placeholder = { Text("https://tenant.sharepoint.com/sites/MiSitio") },
+                    label = { Text(str(R.string.sites_direct_url_label)) },
+                    placeholder = { Text(str(R.string.sites_direct_url_placeholder)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -240,19 +291,19 @@ fun SitesScreen(
                                 val checked = repo.checkSite(directUrl.trim())
                                 onSelectSite(checked)
                             } catch (e: Exception) {
-                                error = e.message ?: "No se pudo abrir la URL"
+                                error = e.message ?: res.getString(R.string.sites_error_open_url)
                             } finally {
                                 loading = false
                             }
                         }
                     }
                 ) {
-                    Text("Abrir")
+                    Text(str(R.string.action_open))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDirectUrlDialog = false }) {
-                    Text("Cancelar")
+                    Text(str(R.string.action_cancel))
                 }
             },
         )

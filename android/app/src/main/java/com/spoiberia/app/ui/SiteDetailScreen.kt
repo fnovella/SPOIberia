@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Delete
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -62,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.spoiberia.app.R
 import com.spoiberia.app.bridge.DirectoryUser
 import com.spoiberia.app.bridge.RoleDefinition
 import com.spoiberia.app.bridge.ScopePermissions
@@ -73,6 +76,8 @@ import com.spoiberia.app.bridge.SpoLibrary
 import com.spoiberia.app.bridge.SpoRepository
 import com.spoiberia.app.bridge.SpoUser
 import com.spoiberia.app.bridge.UserPermissionsReport
+import com.spoiberia.app.i18n.LocalAppResources
+import com.spoiberia.app.i18n.str
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,6 +86,8 @@ fun SiteDetailScreen(
     repo: SpoRepository,
     site: SiteItem,
     onBack: () -> Unit,
+    onOpenHelp: () -> Unit,
+    onOpenLanguage: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -113,7 +120,24 @@ fun SiteDetailScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = str(R.string.action_back),
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onOpenLanguage) {
+                        Icon(
+                            Icons.Default.Language,
+                            contentDescription = str(R.string.action_language),
+                        )
+                    }
+                    IconButton(onClick = onOpenHelp) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.HelpOutline,
+                            contentDescription = str(R.string.action_help),
+                        )
                     }
                 },
             )
@@ -124,25 +148,25 @@ fun SiteDetailScreen(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Default.Info, contentDescription = null) },
-                    label = { Text("Resumen") },
+                    label = { Text(str(R.string.tab_summary)) },
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     icon = { Icon(Icons.Default.Key, contentDescription = null) },
-                    label = { Text("Permisos") },
+                    label = { Text(str(R.string.tab_permissions)) },
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Default.Group, contentDescription = null) },
-                    label = { Text("Grupos") },
+                    label = { Text(str(R.string.tab_groups)) },
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                    label = { Text("Carpetas") },
+                    label = { Text(str(R.string.tab_folders)) },
                 )
             }
         },
@@ -165,6 +189,7 @@ fun SiteDetailScreen(
 
 @Composable
 private fun SiteAdminsTab(repo: SpoRepository, site: SiteItem) {
+    val res = LocalAppResources.current
     var report by remember { mutableStateOf<SiteAdminsReport?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -175,7 +200,7 @@ private fun SiteAdminsTab(repo: SpoRepository, site: SiteItem) {
         try {
             report = repo.siteAdmins(site.url)
         } catch (e: Exception) {
-            error = e.message ?: "Error cargando administradores"
+            error = e.message ?: res.getString(R.string.summary_error_loading)
         } finally {
             loading = false
         }
@@ -199,10 +224,10 @@ private fun SiteAdminsTab(repo: SpoRepository, site: SiteItem) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.AdminPanelSettings, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Resumen del sitio", fontWeight = FontWeight.Bold)
+                                Text(str(R.string.summary_card_title), fontWeight = FontWeight.Bold)
                             }
                             Spacer(Modifier.height(6.dp))
-                            Text("Rol actual: ${site.role}")
+                            Text(str(R.string.summary_current_role, site.role))
                             if (!site.description.isNullOrBlank()) {
                                 Text(
                                     site.description,
@@ -215,7 +240,7 @@ private fun SiteAdminsTab(repo: SpoRepository, site: SiteItem) {
                 }
                 item {
                     Text(
-                        "Site Collection Administrators (${r.siteCollectionAdmins.size})",
+                        str(R.string.summary_sca_header, r.siteCollectionAdmins.size),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -232,8 +257,10 @@ private fun SiteAdminsTab(repo: SpoRepository, site: SiteItem) {
                     }
                 }
                 item {
+                    val ownerGroup = r.associatedOwnerGroupTitle
+                        ?: str(R.string.summary_default_owner_group)
                     Text(
-                        "Propietarios (${r.associatedOwnerGroupTitle ?: "AssociatedOwner"}: ${r.associatedOwnerMembers.size})",
+                        str(R.string.summary_owners_header, ownerGroup, r.associatedOwnerMembers.size),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -252,7 +279,7 @@ private fun SiteAdminsTab(repo: SpoRepository, site: SiteItem) {
                 if (r.m365GroupOwners.isNotEmpty()) {
                     item {
                         Text(
-                            "Propietarios grupo M365 (${r.m365GroupOwners.size})",
+                            str(R.string.summary_m365_owners_header, r.m365GroupOwners.size),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -275,6 +302,7 @@ private fun SiteAdminsTab(repo: SpoRepository, site: SiteItem) {
 @Composable
 private fun UserPermissionsTab(repo: SpoRepository, site: SiteItem) {
     val scope = rememberCoroutineScope()
+    val res = LocalAppResources.current
     var userInput by remember { mutableStateOf("") }
     var includeFolders by remember { mutableStateOf(true) }
     var loading by remember { mutableStateOf(false) }
@@ -292,7 +320,7 @@ private fun UserPermissionsTab(repo: SpoRepository, site: SiteItem) {
             try {
                 report = repo.checkUserPermissions(site.url, target, includeFolders, 2)
             } catch (e: Exception) {
-                error = e.message ?: "Error consultando permisos"
+                error = e.message ?: res.getString(R.string.perms_error_checking)
             } finally {
                 loading = false
             }
@@ -319,12 +347,12 @@ private fun UserPermissionsTab(repo: SpoRepository, site: SiteItem) {
                         suggestions = emptyList()
                     }
                 },
-                label = { Text("Usuario (UPN o correo)") },
-                placeholder = { Text("usuario@acciona.com") },
+                label = { Text(str(R.string.perms_user_label)) },
+                placeholder = { Text(str(R.string.perms_user_placeholder)) },
                 singleLine = true,
                 trailingIcon = {
                     IconButton(onClick = ::check) {
-                        Icon(Icons.Default.Search, contentDescription = "Comprobar")
+                        Icon(Icons.Default.Search, contentDescription = str(R.string.action_check))
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -359,7 +387,7 @@ private fun UserPermissionsTab(repo: SpoRepository, site: SiteItem) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Incluir carpetas con permisos únicos")
+                Text(str(R.string.perms_include_folders))
                 Switch(checked = includeFolders, onCheckedChange = { includeFolders = it })
             }
             Spacer(Modifier.height(6.dp))
@@ -368,7 +396,7 @@ private fun UserPermissionsTab(repo: SpoRepository, site: SiteItem) {
                 enabled = !loading && userInput.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Comprobar permisos efectivos")
+                Text(str(R.string.perms_check_button))
             }
         }
 
@@ -396,14 +424,20 @@ private fun UserPermissionsTab(repo: SpoRepository, site: SiteItem) {
                         Text(r.userEmail.ifBlank { r.userLoginName }, style = MaterialTheme.typography.bodySmall)
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AssistChip(onClick = {}, label = { Text("Nivel: ${r.effectiveLevelSummary}") })
+                            AssistChip(
+                                onClick = {},
+                                label = { Text(str(R.string.perms_level_chip, r.effectiveLevelSummary)) },
+                            )
                             if (r.isSiteAdmin) {
-                                AssistChip(onClick = {}, label = { Text("Site Admin") })
+                                AssistChip(
+                                    onClick = {},
+                                    label = { Text(str(R.string.perms_site_admin_chip)) },
+                                )
                             }
                         }
                         if (r.sources.isNotEmpty()) {
                             Spacer(Modifier.height(8.dp))
-                            Text("Grupos en el sitio:", fontWeight = FontWeight.SemiBold)
+                            Text(str(R.string.perms_sources_header), fontWeight = FontWeight.SemiBold)
                             r.sources.forEach { src ->
                                 Text(
                                     "• ${src.sourceName}: ${src.roles.joinToString(", ")}",
@@ -418,7 +452,7 @@ private fun UserPermissionsTab(repo: SpoRepository, site: SiteItem) {
             if (r.accessibleFolders.isNotEmpty()) {
                 item {
                     Text(
-                        "Bibliotecas y carpetas accesibles (${r.accessibleFolders.size})",
+                        str(R.string.perms_folders_header, r.accessibleFolders.size),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -445,7 +479,7 @@ private fun UserPermissionsTab(repo: SpoRepository, site: SiteItem) {
                             }
                             if (entry.grantedVia.isNotEmpty()) {
                                 Text(
-                                    "Vía: ${entry.grantedVia.joinToString(", ")}",
+                                    str(R.string.perms_granted_via, entry.grantedVia.joinToString(", ")),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -466,6 +500,7 @@ private fun GroupsTab(
     onMessage: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val res = LocalAppResources.current
     var groups by remember { mutableStateOf<List<SpoGroup>>(emptyList()) }
     var selectedGroup by remember { mutableStateOf<SpoGroup?>(null) }
     var members by remember { mutableStateOf<List<SpoUser>>(emptyList()) }
@@ -482,7 +517,7 @@ private fun GroupsTab(
             try {
                 groups = repo.listGroups(site.url)
             } catch (e: Exception) {
-                error = e.message ?: "Error cargando grupos"
+                error = e.message ?: res.getString(R.string.groups_error_loading)
             } finally {
                 loading = false
             }
@@ -497,7 +532,7 @@ private fun GroupsTab(
             try {
                 members = repo.listGroupMembers(site.url, g.id)
             } catch (e: Exception) {
-                error = e.message ?: "Error cargando miembros"
+                error = e.message ?: res.getString(R.string.groups_error_loading_members)
             } finally {
                 loading = false
             }
@@ -518,12 +553,12 @@ private fun GroupsTab(
                 TextButton(onClick = { selectedGroup = null }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
-                    Text("Grupos")
+                    Text(str(R.string.groups_back_label))
                 }
                 Button(onClick = { showAddDialog = true }) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Añadir")
+                    Text(str(R.string.action_add))
                 }
             }
             Text(g.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -554,7 +589,7 @@ private fun GroupsTab(
                                 IconButton(onClick = { userToRemove = m }) {
                                     Icon(
                                         Icons.Default.Delete,
-                                        contentDescription = "Quitar",
+                                        contentDescription = str(R.string.action_remove),
                                         tint = MaterialTheme.colorScheme.error,
                                     )
                                 }
@@ -576,10 +611,10 @@ private fun GroupsTab(
                     scope.launch {
                         try {
                             repo.addGroupMember(site.url, g.id, identifier)
-                            onMessage("Usuario añadido a ${g.title}")
+                            onMessage(res.getString(R.string.groups_member_added, g.title))
                             openGroup(g)
                         } catch (e: Exception) {
-                            onMessage("Error: ${e.message}")
+                            onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
                         }
                     }
                 },
@@ -589,26 +624,26 @@ private fun GroupsTab(
         userToRemove?.let { victim ->
             AlertDialog(
                 onDismissRequest = { userToRemove = null },
-                title = { Text("Quitar miembro") },
-                text = { Text("¿Seguro que quieres quitar a ${victim.title} del grupo '${g.title}'?") },
+                title = { Text(str(R.string.groups_remove_dialog_title)) },
+                text = { Text(str(R.string.groups_remove_dialog_message, victim.title, g.title)) },
                 confirmButton = {
                     TextButton(onClick = {
                         userToRemove = null
                         scope.launch {
                             try {
                                 repo.removeGroupMember(site.url, g.id, victim.id)
-                                onMessage("Usuario quitado de ${g.title}")
+                                onMessage(res.getString(R.string.groups_member_removed, g.title))
                                 openGroup(g)
                             } catch (e: Exception) {
-                                onMessage("Error: ${e.message}")
+                                onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
                             }
                         }
                     }) {
-                        Text("Quitar", color = MaterialTheme.colorScheme.error)
+                        Text(str(R.string.action_remove), color = MaterialTheme.colorScheme.error)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { userToRemove = null }) { Text("Cancelar") }
+                    TextButton(onClick = { userToRemove = null }) { Text(str(R.string.action_cancel)) }
                 },
             )
         }
@@ -634,7 +669,7 @@ private fun GroupsTab(
                                 Text(g.title, fontWeight = FontWeight.SemiBold)
                                 if (g.permissionLevels.isNotEmpty()) {
                                     Text(
-                                        "Roles en sitio: ${g.permissionLevels.joinToString(", ")}",
+                                        str(R.string.groups_site_roles, g.permissionLevels.joinToString(", ")),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
@@ -664,7 +699,7 @@ private fun AddMemberDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Añadir a $groupTitle") },
+        title = { Text(str(R.string.groups_add_dialog_title, groupTitle)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -682,7 +717,7 @@ private fun AddMemberDialog(
                             results = emptyList()
                         }
                     },
-                    label = { Text("Buscar usuario o escribir UPN") },
+                    label = { Text(str(R.string.groups_search_user_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -709,11 +744,11 @@ private fun AddMemberDialog(
                 enabled = query.trim().isNotBlank(),
                 onClick = { onConfirmAdd(selectedUser?.identifier() ?: query.trim()) },
             ) {
-                Text("Añadir")
+                Text(str(R.string.action_add))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
+            TextButton(onClick = onDismiss) { Text(str(R.string.action_cancel)) }
         },
     )
 }
@@ -725,6 +760,7 @@ private fun LibrariesFoldersTab(
     onMessage: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val res = LocalAppResources.current
     var libraries by remember { mutableStateOf<List<SpoLibrary>>(emptyList()) }
     var selectedLib by remember { mutableStateOf<SpoLibrary?>(null) }
     var currentPath by remember { mutableStateOf("") }
@@ -741,7 +777,7 @@ private fun LibrariesFoldersTab(
             try {
                 libraries = repo.listLibraries(site.url)
             } catch (e: Exception) {
-                error = e.message ?: "Error cargando bibliotecas"
+                error = e.message ?: res.getString(R.string.folders_error_loading_libraries)
             } finally {
                 loading = false
             }
@@ -758,7 +794,7 @@ private fun LibrariesFoldersTab(
                 folders = repo.listFolders(site.url, lib.title, path)
                 scopePerms = repo.getFolderPermissions(site.url, lib.title, path)
             } catch (e: Exception) {
-                error = e.message ?: "Error cargando carpetas"
+                error = e.message ?: res.getString(R.string.folders_error_loading_folders)
             } finally {
                 loading = false
             }
@@ -794,7 +830,7 @@ private fun LibrariesFoldersTab(
                                 Column(Modifier.weight(1f)) {
                                     Text(lib.title, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        "${lib.itemCount} elementos",
+                                        str(R.string.folders_item_count, lib.itemCount),
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
@@ -824,10 +860,16 @@ private fun LibrariesFoldersTab(
                 }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
-                    Text(if (currentPath.isEmpty()) "Bibliotecas" else "Subir")
+                    Text(
+                        if (currentPath.isEmpty()) {
+                            str(R.string.folders_back_libraries)
+                        } else {
+                            str(R.string.folders_back_up)
+                        }
+                    )
                 }
                 Button(onClick = { showGrantDialog = true }) {
-                    Text("Dar permiso")
+                    Text(str(R.string.folders_grant_permission))
                 }
             }
 
@@ -839,7 +881,11 @@ private fun LibrariesFoldersTab(
 
             scopePerms?.let { sp ->
                 Text(
-                    text = if (sp.hasUniquePermissions) "Permisos únicos" else "Hereda permisos",
+                    text = if (sp.hasUniquePermissions) {
+                        str(R.string.folders_unique_permissions)
+                    } else {
+                        str(R.string.folders_inherits_permissions)
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -858,7 +904,10 @@ private fun LibrariesFoldersTab(
                     scopePerms?.let { sp ->
                         if (sp.assignments.isNotEmpty()) {
                             item {
-                                Text("Permisos actuales (${sp.assignments.size})", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    str(R.string.folders_current_permissions, sp.assignments.size),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             }
                             items(sp.assignments) { a ->
                                 Card(
@@ -880,7 +929,10 @@ private fun LibrariesFoldersTab(
                     }
 
                     item {
-                        Text("Subcarpetas (${folders.size})", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            str(R.string.folders_subfolders_header, folders.size),
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                     items(folders, key = { it.serverRelativeUrl }) { f ->
                         Card(
@@ -897,7 +949,11 @@ private fun LibrariesFoldersTab(
                                 Column(Modifier.weight(1f)) {
                                     Text(f.name, fontWeight = FontWeight.Medium)
                                     Text(
-                                        if (f.hasUniqueRoleAssignments) "Permisos únicos" else "Heredado",
+                                        if (f.hasUniqueRoleAssignments) {
+                                            str(R.string.folders_unique_permissions)
+                                        } else {
+                                            str(R.string.folders_inherited)
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
@@ -927,10 +983,10 @@ private fun LibrariesFoldersTab(
                                 roleDefId,
                                 copyParent,
                             )
-                            onMessage("Permiso asignado correctamente")
+                            onMessage(res.getString(R.string.folders_permission_granted))
                             loadPath(lib, currentPath)
                         } catch (e: Exception) {
-                            onMessage("Error: ${e.message}")
+                            onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
                         }
                     }
                 },
@@ -966,7 +1022,7 @@ private fun GrantPermissionDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Asignar permiso en $targetLabel") },
+        title = { Text(str(R.string.folders_grant_dialog_title, targetLabel)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box {
@@ -974,7 +1030,7 @@ private fun GrantPermissionDialog(
                         onClick = { expandGroups = true },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(selectedGroup?.title ?: "Seleccionar grupo...")
+                        Text(selectedGroup?.title ?: str(R.string.folders_select_group))
                     }
                     DropdownMenu(expanded = expandGroups, onDismissRequest = { expandGroups = false }) {
                         groups.forEach { g ->
@@ -994,7 +1050,7 @@ private fun GrantPermissionDialog(
                         onClick = { expandRoles = true },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(selectedRole?.name ?: "Seleccionar nivel...")
+                        Text(selectedRole?.name ?: str(R.string.folders_select_role))
                     }
                     DropdownMenu(expanded = expandRoles, onDismissRequest = { expandRoles = false }) {
                         roles.forEach { r ->
@@ -1011,7 +1067,10 @@ private fun GrantPermissionDialog(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = copyParentRoles, onCheckedChange = { copyParentRoles = it })
-                    Text("Conservar permisos del padre al romper herencia", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        str(R.string.folders_copy_parent_roles),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         },
@@ -1022,11 +1081,11 @@ private fun GrantPermissionDialog(
                     onConfirm(selectedGroup!!.id, selectedRole!!.id, copyParentRoles)
                 },
             ) {
-                Text("Aplicar")
+                Text(str(R.string.action_apply))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
+            TextButton(onClick = onDismiss) { Text(str(R.string.action_cancel)) }
         },
     )
 }

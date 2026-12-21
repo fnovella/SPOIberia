@@ -14,9 +14,9 @@ class SpoRepository {
     private inline fun <reified T> decode(raw: String): T {
         val envelope = json.decodeFromString<NativeEnvelope<T>>(raw)
         if (!envelope.ok) {
-            throw IllegalStateException(envelope.error ?: "Error desconocido en SPOIberia")
+            throw IllegalStateException(envelope.error ?: "Unknown error in SPOIberia")
         }
-        return envelope.data ?: throw IllegalStateException("Respuesta vacía de SPOIberia")
+        return envelope.data ?: throw IllegalStateException("Empty response from SPOIberia")
     }
 
     suspend fun init(dataDir: String): Boolean = withContext(Dispatchers.IO) {
