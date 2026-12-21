@@ -1,5 +1,6 @@
 package com.spoiberia.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -669,6 +670,12 @@ private fun GroupsTab(
 
     LaunchedEffect(site.url) { loadGroups() }
 
+    BackHandler(enabled = viewingSca || selectedGroup != null) {
+        viewingSca = false
+        selectedGroup = null
+        loadGroups()
+    }
+
     if (viewingSca || selectedGroup != null) {
         val g = selectedGroup
         val headerTitle = if (viewingSca) str(R.string.groups_sca_title) else g!!.title
@@ -1227,6 +1234,16 @@ private fun LibrariesFoldersTab(
     }
 
     LaunchedEffect(site.url) { loadLibraries() }
+
+    BackHandler(enabled = selectedLib != null) {
+        val lib = selectedLib!!
+        if (currentPath.isEmpty()) {
+            selectedLib = null
+        } else {
+            val parent = currentPath.substringBeforeLast('/', "")
+            loadPath(lib, parent)
+        }
+    }
 
     if (selectedLib == null) {
         when {

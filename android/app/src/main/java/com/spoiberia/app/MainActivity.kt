@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Box
@@ -80,6 +81,17 @@ class MainActivity : ComponentActivity() {
                         !authStatus.authenticated -> HelpSection.LOGIN
                         selectedSite != null -> HelpSection.SITE_DETAIL
                         else -> HelpSection.SITES
+                    }
+
+                    BackHandler(enabled = !authStatus.authenticated && isLoggingIn) {
+                        scope.launch {
+                            runCatching { repo.cancelPkceLogin() }
+                            isLoggingIn = false
+                        }
+                    }
+
+                    BackHandler(enabled = authStatus.authenticated && selectedSite != null) {
+                        selectedSite = null
                     }
 
                     when {
