@@ -61,8 +61,8 @@ fun HelpDialog(
 ) {
     val context = LocalContext.current
     val versionName = runCatching {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.9.18"
-    }.getOrDefault("0.9.18")
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.9.19"
+    }.getOrDefault("0.9.19")
 
     Dialog(
         onDismissRequest = onDismiss,
