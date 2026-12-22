@@ -676,8 +676,8 @@ fn draw_tab_libraries_and_folders(f: &mut Frame<'_>, app: &App, area: Rect) {
 
     let lib_block = pane_block(
         app.lang.tr(
-            " Bibliotecas [b: Nueva | p: Permisos | o: Sync/OneDrive] ",
-            " Libraries [b: New | p: Perms | o: Sync/OneDrive] ",
+            " Bibliotecas [b: Nueva | D: Borrar | p: Permisos | o: Sync/OneDrive] ",
+            " Libraries [b: New | D: Delete | p: Perms | o: Sync/OneDrive] ",
         ),
         left_focused,
     );
