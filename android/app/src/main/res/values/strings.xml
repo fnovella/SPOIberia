@@ -145,6 +145,10 @@
     <string name="folders_create_library_title">Create document library</string>
     <string name="folders_library_title_label">Library name</string>
     <string name="folders_library_created">Library \'%1$s\' created</string>
+    <string name="folders_delete_library_action">Delete library</string>
+    <string name="folders_delete_library_title">Delete library</string>
+    <string name="folders_delete_library_message">Are you sure you want to delete library \'%1$s\' (%2$d items)? It is not reversible via SQLite rollback, though it may be restored from the SharePoint Recycle Bin.</string>
+    <string name="folders_library_deleted">Library \'%1$s\' deleted</string>
     <string name="folders_new_folder">New folder</string>
     <string name="folders_create_folder_title">Create folder</string>
     <string name="folders_folder_name_label">Folder name</string>
@@ -285,7 +289,7 @@
     <string name="help_groups_body">• Manage the virtual [SCA] entry to add or remove Site Collection Administrators.\n• Create custom SharePoint groups, delete custom groups (standard groups are protected), edit site permission levels, and export members to CSV/JSON.\n• Tap a group to view, add (search/UPN), remove, or export its members.</string>
 
     <string name="help_folders_title">Libraries &amp; Folders</string>
-    <string name="help_folders_body">• Create new document libraries and subfolders.\n• Browse libraries and folders, checking whether each scope has unique or inherited permissions.\n• Grant or revoke group permissions, break inheritance (with parent copy and clear-subscopes options), or reset inheritance back to the parent.</string>
+    <string name="help_folders_body">• Create new document libraries and subfolders, or delete custom libraries (default Documents library is protected).\n• Browse libraries and folders, checking whether each scope has unique or inherited permissions.\n• Grant or revoke group permissions, break inheritance (with parent copy and clear-subscopes options), or reset inheritance back to the parent.</string>
 
     <string name="help_policies_title">Site Policies</string>
     <string name="help_policies_body">• Control site-level and per-library Offline Sync availability.\n• Toggle OneDrive Shortcuts visibility per library.\n• Allow or block member sharing (MembersCanShare) and restrict non-owner groups from creating/managing libraries.</string>

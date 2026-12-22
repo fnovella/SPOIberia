@@ -114,6 +114,7 @@ internal fun LibrariesFoldersTab(
     var showBreakDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
     var assignmentToRevoke by remember { mutableStateOf<RoleAssignment?>(null) }
+    var libraryToDelete by remember { mutableStateOf<SpoLibrary?>(null) }
 
     fun loadLibraries() {
         scope.launch {
@@ -201,6 +202,15 @@ internal fun LibrariesFoldersTab(
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
+                                if (!lib.isDefaultDocuments) {
+                                    IconButton(onClick = { libraryToDelete = lib }) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = str(R.string.folders_delete_library_action),
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -225,6 +235,35 @@ internal fun LibrariesFoldersTab(
                         } catch (e: Exception) {
                             onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
                         }
+                    }
+                },
+            )
+        }
+
+        libraryToDelete?.let { target ->
+            AlertDialog(
+                onDismissRequest = { libraryToDelete = null },
+                title = { Text(str(R.string.folders_delete_library_title)) },
+                text = { Text(str(R.string.folders_delete_library_message, target.title, target.itemCount)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        libraryToDelete = null
+                        scope.launch {
+                            try {
+                                repo.deleteLibrary(site.url, target.id, target.title)
+                                onMessage(res.getString(R.string.folders_library_deleted, target.title))
+                                loadLibraries()
+                            } catch (e: Exception) {
+                                onMessage(res.getString(R.string.error_prefix, e.message ?: ""))
+                            }
+                        }
+                    }) {
+                        Text(str(R.string.folders_delete_library_action), color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { libraryToDelete = null }) {
+                        Text(str(R.string.action_cancel))
                     }
                 },
             )

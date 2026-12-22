@@ -990,6 +990,39 @@ pub(super) fn handle_modal_key(app: &mut App, key: KeyEvent) {
                 ));
             }
         }
+        Modal::ConfirmDeleteLibrary {
+            site_url,
+            library_id,
+            library_title,
+            ..
+        } => {
+            if is_cancel_key(key.code) {
+                app.modal = Modal::None;
+            } else if is_confirm_key(key.code, app.lang) {
+                let site_url = site_url.clone();
+                let library_id = library_id.clone();
+                let library_title = library_title.clone();
+                app.modal = Modal::None;
+                app.staging.push(StagingOp::DeleteLibrary {
+                    site_url,
+                    library_id,
+                    library_title: library_title.clone(),
+                });
+                app.status_toast = Some((
+                    match app.lang {
+                        Lang::Es => format!(
+                            "Encolado borrado de la biblioteca '{}'. Pulsa 'A' para Aplicar.",
+                            library_title
+                        ),
+                        Lang::En => format!(
+                            "Queued deletion of library '{}'. Press 'A' to Apply.",
+                            library_title
+                        ),
+                    },
+                    false,
+                ));
+            }
+        }
         Modal::SyncControlMenu {
             scope,
             selected_idx,

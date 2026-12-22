@@ -634,6 +634,21 @@ pub enum LibrariesCommand {
         #[arg(long = "dry-run")]
         dry_run: bool,
     },
+    /// Elimina una biblioteca de documentos personalizada del sitio (protege la biblioteca predeterminada)
+    Delete {
+        #[arg(long = "site")]
+        site: String,
+        /// Título de la biblioteca a eliminar
+        #[arg(long = "library")]
+        library: String,
+        /// Confirmación explícita requerida para ejecutar el borrado sin `--dry-run`
+        #[arg(long = "confirm-delete")]
+        confirm_delete: bool,
+        #[arg(long = "note")]
+        note: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
     /// Consulta los permisos actuales (y si hereda del sitio o tiene herencia rota) de una biblioteca raíz
     Permissions {
         #[arg(long = "site")]

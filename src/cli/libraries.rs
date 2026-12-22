@@ -48,6 +48,37 @@ pub(super) async fn run_libraries_command(ctx: &CliContext, action: &LibrariesCo
             ctx.apply_and_print(&q, site, "CLI", note.as_deref(), *dry_run)
             .await?;
         }
+        LibrariesCommand::Delete {
+            site,
+            library,
+            confirm_delete,
+            note,
+            dry_run,
+        } => {
+            let lib = ctx.spo.resolve_library(site, library).await?;
+            if lib.is_default_documents {
+                anyhow::bail!(
+                    "Por seguridad no se puede eliminar la biblioteca predeterminada '{}' del sitio '{}'.",
+                    lib.title,
+                    site
+                );
+            }
+            if !*dry_run && !*confirm_delete {
+                anyhow::bail!(
+                    "Eliminar la biblioteca '{}' ({} ítems) requiere --confirm-delete (o usa --dry-run para previsualizar).",
+                    lib.title,
+                    lib.item_count
+                );
+            }
+            let mut q = StagingQueue::new();
+            q.push(StagingOp::DeleteLibrary {
+                site_url: site.clone(),
+                library_id: lib.id,
+                library_title: lib.title,
+            });
+            ctx.apply_and_print(&q, site, "CLI_DELETE_LIBRARY", note.as_deref(), *dry_run)
+                .await?;
+        }
         LibrariesCommand::Permissions { site, library } => {
             let libs = ctx.spo.get_document_libraries(site).await?;
             let lib = libs

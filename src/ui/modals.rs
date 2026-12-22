@@ -172,6 +172,11 @@ pub(super) fn draw_modal(f: &mut Frame<'_>, app: &App) {
             group_title,
             ..
         } => draw_confirm_delete_group_modal(f, lang, *group_id, group_title),
+        Modal::ConfirmDeleteLibrary {
+            library_title,
+            item_count,
+            ..
+        } => draw_confirm_delete_library_modal(f, lang, library_title, *item_count),
         Modal::SyncControlMenu {
             scope,
             selected_idx,
@@ -307,6 +312,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  Enter       Entrar en carpeta seleccionada (o subir si '..' está seleccionado)"),
             Line::from("  Backspace/u Subir un nivel en el árbol de carpetas"),
             Line::from("  n / b       Crear nueva carpeta en nivel actual (n) o nueva biblioteca (b)"),
+            Line::from("  D           Eliminar biblioteca personalizada seleccionada (con confirmación; protege la predeterminada)"),
             Line::from("  o / O       Abrir menú Sync/OneDrive en biblioteca (o) o Sync/OneDrive/Compartir/Bibliotecas en sitio (O)"),
             Line::from("  p / d       Permisos de carpeta o biblioteca raíz (←/→ nivel, a añadir grupo, d quitar)"),
             Line::from("  P / x       Permisos avanzados de herencia (P) o restaurar herencia (x) en carpeta/biblioteca"),
@@ -359,6 +365,7 @@ fn draw_help_modal(f: &mut Frame<'_>, lang: Lang) {
             Line::from("  Enter       Open selected folder (or go up when '..' is selected)"),
             Line::from("  Backspace/u Go up one level in folder tree"),
             Line::from("  n / b       Create new folder in current level (n) or new library (b)"),
+            Line::from("  D           Delete selected custom library (with confirmation; protects default library)"),
             Line::from("  o / O       Open Sync/OneDrive menu for library (o) or site Sync/OneDrive/Sharing/Libraries (O)"),
             Line::from("  p / d       Manage folder or root library permissions (←/→ level, a add group, d remove)"),
             Line::from("  P / x       Advanced inheritance options (P) or reset inheritance (x) on folder/library"),
@@ -1581,6 +1588,53 @@ fn draw_confirm_delete_group_modal(
     ];
     let block = modal_block(
         lang.tr(" Confirmar Borrado de Grupo ", " Confirm Group Deletion "),
+        Color::LightRed,
+    );
+    f.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn draw_confirm_delete_library_modal(
+    f: &mut Frame<'_>,
+    lang: Lang,
+    library_title: &str,
+    item_count: u64,
+) {
+    let area = centered_rect(68, 36, f.area());
+    f.render_widget(Clear, area);
+    let lines = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            match lang {
+                Lang::Es => format!(
+                    "  ¿Seguro que deseas ELIMINAR la biblioteca '{}' ({} ítems)?",
+                    library_title, item_count
+                ),
+                Lang::En => format!(
+                    "  Are you sure you want to DELETE library '{}' ({} items)?",
+                    library_title, item_count
+                ),
+            },
+            Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+        Line::from(lang.tr(
+            "  Acción DESTRUCTIVA: no es reversible desde SQLite (recuperable en Papelera de SharePoint).",
+            "  DESTRUCTIVE action: not reversible from SQLite (recoverable from SharePoint Recycle Bin).",
+        )),
+        Line::from(""),
+        Line::from(Span::styled(
+            lang.tr(
+                "  [Enter / y / s] Sí, encolar borrado   [Esc / n] Cancelar",
+                "  [Enter / y] Yes, queue deletion   [Esc / n] Cancel",
+            ),
+            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        )),
+    ];
+    let block = modal_block(
+        lang.tr(
+            " Confirmar Borrado de Biblioteca ",
+            " Confirm Library Deletion ",
+        ),
         Color::LightRed,
     );
     f.render_widget(Paragraph::new(lines).block(block), area);

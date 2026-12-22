@@ -145,6 +145,10 @@
     <string name="folders_create_library_title">Crear biblioteca de documentos</string>
     <string name="folders_library_title_label">Nombre de la biblioteca</string>
     <string name="folders_library_created">Biblioteca \'%1$s\' creada</string>
+    <string name="folders_delete_library_action">Borrar biblioteca</string>
+    <string name="folders_delete_library_title">Borrar biblioteca</string>
+    <string name="folders_delete_library_message">¿Seguro que quieres borrar la biblioteca \'%1$s\' (%2$d elementos)? No es reversible desde SQLite, aunque podrá recuperarse desde la Papelera de SharePoint.</string>
+    <string name="folders_library_deleted">Biblioteca \'%1$s\' borrada</string>
     <string name="folders_new_folder">Nueva carpeta</string>
     <string name="folders_create_folder_title">Crear carpeta</string>
     <string name="folders_folder_name_label">Nombre de la carpeta</string>
@@ -285,7 +289,7 @@
     <string name="help_groups_body">• Gestiona la entrada virtual [SCA] para añadir o quitar Administradores de colección.\n• Crea grupos personalizados de SharePoint, borra grupos custom (los estándar están protegidos), edita niveles de permiso y exporta miembros a CSV/JSON.\n• Pulsa un grupo para ver, añadir (búsqueda/UPN), quitar o exportar sus miembros.</string>
 
     <string name="help_folders_title">Bibliotecas y Carpetas</string>
-    <string name="help_folders_body">• Crea nuevas bibliotecas de documentos y subcarpetas.\n• Navega por bibliotecas y carpetas comprobando si cada ámbito tiene permisos únicos o heredados.\n• Asigna o revoca permisos de grupos, rompe la herencia (con opciones para copiar del padre y limpiar subcarpetas) o restaura la herencia.</string>
+    <string name="help_folders_body">• Crea nuevas bibliotecas de documentos y subcarpetas, o borra bibliotecas personalizadas (la biblioteca predeterminada está protegida).\n• Navega por bibliotecas y carpetas comprobando si cada ámbito tiene permisos únicos o heredados.\n• Asigna o revoca permisos de grupos, rompe la herencia (con opciones para copiar del padre y limpiar subcarpetas) o restaura la herencia.</string>
 
     <string name="help_policies_title">Políticas del sitio</string>
     <string name="help_policies_body">• Controla la disponibilidad de Sync offline en el sitio y en cada biblioteca.\n• Activa o bloquea la visibilidad de accesos directos de OneDrive por biblioteca.\n• Permite o bloquea que los miembros compartan (MembersCanShare) y restringe la creación/gestión de bibliotecas a grupos no propietarios.</string>

@@ -422,6 +422,40 @@ fn handle_tab_folders_keys(app: &mut App, key: KeyEvent) {
                 kind: TextInputKind::CreateDocumentLibrary,
             };
         }
+        KeyCode::Char('D') => {
+            let Some(lib) = app.selected_library().cloned() else {
+                app.status_toast = Some((
+                    app.lang
+                        .tr(
+                            "Selecciona primero una biblioteca para eliminarla",
+                            "Select a library first to delete it",
+                        )
+                        .to_string(),
+                    true,
+                ));
+                return;
+            };
+            if lib.is_default_documents {
+                app.status_toast = Some((
+                    app.lang
+                        .tr(
+                            "Protegido: no se puede eliminar la biblioteca predeterminada",
+                            "Protected: cannot delete the default Documents library",
+                        )
+                        .to_string(),
+                    true,
+                ));
+                return;
+            }
+            if let Some(site) = app.selected_site() {
+                app.modal = Modal::ConfirmDeleteLibrary {
+                    site_url: site.url.clone(),
+                    library_id: lib.id,
+                    library_title: lib.title,
+                    item_count: lib.item_count.max(0) as u64,
+                };
+            }
+        }
         KeyCode::Char('o') => {
             app.open_sync_menu(SyncMenuScope::SelectedLibrary);
         }

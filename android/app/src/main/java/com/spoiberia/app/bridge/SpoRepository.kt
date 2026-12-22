@@ -238,6 +238,11 @@ class SpoRepository {
             decode(SpoIberiaNative.createLibrary(siteUrl, title, description))
         }
 
+    suspend fun deleteLibrary(siteUrl: String, libraryId: String, libraryTitle: String) =
+        withContext(Dispatchers.IO) {
+            decode<JsonElement>(SpoIberiaNative.deleteLibrary(siteUrl, libraryId, libraryTitle))
+        }
+
     suspend fun createFolder(
         siteUrl: String,
         library: String,

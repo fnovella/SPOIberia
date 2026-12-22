@@ -71,6 +71,7 @@ object SpoIberiaNative {
 
     external fun listLibraries(siteUrl: String): String
     external fun createLibrary(siteUrl: String, title: String, description: String): String
+    external fun deleteLibrary(siteUrl: String, libraryId: String, libraryTitle: String): String
     external fun listFolders(siteUrl: String, library: String, relativePath: String): String
     external fun createFolder(
         siteUrl: String,

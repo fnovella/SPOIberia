@@ -56,6 +56,53 @@ pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_createLibra
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_deleteLibrary(
+    mut env: JNIEnv,
+    _class: JClass,
+    site_url: JString,
+    library_id: JString,
+    library_title: JString,
+) -> jstring {
+    let url_res = get_str(&mut env, &site_url);
+    let id_res = get_str(&mut env, &library_id);
+    let title_res = get_str(&mut env, &library_title);
+    run_async(&mut env, || async move {
+        let url = url_res?;
+        let site = url.trim();
+        let lib_id = id_res?;
+        let lib_id = lib_id.trim();
+        let lib_title = title_res?;
+        let lib_title = lib_title.trim();
+        let (_, _, spo) = get_core()?;
+        if let Some(found) = spo
+            .get_document_libraries(site)
+            .await?
+            .into_iter()
+            .find(|l| l.id == lib_id)
+        {
+            if found.is_default_documents {
+                return Err(anyhow!(
+                    "Cannot delete the default Documents library '{}'",
+                    found.title
+                ));
+            }
+        }
+        execute_ops(
+            site,
+            "ANDROID_LIBRARY_DELETE",
+            None,
+            vec![StagingOp::DeleteLibrary {
+                site_url: site.to_string(),
+                library_id: lib_id.to_string(),
+                library_title: lib_title.to_string(),
+            }],
+        )
+        .await?;
+        Ok(serde_json::json!({ "deleted": true }))
+    })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_spoiberia_app_bridge_SpoIberiaNative_listFolders(
     mut env: JNIEnv,
     _class: JClass,

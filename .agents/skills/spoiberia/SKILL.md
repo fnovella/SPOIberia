@@ -37,6 +37,7 @@ description: >-
    3. **Previsualiza siempre con `--dry-run --json`** y revisa las operaciones planificadas.
    4. **Pide confirmación explícita al usuario** antes de ejecutar operaciones de alto impacto o no reversibles:
       - `clone --mode destructive --confirm-destructive` (o `clone --from-plan <fichero> --confirm-destructive` si el plan incluye operaciones destructivas)
+      - `libraries delete --confirm-delete` (protege la biblioteca predeterminada; no reversible desde SQLite, recuperable desde Papelera de SharePoint)
       - `folders grant` sin `--copy-parent-roles` o con `--clear-subscopes`
       - `folders reset-inheritance`
       - `matrix apply`
@@ -100,6 +101,7 @@ spoiberia members add --site "<URL>" --group "<GRUPO>" --users "a@dom.com,b@dom.
 ### 4. Bibliotecas, carpetas, herencia y permisos únicos
 ```bash
 spoiberia libraries list --site "<URL>" --json --non-interactive
+spoiberia libraries delete --site "<URL>" --library "<LIB>" --confirm-delete --note "<motivo>" --dry-run --json --non-interactive   # Solo bibliotecas custom; protege la predeterminada
 spoiberia libraries permissions --site "<URL>" --library "<LIB>" --json --non-interactive
 spoiberia libraries grant --site "<URL>" --library "<LIB>" --group "<GRUPO>" --role "<ROL>" --copy-parent-roles --dry-run --json --non-interactive
 spoiberia libraries revoke --site "<URL>" --library "<LIB>" --group "<GRUPO>" --dry-run --json --non-interactive
