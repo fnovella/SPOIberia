@@ -34,8 +34,8 @@ rand = "0.8"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 clap = { version = "4.5", features = ["derive", "env"] }
-ratatui = "0.29"
-crossterm = "0.28"
+ratatui = "0.30"
+crossterm = "0.29"
 dirs = "5.0"
 open = "5.3"
 
