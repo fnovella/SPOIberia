@@ -28,7 +28,11 @@ fi
 echo "==> Compilando libspoiberia.so para arm64-v8a (release)..."
 cd "$ROOT_DIR"
 rustup target add aarch64-linux-android >/dev/null 2>&1 || true
-cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --lib --release
+cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs rustc --lib --release --crate-type cdylib
+if [[ -f target/aarch64-linux-android/release/libspoiberia.so ]]; then
+  mkdir -p android/app/src/main/jniLibs/arm64-v8a
+  cp target/aarch64-linux-android/release/libspoiberia.so android/app/src/main/jniLibs/arm64-v8a/libspoiberia.so
+fi
 
 if [[ "$MODE" == "release" ]]; then
   echo "==> Compilando APK release..."
